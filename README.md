@@ -37,10 +37,14 @@ flowchart LR
 ## Contents
 
 - [Quick start](#quick-start)
-- [Lab home](#lab-home): where `.env` lives
+- [Lab home](#lab-home)
 - [Memory budget](#memory-budget)
-- [Run it, check it, analyze it](#run-it-check-it-analyze-it): [where to look](#where-to-look), [chat](#chat-with-the-model), [talk to the gateway yourself](#talk-to-the-gateway-yourself), [metrics](#metrics)
-- [How it's built](#how-its-built), phase by phase ([full page](docs/how-its-built.md))
+- [Run it, check it, analyze it](#run-it-check-it-analyze-it)
+  - [Where to look](#where-to-look)
+  - [Chat with the model](#chat-with-the-model)
+  - [Talk to the gateway yourself](#talk-to-the-gateway-yourself)
+  - [Metrics](#metrics)
+- [How it's built](#how-its-built)
 - [Repository layout](#repository-layout)
 - [Troubleshooting](#troubleshooting)
 - [Pinned versions](#pinned-versions)
