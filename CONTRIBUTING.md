@@ -29,9 +29,9 @@ A PR that breaks one of these needs to say why.
 - **Chart versions and the Kubernetes version:** `src/llm_bonsai/setup/infra.py`. Images installed by a chart follow its version; the first line of each values file records which.
 - **Image tags of the plain manifests** (Postgres, Valkey, Prometheus): the manifests under `src/llm_bonsai/infra/`.
 - **Tool floors and host requirements:** `src/llm_bonsai/setup/preflight.py`. The kubectl floor follows the Kubernetes version.
-- **Python dependencies:** `pyproject.toml` sets the ranges, `uv.lock` pins them. Run `uv lock` after changing them; CI fails on a stale lock.
+- **Python dependencies:** `pyproject.toml` sets the ranges, `uv.lock` pins them. Run `uv lock` after changing them; CI fails on a stale lock. Each range stops below the next breaking release, because `uv tool install` ignores the lock and the caps are all an installed CLI gets. Dependabot widens them monthly.
 
-When you bump a version, update the [Pinned versions](README.md#pinned-versions) table, the version comment at the top of the values file, and, for Kubernetes or a tool floor, the requirements table in the README.
+When you bump a version, update the [Pinned versions](docs/pinned-versions.md) table, the version comment at the top of the values file, and, for Kubernetes or a tool floor, the requirements table in the README.
 
 Model groups, teams and their limits are in `src/llm_bonsai/catalog.py`. The gateway's model list is in `src/llm_bonsai/infra/litellm/values.yaml`.
 
