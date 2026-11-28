@@ -1,0 +1,231 @@
+# How it's built, phase by phase
+
+The lab was built in phases. Each one adds a piece of a real GenAI platform. This page explains what each phase installs, shows abridged output from real runs, and lists what's worth knowing. Your timings will differ.
+
+| Phase | What it adds | Status |
+|---|---|---|
+| [0](#phase-0-preflight-and-a-local-cluster) | Preflight and a local cluster | ✅ |
+| [1](#phase-1-a-local-model-with-ollama) | A local model with Ollama | ✅ |
+| [2](#phase-2-the-litellm-gateway) | The LiteLLM gateway, with Postgres, Valkey, teams and keys | ✅ |
+| [3](#phase-3-langfuse-tracing-the-gateway) | Langfuse, tracing every gateway request | ✅ |
+| [4](#phase-4-gateway-probes) | Probes: fallback, limits, cache, replicas, chaos, load | ✅ |
+| 4b | The tooling packaged as the `llm-bonsai` CLI | ✅ |
+| [5](#phase-5-app-tracing-and-a-mini-eval) | App tracing, prompt versions and a small eval | ✅ |
+| [6](#phase-6-gateway-metrics) | Gateway metrics and an optional Prometheus | ✅ |
+| 7 | vLLM on CPU (optional) | planned |
+| 8 | Argo CD (optional) | planned |
+| — | Linux and WSL2 | preflight supports them; not yet run end to end |
+
+## Phase 0: Preflight and a local cluster
+
+`setup preflight` only reads; it changes nothing. It checks your machine against the [requirements](../README.md#quick-start) and prints a fix for anything that fails. On macOS the fix is usually a Docker Desktop setting. On Linux it's `systemctl` or the `docker` group. It also shows your CPU, whether the lab's cluster exists yet, and whether the CPU has bf16, which the optional vLLM phase wants. If [OrbStack](https://orbstack.dev/) is installed, it mentions it as a lighter option.
+
+`setup cluster` starts minikube in its own profile, `llm-bonsai`. That's Kubernetes 1.37 on the Docker driver, with 6 CPUs, 14 GiB of RAM and 40 GB of disk, plus metrics-server for `kubectl top`.
+
+- **The node overstates its size.** It reports all of Docker's CPUs and memory as its capacity, not minikube's real 6 CPUs and 14 GiB. So the scheduler happily overcommits. When memory runs out, processes get OOM-killed inside the node instead of pods being evicted cleanly. Honest requests and limits, plus an eye on `kubectl top`, are the only defence.
+- **The CPU model matters later.** vLLM on CPU wants bf16 (bfloat16, a 16-bit number format with hardware support). Apple M2 and newer have it, M1 doesn't. On x86 it takes AVX-512 BF16 or AMX.
+
+## Phase 1: A local model with Ollama
+
+The [otwld/ollama](https://github.com/otwld/ollama-helm) chart installs Ollama in the `llm` namespace. It runs `qwen2.5:1.5b` for chat and `nomic-embed-text` for embeddings, on a 5 GiB volume, capped at 3 CPUs and 2.5 GiB. The models download in a `postStart` hook, and the pod only turns Ready once they're on disk.
+
+Clients normally go through the gateway. To talk to Ollama directly:
+
+```bash
+kubectl -n llm port-forward svc/ollama 11434:11434   # then: curl localhost:11434/api/tags
+kubectl -n llm exec -it deploy/ollama -- ollama run qwen2.5:1.5b
+```
+
+- **CPU only.** The model runs inside Docker's Linux VM, which can't see Apple's GPU. Ollama decides how much it can load from its container's memory limit, not from the node's.
+- **Two requests at a time** (`OLLAMA_NUM_PARALLEL=2`). The rest wait in a queue, which is what `probe load` shows.
+- **The model stays loaded** for 24 hours (`OLLAMA_KEEP_ALIVE=24h`), so cold starts don't skew latency.
+- **Memory grows with context and parallel requests.** The context window defaults to 4096 tokens on CPU. Loaded, the model takes ~1.3 GiB; serving two requests, ~1.9 GiB.
+
+## Phase 2: The LiteLLM gateway
+
+The gateway is the single front door: one OpenAI-compatible endpoint, with keys, budgets and limits per team. It needs Postgres for its records (keys, teams, spend) and Valkey for counters shared between replicas. Both run from official images with plain manifests. LiteLLM uses its official chart in **monolith mode**: one pod serves the API, the management API and the UI. The chart's default, three Deployments at 4 GiB each, wouldn't fit.
+
+| Model name | Backed by | What it's for |
+|---|---|---|
+| `chat-small` | `qwen2.5:1.5b` | the working chat model, with **fake prices** so budgets can run out |
+| `chat-broken` | a host that doesn't exist (5 s timeout, no retries) | shows the fallback to `chat-small` |
+| `embed` | `nomic-embed-text` | embeddings |
+
+| Team (`setup teams`) | Allowed models | Limits |
+|---|---|---|
+| `payments-ai` | `chat-small`, `chat-broken` | 3 requests/min, $1000 budget |
+| `support-bot` | `chat-small`, `embed` | 600 requests/min, $1000 budget |
+
+`setup teams` saves the team keys to `.env` as `LITELLM_KEY_PAYMENTS_AI` and `LITELLM_KEY_SUPPORT_BOT`. Running it again keeps keys that still work, and applies any limit you changed in `TEAMS` (`src/llm_bonsai/catalog.py`). The budgets are generous on purpose: probes that need to run out of budget make throwaway keys.
+
+- **Local models cost $0**, so `chat-small` carries made-up prices (about $0.005 per short chat). Otherwise no budget could ever run out.
+- **Spend shows up a few seconds late.** It's written to Postgres in batches.
+- **Unsupported parameters are dropped** (`drop_params: true`). The OpenAI SDK sends `encoding_format=base64` with embeddings, and Ollama rejects it. Dropping it lets the stock SDK work unchanged. The catch: any other parameter Ollama doesn't support also disappears without a warning.
+- **The chart ships no database.** It passes `DATABASE_*` variables and the image builds the URL from them. Migrations run as a pre-install Job, so Postgres has to be up first; `setup all` installs things in that order.
+- **Worth a look for production:** the chart's in-pod PgBouncer, a `collector` sidecar for spend accounting, the `/health/drain` preStop hook, and autoscaling on requests or tokens per second.
+
+## Phase 3: Langfuse, tracing the gateway
+
+Langfuse records every request the gateway handles, failures included. Later phases add the app's own steps, prompt versions and evals. Langfuse stores traces in ClickHouse, which it gets from the official ClickHouse operator, and the operator needs cert-manager. So those two go in first, cluster-wide, then Langfuse v4 lands in the `observability` namespace. Each of its stores is sized down from the production defaults:
+
+| Store | Holds |
+|---|---|
+| ClickHouse, plus Keeper (needed even with one replica) | traces, observations, scores |
+| Postgres | users, projects, API keys, prompts, datasets |
+| Valkey | job queues between `langfuse-web` and `langfuse-worker` |
+| SeaweedFS | S3-compatible storage for raw events and media |
+
+On first start, Langfuse creates the organisation, the `llm-bonsai` project, its API keys and an admin user from `.env` (`LANGFUSE_INIT_*`). Nobody has to click through a setup screen. The gateway sends its traces with LiteLLM's `langfuse_otel` callback.
+
+- **Use `langfuse_otel`, not the classic `langfuse` callback.** Langfuse v4 turned off the old ingestion API, so the classic callback silently logs nothing.
+- **The gateway sets the team tags** (`langfuse_default_tags`). Clients can add their own tags but can't remove or fake these. That's what makes per-team views trustworthy.
+- **Failures are traced; refused requests aren't.** A 403 for a forbidden model never reaches the callback. The gateway's logs and spend tables cover those.
+- **Read observations, not traces.** In v4, `GET /api/public/traces` answers "not available in v4 events_only mode"; use `/api/public/v2/observations`. Its `tags` filter is silently ignored, so the probes find their traces by a unique user id instead.
+- **ClickHouse caps itself below its container limit:** 1.5 GiB (`max_server_memory_usage`) under 2 GiB. Under pressure it refuses a query instead of being OOM-killed. The stack idles at ~1.8 GiB.
+- **Two Valkeys, two policies.** Langfuse's must never evict, because it holds job queues. The gateway's evicts the least recently used keys (`allkeys-lru`), because it only holds a cache and counters.
+- **A few restarts on first boot are normal.** `langfuse-web` and ClickHouse restart while the operator and Keeper come up, and settle within a minute or two.
+
+## Phase 4: Gateway probes
+
+This phase points the gateway at Valkey (`redis.host`), so replicas share rate-limit and spend counters. It also adds a response cache, **off unless a request asks for it** (`cache_params.mode: default_off`; ask with `"cache": {"use-cache": true}`).
+
+Why opt-in: with the cache always on, the limit, budget and load probes would measure the cache, and cached answers cost $0, so no budget could run out. The fallback, limits and replicas probes use throwaway keys, so re-running them never uses up the team keys.
+
+### Fallback
+
+```
+Requested model chat-broken → HTTP 200 in 5.95s
+ x-litellm-model-group           chat-small
+ x-litellm-attempted-fallbacks   1
+Langfuse, user fallback-b617c376
+  start      took   outcome   backend
+  +0 ms     10 ms   ERROR     does-not-exist.llm.svc.cluster.local:1234 [Name or service not known]
+ +30 ms   5835 ms   ok        ollama_chat/qwen2.5:1.5b
+```
+
+- **The client just sees a 200.** Only the `x-litellm-*` headers and Langfuse show the failover. Langfuse records the backend, not the model group (`chat-broken`), so the dead host is how you spot it.
+- **A hanging backend costs more than a dead one.** This one failed in 10 ms on DNS. One that hangs costs up to `timeout × (1 + num_retries)` before the fallback starts, hence `timeout: 5` and `num_retries: 0`.
+- **Callers can't force a failover.** LiteLLM 1.111 ignores `mock_testing_fallbacks` unless an admin enables `general_settings.dangerously_allow_mock_testing_request_params`.
+
+### Limits and budgets
+
+```
+Part 1: rate limit, 10 requests in a row
+  #1–#3  HTTP 200
+  #4     HTTP 429  retry-after: 60
+  → 3 of 10 allowed
+Part 2: budget $0.05
+  #1  HTTP 200  $0.0096 → $0.0522  ← crossed $0.05, still allowed
+  #2  HTTP 422  Budget has been exceeded
+Spend in Postgres (/v2/key/info) right now: $0.0096
+```
+
+- **429 means slow down; 422 means stop.** Retrying a rate limit works once the window passes. Retrying a budget refusal won't help until someone raises the budget.
+- **The request that crosses the budget still succeeds.** Budgets are checked before a request and charged after it. Cap `max_tokens` or leave headroom. Concurrent requests near the limit weren't tested.
+- **Postgres lags behind.** The gateway enforces limits from its own counters in Valkey. The UI and `/v2/key/info` read Postgres, which gets the batched writes later.
+
+### Cache
+
+```
+ #   request                      took   cache      cost
+ 1   opt in                    1654 ms   miss    $0.0091
+ 2   opt in, same as #1          19 ms   HIT     $0.0000
+ 3   opt in, temperature=0.1   1416 ms   miss    $0.0085
+ 4   no opt-in                 1495 ms   off     $0.0081
+```
+
+The cache key covers the model, the messages *and* every parameter: changing only the temperature misses. This is exact-match caching. #4 didn't ask for the cache, so the model ran again and wrote a different answer.
+
+### Replicas: why shared state matters
+
+```
+Scenario 1: 2 replicas, no Valkey → 6 × HTTP 200, 10 × HTTP 429
+    pod d2jmp: 3 × 200 · pod n7bk7: 3 × 200
+Scenario 2: 2 replicas, Valkey    → 3 × HTTP 200, 13 × HTTP 429
+    pod q6c7d: 1 × 200 · pod z6q44: 2 × 200
+```
+
+Without shared state, each pod enforces the limit on its own, so two replicas let twice as much through. The requests come from a pod inside the cluster, because `kubectl port-forward svc/…` sticks to one pod and would hide the load balancing. The probe redeploys the gateway three times and goes back to one replica at the end, even if a step fails (`--keep-replicas` leaves two).
+
+### Chaos: deleting the gateway pod
+
+```
+t= 15.1s  deleted pod litellm-6448bb6878-f2zmb
+t= 36.0s  replacement pod Ready
+Outage: 20.3s, nearly all of it waiting for the replacement pod
+```
+
+With one replica, losing the pod means a full outage. Streams already in flight may finish, because the server drains on SIGTERM, or get cut off; the probe tells you which happened. New requests hang or fail. With two or more replicas, new connections go to the survivor. In production, add a PodDisruptionBudget and the `/health/drain` preStop hook.
+
+### Load: requests queue
+
+```
+ conc   reqs   req/s   p50 lat   p95 lat   p50 ttft   p95 ttft   errors
+    1      5    0.24     4.20s     5.22s      0.11s      0.22s   0
+    2      6    0.28     7.05s     7.97s      0.30s      0.40s   0
+    4     10    0.31    12.18s    13.21s      5.98s      7.75s   0
+    8     13    0.24    24.50s    36.07s     16.85s     23.74s   0
+```
+
+- **From 1 to 2 requests at once,** time to first token stays low, since Ollama has two slots. But both requests share the CPU, so throughput rises only ~17%.
+- **From 2 to 8,** throughput stays flat while time to first token climbs. The extra requests are waiting, not computing.
+- **So scale model servers on queue depth, not CPU.** The CPU looks equally busy at 2 and at 8. vLLM exposes `num_requests_waiting` for exactly this.
+
+The defaults are `--concurrency 1,2,4,8 --duration 20 --max-tokens 64 --model chat-small`. Each worker waits for its answer before sending the next request, which is gentler than real traffic.
+
+## Phase 5: App tracing and a mini eval
+
+A tiny support assistant (`src/llm_bonsai/assistant.py`) answers in two steps. First it picks the relevant snippets from 8 built-in FAQ entries by keyword. Then it makes one gateway call using the `support-answer` prompt, stored in **Langfuse prompt management**. That prompt has two versions: `baseline`, and `strict` ("one sentence, only from the context"). The probes create them, and update them when the text in the code changes.
+
+```
+$ llm-bonsai probe app
+Retrieved  refund-window, refund-time
+Prompt     support-answer v1 (label baseline)
+Answer     A refund can take 5 to 10 business days to reach the original payment method after it has been approved.
+
+Langfuse trace dfcde0493699dd891ea1b58533e92156
+  support-assistant (span) 2565 ms
+     retrieval (retriever) 1 ms
+     answer (generation; prompt support-answer v1) 2564 ms
+        litellm_request (generation; chat-small, 94 tokens, $0.0119) 2517 ms
+           raw_gen_ai_request (span) 2517 ms
+```
+
+- **The bottom two levels come from the gateway.** The app sends its `answer` span's id in a `traceparent` header (the W3C standard for passing a trace between services), and the gateway joins that trace instead of starting a new one.
+- **Cost is counted once.** Tokens and cost sit on the gateway's generation. The app's `answer` links the prompt version but carries no usage.
+- **Every answer links to its prompt version,** so latency, cost and scores break down by version.
+
+```
+$ llm-bonsai probe eval --prompt strict
+ #   keyword   judge   question                                answer
+ 1   pass          5   How long do I have to ask for a refund? You have 30 days to request a refund.
+ 2   pass          5   When will my refund arrive?             Your refund will reach the original payment method within 5 to 10 business days…
+ 5   pass          5   How soon do you answer a chargeback?    We answer chargebacks within 7 days.
+ ⋮   (8 of 8 pass the keyword check, all rated 5, with both prompts)
+```
+
+- **Each run is a Langfuse experiment** over the `support-faq` dataset. The dataset items have fixed ids, so both prompts run against the same data. Run names carry a timestamp, because runs with the same name would merge.
+- **The keyword check** ignores case and matches from the start of a word, so `30 days` doesn't match `130 days`. It's predictable, but it only knows the words it was given.
+- **A judge is only as good as its calibration.** Here every answer is right and rated 5, so this run can't tell a working judge from one that always says 5; the probe says so.
+  - Tested separately on known pairs, `qwen2.5:1.5b` gave the reference answer 5 and a wrong one 3 in 7 of 8 pairs. It ranks correctly, but its "3 = partly" lets plain wrong answers off lightly.
+  - The smaller `qwen2.5:0.5b` couldn't judge at all.
+  - Replies the probe can't parse are recorded as `judge-parsed = 0`, never as a rating.
+  - That's why a real judge is **checked against human labels** before anyone trusts it.
+- **Retrieval is keyword overlap with crude suffix stripping,** so "chargeback" still finds "Chargebacks". Without it, that question found nothing and the model made up an answer. Real systems use embeddings for this.
+
+## Phase 6: Gateway metrics
+
+The gateway's `prometheus` callback, enabled next to `langfuse_otel` in `src/llm_bonsai/infra/litellm/values.yaml`, serves metrics on `/metrics`. After one smoke run it exports ~300 samples across ~75 metric names. They cover requests, failures, tokens, spend and latency, including time to first token, per key, team and model group.
+
+- **Only admin keys can read them.** No key, or a team key, gets a 401.
+- **`/metrics` redirects (307) to `/metrics/`**, so `curl` without `-L` prints nothing.
+- **Langfuse and Prometheus answer different questions.** Langfuse keeps every request, so you can dig into one. Prometheus keeps counters you can graph and alert on.
+- **Every new key or client adds time series** (one per combination of label values). Labels include the hashed key, the client IP and the user agent. At real scale, trim them with `prometheus_exclude_labels`.
+
+`setup prometheus` is optional and needs the gateway running. It adds one Prometheus pod (`src/llm_bonsai/infra/prometheus/prometheus.yaml`) that scrapes every 15 seconds and keeps a day of data in an `emptyDir`, so the data is gone when the pod is replaced. It used ~36 MiB.
+
+- **Prometheus has its own key.** It belongs to a read-only admin user (`proxy_admin_viewer`) and only works on `/metrics`. It's saved as `LITELLM_KEY_PROMETHEUS` and mounted from a Secret. Tested: it scrapes fine, and gets a 403 on chat and on the management API. A viewer key without that route limit could still call models and spend budget.
+- **It scrapes each gateway pod separately,** found through the Kubernetes API with a Role that can only read pods in `llm`. Through the Service, each scrape would land on a different replica and the counters would jump around. With 2 replicas, both showed up as `UP`.
+- **Config changes apply without a restart** (`--config.auto-reload`). The ConfigMap is mounted as a directory, because a `subPath` mount never sees updates.
+- **Every throwaway probe key leaves its own series** for the whole day of retention: ~620 series after a few probes.
+- **Not covered:** Grafana and alerting. In production that's the Prometheus Operator, with a `ServiceMonitor` and recording rules.

@@ -59,7 +59,10 @@ CASES = [
 
 
 def mentions(answer: str, options: list[str]) -> bool:
-    """Whether `answer` contains any option as whole words, ignoring case ("30 days" doesn't match "130 days")."""
+    """Whether `answer` contains any option starting at a word boundary, ignoring case.
+
+    "30 days" doesn't match "130 days", but "until it ship" matches "until it ships".
+    """
     text = answer.lower()
     return any(re.search(rf"(?<!\w){re.escape(option.lower())}", text) for option in options)
 
