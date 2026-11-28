@@ -25,13 +25,14 @@ classifiers = [
     "Topic :: System :: Systems Administration",
     "Typing :: Typed",
 ]
+# Capped below the next breaking release: the next major, or the next minor while still 0.x.
 dependencies = [
-    "httpx>=0.29.0",
+    "httpx>=0.29.0,<0.30",
     "langfuse>=5.2,<6",
-    "openai>=3.60.0",
-    "python-dotenv>=1.2.4",
-    "rich>=15.0.0",
-    "typer>=0.29.3",
+    "openai>=3.60.0,<4",
+    "python-dotenv>=1.2.4,<2",
+    "rich>=15.0.0,<16",
+    "typer>=0.29.3,<0.30",
 ]
 
 [project.urls]
@@ -43,6 +44,10 @@ Changelog = "https://github.com/cauabernardino/llm-bonsai/releases"
 
 [project.scripts]
 llm-bonsai = "llm_bonsai.cli:main"
+
+[tool.uv.build-backend]
+# The source archive also carries what's needed to run the tests and set up a lab from it.
+source-include = ["tests/**", ".env.example", "Makefile", "CONTRIBUTING.md"]
 
 [build-system]
 requires = ["uv_build>=0.13.7,<0.14"]
