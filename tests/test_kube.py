@@ -1,8 +1,10 @@
+import re
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from llm_bonsai.catalog import LAB_NAMESPACES
 from llm_bonsai.clients.kube import Kube
 from llm_bonsai.config import CHECKOUT, INFRA, EnvFile, LabConfig, infra_file, lab_home
 from llm_bonsai.errors import LabError
@@ -19,13 +21,13 @@ def test_upgrade_args_for_a_repo_chart_with_values_and_overrides() -> None:
         release="ollama",
         chart="ollama",
         version="1.0.0",
-        namespace="llm",
+        namespace="models",
         repo="https://example.test/",
         values="ollama/values.yaml",
         wait_timeout="10m",
     )
     assert KUBE.upgrade_args(chart, ["a=1", "b="]) == [
-        "upgrade", "--install", "ollama", "ollama", "--version", "1.0.0", "-n", "llm",
+        "upgrade", "--install", "ollama", "ollama", "--version", "1.0.0", "-n", "models",
         "--repo", "https://example.test/", "-f", str(INFRA / "ollama/values.yaml"),
         "--wait", "--timeout", "10m", "--set", "a=1", "--set", "b=",
     ]  # fmt: skip
@@ -39,7 +41,7 @@ def test_upgrade_args_for_an_oci_chart_creating_its_namespace() -> None:
 
 
 def test_kubectl_is_pinned_to_the_lab_context() -> None:
-    assert KUBE.kubectl_argv("llm") == ["kubectl", "--context", "lab-ctx", "-n", "llm"]
+    assert KUBE.kubectl_argv("gateway") == ["kubectl", "--context", "lab-ctx", "-n", "gateway"]
 
 
 def test_context_comes_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -82,16 +84,16 @@ def volume(name: str, namespace: str, path: str | None = None) -> dict[str, Any]
 
 def test_orphaned_volumes_are_the_lab_namespaces_pvs_and_their_minikube_directories() -> None:
     volumes = [
-        volume("ollama", "llm", "/tmp/hostpath-provisioner/llm/ollama"),
+        volume("ollama", "models", "/tmp/hostpath-provisioner/models/ollama"),
         volume("keeper", "observability", "/tmp/hostpath-provisioner/observability/keeper"),
         volume("other-app", "default", "/tmp/hostpath-provisioner/default/data"),
-        volume("not-hostpath", "llm"),
-        volume("outside-root", "llm", "/var/lib/data"),
+        volume("not-hostpath", "gateway"),
+        volume("outside-root", "gateway", "/var/lib/data"),
         {"metadata": {"name": "unclaimed"}, "spec": {"hostPath": {"path": "/tmp/hostpath-provisioner/x"}}},
     ]
     assert infra.orphaned_volumes(volumes) == (
         ["ollama", "keeper", "not-hostpath", "outside-root"],
-        ["/tmp/hostpath-provisioner/llm/ollama", "/tmp/hostpath-provisioner/observability/keeper"],
+        ["/tmp/hostpath-provisioner/models/ollama", "/tmp/hostpath-provisioner/observability/keeper"],
     )
 
 
@@ -100,12 +102,26 @@ def namespace(name: str, labels: dict[str, str] | None = None) -> dict[str, Any]
 
 
 def test_teardown_only_empties_namespaces_llm_bonsai_created() -> None:
-    owned = namespace("llm", {"app.kubernetes.io/part-of": "llm-bonsai"})
+    owned = namespace("gateway", {"app.kubernetes.io/part-of": "llm-bonsai"})
     unlabelled = namespace("observability")
     someone_elses = namespace("observability", {"app.kubernetes.io/part-of": "their-stack"})
     assert infra.foreign_namespaces([owned]) == []
     assert infra.foreign_namespaces([owned, unlabelled]) == ["observability"]
     assert infra.foreign_namespaces([someone_elses]) == ["observability"]
+    assert infra.foreign_namespaces([namespace("default")]) == []
+
+
+def test_namespaces_yaml_creates_exactly_the_lab_namespaces_with_its_label() -> None:
+    documents = infra_file("namespaces.yaml").read_text().split("\n---\n")
+    names = [re.search(r"^  name: (\S+)$", document, re.MULTILINE) for document in documents]
+    assert [match.group(1) for match in names if match] == list(LAB_NAMESPACES)
+    assert all("app.kubernetes.io/part-of: llm-bonsai" in document for document in documents)
+
+
+def test_manifests_only_use_the_lab_namespaces() -> None:
+    for relative in ("postgres/postgres.yaml", "valkey/valkey.yaml", "prometheus/prometheus.yaml"):
+        used = set(re.findall(r"^\s+namespace: (\S+)$", infra_file(relative).read_text(), re.MULTILINE))
+        assert used and used <= set(LAB_NAMESPACES), relative
 
 
 def test_the_lab_uses_its_own_minikube_profile_by_default(monkeypatch: pytest.MonkeyPatch) -> None:

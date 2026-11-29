@@ -2,10 +2,13 @@
 
 from llm_bonsai.models import Service, Team
 
-LLM_NAMESPACE = "llm"
-OBSERVABILITY_NAMESPACE = "observability"
+# Also spelled out in infra/ (namespaces.yaml, the plain manifests, Service hosts in the values files).
+GATEWAY_NAMESPACE = "gateway"  # LiteLLM and the state only it uses: Postgres, Valkey
+MODELS_NAMESPACE = "models"  # model servers: Ollama
+OBSERVABILITY_NAMESPACE = "observability"  # Langfuse and Prometheus
+LAB_NAMESPACES = (GATEWAY_NAMESPACE, MODELS_NAMESPACE, OBSERVABILITY_NAMESPACE)
 
-GATEWAY = Service(LLM_NAMESPACE, "litellm", 4000)
+GATEWAY = Service(GATEWAY_NAMESPACE, "litellm", 4000)
 LANGFUSE = Service(OBSERVABILITY_NAMESPACE, "langfuse-web", 3000)
 # Optional (`llm-bonsai setup prometheus`): not part of `setup all`.
 PROMETHEUS = Service(OBSERVABILITY_NAMESPACE, "prometheus", 9090)

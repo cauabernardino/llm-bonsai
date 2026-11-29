@@ -28,9 +28,9 @@ flowchart LR
 
 | Component | Plays the role of | Namespace |
 |---|---|---|
-| LiteLLM proxy | The LLM gateway: single endpoint, per-team keys, budgets and limits, fallbacks, caching | `llm` |
-| Ollama + a 1.5B model | Self-hosted model serving (vLLM/TGI on GPUs in production) | `llm` |
-| Postgres, Valkey | The gateway's system of record, and its shared counters and cache | `llm` |
+| LiteLLM proxy | The LLM gateway: single endpoint, per-team keys, budgets and limits, fallbacks, caching | `gateway` |
+| Ollama + a 1.5B model | Self-hosted model serving (vLLM/TGI on GPUs in production) | `models` |
+| Postgres, Valkey | The gateway's system of record, and its shared counters and cache | `gateway` |
 | Langfuse | Tracing, prompt management, datasets and evals | `observability` |
 | Prometheus | Metrics scraping and queries | `observability` |
 

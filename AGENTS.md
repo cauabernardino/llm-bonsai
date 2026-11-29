@@ -17,7 +17,7 @@ Use the vocabulary in [GLOSSARY.md](GLOSSARY.md) in code, output and docs. Some 
 - **Read credentials through `lab.env` (`EnvFile`), never `os.environ`.** A key exported for another Langfuse must not reach the lab.
 - **Pass secrets on stdin** (`kube.apply_objects`, `kubectl apply -f -`): `shell.run` prints the full argv when a command fails.
 - **Raise `LabError` for expected failures,** with a message that names the fix. Let management-API `httpx.HTTPStatusError`s propagate. `cli.main` prints both, and `cli.describe` leaves out the query string, which could hold a key.
-- **Take names from `catalog.py`** (namespaces, Services, model groups, teams) rather than spelling `"llm"` or `"support-bot"` inline. Model groups are also declared in `src/llm_bonsai/infra/litellm/values.yaml`, so a new or renamed group changes both.
+- **Take names from `catalog.py`** (namespaces, Services, model groups, teams) rather than spelling `"gateway"` or `"support-bot"` inline. Model groups and namespaces are also spelled out under `src/llm_bonsai/infra/` (values files, plain manifests), so a new or renamed one changes both.
 - **Probes follow `report.py`.** It never parses rich markup, because model answers are full of brackets. The decisions behind a probe's summary live in pure functions (`takeaways`, or `assess` in chaos) tested in `tests/test_takeaways.py`, including the branch where the lab misbehaves. `probe smoke` is the pass/fail exception.
 - **Gateway clients have `max_retries=0` on purpose.** The probes show what the gateway really does, so keep retries out of gateway calls.
 - **Probes that use up a budget or a rate limit run on `gateway.temporary_key(...)`**, so the long-lived team keys survive re-runs.

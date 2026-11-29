@@ -6,7 +6,7 @@ import secrets
 from collections.abc import Callable
 from typing import Any
 
-from llm_bonsai.catalog import LLM_NAMESPACE, OBSERVABILITY_NAMESPACE
+from llm_bonsai.catalog import GATEWAY_NAMESPACE, OBSERVABILITY_NAMESPACE
 from llm_bonsai.config import EnvFile
 
 
@@ -36,7 +36,7 @@ GENERATORS: dict[str, Callable[[], str]] = {
 
 # The Secrets holding passwords that Postgres and ClickHouse keep from their first start:
 # replacing them breaks the lab until its volumes are wiped.
-PERSISTED_SECRETS = (("litellm-db", LLM_NAMESPACE), ("langfuse", OBSERVABILITY_NAMESPACE))
+PERSISTED_SECRETS = (("litellm-db", GATEWAY_NAMESPACE), ("langfuse", OBSERVABILITY_NAMESPACE))
 
 
 def secret(name: str, namespace: str, data: dict[str, str]) -> dict[str, Any]:
@@ -66,11 +66,11 @@ def kubernetes_secrets(env: EnvFile) -> list[dict[str, Any]]:
         ]
     }
     return [
-        secret("litellm-master-key", LLM_NAMESPACE, {"master-key": env.get("LITELLM_MASTER_KEY")}),
-        secret("litellm-db", LLM_NAMESPACE, {"username": "litellm", "password": env.get("LITELLM_DB_PASSWORD")}),
+        secret("litellm-master-key", GATEWAY_NAMESPACE, {"master-key": env.get("LITELLM_MASTER_KEY")}),
+        secret("litellm-db", GATEWAY_NAMESPACE, {"username": "litellm", "password": env.get("LITELLM_DB_PASSWORD")}),
         secret(
             "litellm-langfuse",
-            LLM_NAMESPACE,
+            GATEWAY_NAMESPACE,
             {
                 "LANGFUSE_PUBLIC_KEY": env.get("LANGFUSE_PUBLIC_KEY"),
                 "LANGFUSE_SECRET_KEY": env.get("LANGFUSE_SECRET_KEY"),
