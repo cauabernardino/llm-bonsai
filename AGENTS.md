@@ -10,7 +10,7 @@ Use the vocabulary in [GLOSSARY.md](GLOSSARY.md) in code, output and docs. Some 
 
 ## Rules behind the layout
 
-[CONTRIBUTING.md](CONTRIBUTING.md) has the ground rules, where versions are pinned, and the recipe for adding a probe. The README's [repository layout](README.md#repository-layout) maps the modules.
+[CONTRIBUTING.md](CONTRIBUTING.md) has the ground rules, where versions are pinned, and the recipe for adding a probe. Its [repository layout](CONTRIBUTING.md#repository-layout) maps the modules.
 
 - **Get clients from the `Lab`**: `Lab.of(ctx)`, then `lab.kube`, `lab.gateway`, `lab.langfuse`, `lab.tunnels`, `lab.installer`. Closing the Lab when the command ends is what stops its port-forwards, even on Ctrl-C or SIGTERM.
 - **Run kubectl and helm through `Kube`.** It pins every call to the lab's kube context, so the CLI never touches another cluster.

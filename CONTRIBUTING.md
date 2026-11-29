@@ -13,6 +13,8 @@ uv run llm-bonsai --help     # the CLI from your checkout; its .env lives here
 
 `make check` needs no cluster: the tests cover the pure logic (parsers, takeaways, preflight rules, argv building) against fakes. Anything that talks to the lab is checked by running it: `uv run llm-bonsai probe smoke` is the end-to-end test. Say in the PR which probes you ran, and on what machine.
 
+In a checkout, commands run as `uv run llm-bonsai …`, with `.env` and `bonsai.toml` in the checkout: a lab of its own, separate from an installed CLI's (see [lab home](docs/configuration.md#lab-home)). The Makefile has shortcuts: `make up` (`setup all`), `make bootstrap` (`setup teams`), `make smoke`, `make ui`, `make down` (`teardown`), `make nuke` (`teardown --cluster`).
+
 Working with a coding agent? [AGENTS.md](AGENTS.md) gives it the rules, how to verify a change, and the gotchas. [GLOSSARY.md](GLOSSARY.md) is the vocabulary for code, output and docs.
 
 ## Ground rules
@@ -22,7 +24,7 @@ A PR that breaks one of these needs to say why.
 - **No paid API keys.** Everything runs on local models. A cloud model may appear only as a commented-out example.
 - **No Bitnami images or charts.** Use official images, with plain manifests when there's no official chart.
 - **One replica of everything, small models, tight limits.** Probes that need more (like `probe replicas`) scale up and put things back.
-- **Stay inside the memory budget.** The cluster gets 14 GiB. A new piece needs requests and limits, and its measured RAM goes in the [memory budget](README.md#memory-budget) table.
+- **Stay inside the memory budget.** The cluster gets 14 GiB. A new piece needs requests and limits, and its measured RAM goes in the [memory budget](docs/memory.md) table.
 - **Pin every version.** No `latest`, no floating chart versions.
 - **Teach.** Output says what happened, with real numbers, and only claims what that run showed.
 
@@ -33,9 +35,33 @@ A PR that breaks one of these needs to say why.
 - **Tool floors and host requirements:** `src/llm_bonsai/setup/preflight.py`. The kubectl floor follows the Kubernetes version.
 - **Python dependencies:** `pyproject.toml` sets the ranges, `uv.lock` pins them. Run `uv lock` after changing them; CI fails on a stale lock. Each range stops below the next breaking release, because `uv tool install` ignores the lock and the caps are all an installed CLI gets. Dependabot widens them monthly.
 
-When you bump a version, update the [Pinned versions](docs/pinned-versions.md) table, the version comment at the top of the values file, and, for Kubernetes or a tool floor, the requirements table in the README.
+When you bump a version, update the [Pinned versions](docs/pinned-versions.md) table, the version comment at the top of the values file, and, for Kubernetes or a tool floor, the requirements in the README's quick start.
 
 Model groups, teams and their limits are in `src/llm_bonsai/catalog.py`. The gateway's model list is in `src/llm_bonsai/infra/litellm/values.yaml`.
+
+## Repository layout
+
+```
+Makefile                  shortcuts for the CLI, plus `make check`
+src/llm_bonsai/           the package behind the `llm-bonsai` command
+  infra/                  what the CLI installs (Helm values, plain manifests); ships in the wheel
+  cli.py                  root command: setup / probe / ui / chat / config / teardown
+  lab.py                  Lab: the clients one command uses, closed (with its port-forwards) when it ends
+  config.py               where the lab is: lab home, .env (the only source of credentials), kube context, infra files
+  lab_config.py           bonsai.toml: the user's lab config, strict pydantic models, versioned
+  catalog.py              namespaces, Services, model groups, teams
+  models.py               shared records, including the ones parsed from API JSON
+  assistant.py            the demo support assistant
+  chat.py                 `llm-bonsai chat`: a streamed conversation through the gateway
+  report.py               output conventions every probe follows
+  clients/                shell, Kube (pinned kubectl/helm), port-forward tunnels, Gateway, Langfuse
+  setup/                  one module per `setup` concern: preflight, credentials, infra, teams, prometheus
+  probe/                  one module per probe
+tests/                    unit tests for the pure logic; no cluster needed
+docs/                     the guides linked from the README; adr/ for decisions
+AGENTS.md                 context for coding agents
+GLOSSARY.md               the project's vocabulary
+```
 
 ## Adding a probe
 
