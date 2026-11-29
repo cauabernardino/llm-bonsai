@@ -10,8 +10,8 @@ from llm_bonsai.catalog import COMPONENTS
 from llm_bonsai.clients.kube import Kube
 from llm_bonsai.commands.status import memory_cells, memory_total, show
 from llm_bonsai.config.location import LabLocation
+from llm_bonsai.core.errors import LabError
 from llm_bonsai.core.status import GIB, ComponentStatus, assess, capacity_note, quantity, unhealthy
-from llm_bonsai.errors import LabError
 from llm_bonsai.models.kube import Node, Pod, PodMetrics
 
 

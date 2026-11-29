@@ -20,9 +20,9 @@ from rich.text import Text
 
 from llm_bonsai import report
 from llm_bonsai.catalog import SUPPORT_BOT, key_var
+from llm_bonsai.clients.lab import Lab
 from llm_bonsai.clients.langfuse import Langfuse
 from llm_bonsai.core.assistant import PROMPT_NAME, SupportAssistant, Variant, ensure_prompt
-from llm_bonsai.lab import Lab
 
 if TYPE_CHECKING:  # the SDK doesn't re-export it, so it can only come from its private package
     from langfuse._client.datasets import DatasetClient  # pyright: ignore[reportMissingTypeStubs]

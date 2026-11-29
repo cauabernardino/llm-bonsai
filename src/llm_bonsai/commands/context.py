@@ -2,8 +2,8 @@
 
 import typer
 
+from llm_bonsai.clients.lab import Lab
 from llm_bonsai.core.install.infra import Installer
-from llm_bonsai.lab import Lab
 
 
 def lab_of(ctx: typer.Context) -> Lab:

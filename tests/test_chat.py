@@ -3,8 +3,8 @@ import pytest
 from llm_bonsai.commands.chat import Command, parse, split_typed, stats
 from llm_bonsai.config.lab_config import LabConfig
 from llm_bonsai.core.chat import Conversation, Reply, default_model, key_holder
+from llm_bonsai.core.errors import LabError
 from llm_bonsai.core.teams import planned
-from llm_bonsai.errors import LabError
 
 
 def test_each_turn_sends_the_system_prompt_the_history_and_the_new_message() -> None:

@@ -1,8 +1,8 @@
 """What Ollama keeps on disk, against the model groups the lab config declares."""
 
 from llm_bonsai.catalog import MODELS_NAMESPACE
-from llm_bonsai.errors import LabError
-from llm_bonsai.lab import Lab
+from llm_bonsai.clients.lab import Lab
+from llm_bonsai.core.errors import LabError
 
 
 def ollama_tags(ollama_list: str) -> set[str]:

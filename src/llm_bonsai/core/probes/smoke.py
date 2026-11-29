@@ -15,8 +15,8 @@ from openai.types.chat import ChatCompletionMessageParam
 
 from llm_bonsai import report
 from llm_bonsai.catalog import CHAT_BROKEN, SUPPORT_BOT, key_var
+from llm_bonsai.clients.lab import Lab
 from llm_bonsai.clients.langfuse import run_id
-from llm_bonsai.lab import Lab
 
 # support-bot may use the default chat and embedding model groups, but not chat-broken.
 FORBIDDEN_MODEL = CHAT_BROKEN

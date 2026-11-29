@@ -11,6 +11,7 @@ from rich.text import Text
 from llm_bonsai import report
 from llm_bonsai.clients.gateway import GatewayAdmin
 from llm_bonsai.commands.context import lab_of
+from llm_bonsai.core.errors import LabError
 from llm_bonsai.core.usage import (
     MAX_RANGE_DAYS,
     By,
@@ -22,7 +23,6 @@ from llm_bonsai.core.usage import (
     today_utc,
     total,
 )
-from llm_bonsai.errors import LabError
 from llm_bonsai.models.usage import SpendMetrics
 
 

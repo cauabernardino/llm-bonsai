@@ -13,10 +13,10 @@ import httpx
 import typer
 
 from llm_bonsai import __version__, report
+from llm_bonsai.clients.lab import Lab
 from llm_bonsai.commands import chat, config, probe, setup, status, teardown, ui, usage
 from llm_bonsai.config.location import LabLocation
-from llm_bonsai.errors import LabError
-from llm_bonsai.lab import Lab
+from llm_bonsai.core.errors import LabError
 
 app = typer.Typer(
     help="A real GenAI platform, deliberately kept tiny: LiteLLM, Ollama, Langfuse and Prometheus on Kubernetes.",

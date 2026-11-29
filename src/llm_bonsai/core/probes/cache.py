@@ -15,7 +15,7 @@ from rich.text import Text
 
 from llm_bonsai import report
 from llm_bonsai.catalog import SUPPORT_BOT, key_var
-from llm_bonsai.lab import Lab
+from llm_bonsai.clients.lab import Lab
 
 
 @dataclass(frozen=True)

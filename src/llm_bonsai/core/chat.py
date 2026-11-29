@@ -16,11 +16,11 @@ from openai.types.chat import (
     ChatCompletionUserMessageParam,
 )
 
+from llm_bonsai.clients.lab import Lab
 from llm_bonsai.clients.langfuse import run_id
 from llm_bonsai.config.lab_config import LabConfig
+from llm_bonsai.core.errors import LabError
 from llm_bonsai.core.teams import planned
-from llm_bonsai.errors import LabError
-from llm_bonsai.lab import Lab
 from llm_bonsai.models.lab import Member, Team
 
 

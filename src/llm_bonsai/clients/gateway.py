@@ -18,7 +18,7 @@ from llm_bonsai.catalog import GATEWAY, GATEWAY_POD_LABELS
 from llm_bonsai.clients.kube import Kube
 from llm_bonsai.clients.tunnels import Tunnels
 from llm_bonsai.config.env import EnvFile
-from llm_bonsai.errors import LabError
+from llm_bonsai.core.errors import LabError
 from llm_bonsai.models.gateway import GatewayTeam, KeyInfo
 from llm_bonsai.models.kube import Pod
 from llm_bonsai.models.usage import DailyActivity

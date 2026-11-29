@@ -9,9 +9,9 @@ from llm_bonsai.clients.kube import Kube
 from llm_bonsai.config.env import EnvFile
 from llm_bonsai.config.lab_config import Access, LabConfig, ModelGroup, Ollama, Ports, Price
 from llm_bonsai.config.location import CHECKOUT, INFRA, LabLocation, infra_file, lab_home
+from llm_bonsai.core.errors import LabError
 from llm_bonsai.core.install import infra
 from llm_bonsai.core.install.credentials import GENERATORS
-from llm_bonsai.errors import LabError
 from llm_bonsai.models.lab import Chart
 
 LOCATION = LabLocation.from_environment()

@@ -12,8 +12,8 @@ from dataclasses import dataclass
 
 from llm_bonsai.catalog import COMPONENTS
 from llm_bonsai.clients.kube import Kube
+from llm_bonsai.core.errors import LabError
 from llm_bonsai.core.install.infra import CLUSTER_CPUS, CLUSTER_MEMORY_GIB
-from llm_bonsai.errors import LabError
 from llm_bonsai.models.kube import Node, NodeMetrics, Pod, PodMetrics
 from llm_bonsai.models.lab import Component
 

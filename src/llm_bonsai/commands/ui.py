@@ -9,8 +9,8 @@ from llm_bonsai import report
 from llm_bonsai.clients.tunnels import PortForward, port_in_use
 from llm_bonsai.commands.context import lab_of
 from llm_bonsai.config import lab_config
+from llm_bonsai.core.errors import LabError
 from llm_bonsai.core.pages import installed_langfuse_url, login_mismatch, pages, prometheus_installed
-from llm_bonsai.errors import LabError
 
 
 def command(ctx: typer.Context) -> None:
