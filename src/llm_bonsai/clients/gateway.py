@@ -18,7 +18,7 @@ from llm_bonsai.clients.kube import Kube
 from llm_bonsai.clients.tunnels import Tunnels
 from llm_bonsai.config import EnvFile
 from llm_bonsai.errors import LabError
-from llm_bonsai.models import GatewayPod, GatewayTeam, KeyInfo
+from llm_bonsai.models import GatewayTeam, KeyInfo, Pod
 
 # A port-forward pinned to a pod that is shutting down accepts connections but never
 # answers; after this long without an answer, reconnect to pick a live pod.
@@ -193,7 +193,7 @@ class Gateway:
             finally:
                 admin.delete_key(key)
 
-    def pods(self, include_terminating: bool = False) -> list[GatewayPod]:
+    def pods(self, include_terminating: bool = False) -> list[Pod]:
         found = self._kube.kubectl_json("get", "pods", "-l", GATEWAY_POD_LABELS, namespace=GATEWAY.namespace)
-        pods = [GatewayPod.model_validate(pod) for pod in found["items"]]
+        pods = [Pod.model_validate(pod) for pod in found["items"]]
         return pods if include_terminating else [pod for pod in pods if not pod.terminating]

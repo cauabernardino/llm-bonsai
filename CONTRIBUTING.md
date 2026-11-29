@@ -45,14 +45,15 @@ The default model groups and the lab config's schema are in `src/llm_bonsai/lab_
 Makefile                  shortcuts for the CLI, plus `make check`
 src/llm_bonsai/           the package behind the `llm-bonsai` command
   infra/                  what the CLI installs (Helm values, plain manifests); ships in the wheel
-  cli.py                  root command: setup / probe / ui / chat / config / teardown
+  cli.py                  root command: setup / status / probe / ui / chat / config / teardown
   lab.py                  Lab: the clients one command uses, closed (with its port-forwards) when it ends
   config.py               where the lab is: lab home, .env (the only source of credentials), kube context, infra files
   lab_config.py           bonsai.toml: the user's lab config, strict pydantic models, versioned
-  catalog.py              namespaces, Services, the probe teams and chat-broken
+  catalog.py              namespaces, Services, components, the probe teams and chat-broken
   models.py               shared records, including the ones parsed from API JSON
   assistant.py            the demo support assistant
   chat.py                 `llm-bonsai chat`: a streamed conversation through the gateway
+  status.py               `llm-bonsai status`: each component's pods, from kubectl alone
   report.py               output conventions every probe follows
   clients/                shell, Kube (pinned kubectl/helm), port-forward tunnels, Gateway, Langfuse
   setup/                  one module per `setup` concern: preflight, credentials, infra, teams, prometheus

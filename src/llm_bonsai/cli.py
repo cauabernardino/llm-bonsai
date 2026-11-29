@@ -1,7 +1,7 @@
 """The `llm-bonsai` command.
 
-`setup` builds the lab, `probe` pokes it, `ui` opens it in a browser, `config` shows how it's
-configured, `teardown` removes it.
+`setup` builds the lab, `status` shows its pods, `probe` pokes it, `ui` opens it in a browser,
+`config` shows how it's configured, `teardown` removes it.
 """
 
 import json
@@ -18,7 +18,7 @@ import tomli_w
 import typer
 from rich.text import Text
 
-from llm_bonsai import __version__, chat, lab_config, report
+from llm_bonsai import __version__, chat, lab_config, report, status
 from llm_bonsai.catalog import GATEWAY, LANGFUSE, MODELS_NAMESPACE, PROMETHEUS, SUPPORT_BOT
 from llm_bonsai.clients.tunnels import PortForward, port_in_use
 from llm_bonsai.config import LabLocation
@@ -109,6 +109,17 @@ def installed_langfuse_url(lab: Lab) -> str | None:
     except LabError:
         return None  # not installed: the port-forward will say so
     return nextauth_url(values)
+
+
+@app.command("status")
+def status_command(ctx: typer.Context) -> None:
+    """Show the node and each piece of the lab: pods ready, restarts, memory used. Read-only, kubectl only.
+
+    Exits with 1 when the node or a required piece isn't ready. Whether the gateway answers requests is
+    `probe smoke`'s job.
+    """
+    if not status.run(Lab.of(ctx).kube):
+        raise typer.Exit(code=1)
 
 
 @app.command("ui")

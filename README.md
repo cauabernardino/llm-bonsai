@@ -44,6 +44,7 @@ llm-bonsai setup preflight   # read-only machine check
 llm-bonsai setup cluster     # a minikube profile of its own: 6 CPUs, 14 GiB, 40 GB
 llm-bonsai setup all         # Ollama, Postgres, Valkey, Langfuse, LiteLLM: ~6 min the first time
 llm-bonsai setup teams       # the probe teams and yours, with their keys saved to .env
+llm-bonsai status            # every piece's pods: ready, restarts, memory
 llm-bonsai probe smoke       # end-to-end check
 llm-bonsai ui                # the web pages, until Ctrl-C (see "Where to look")
 ```

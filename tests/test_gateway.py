@@ -14,7 +14,7 @@ from llm_bonsai.clients.gateway import GatewayAdmin
 from llm_bonsai.config import EnvFile
 from llm_bonsai.errors import LabError
 from llm_bonsai.lab_config import LabConfig
-from llm_bonsai.models import GatewayPod, Observation
+from llm_bonsai.models import Observation, Pod
 from llm_bonsai.setup.prometheus import SCRAPE_LIMITS, ensure_scrape_key
 from llm_bonsai.setup.teams import ensure_teams, planned
 
@@ -168,20 +168,20 @@ def test_ensure_user_leaves_an_existing_user_alone() -> None:
 
 
 def test_gateway_pod_from_the_kubernetes_api() -> None:
-    pod = GatewayPod.model_validate(
+    pod = Pod.model_validate(
         {
             "metadata": {"name": "litellm-abc", "deletionTimestamp": "2026-11-28T10:00:00Z", "uid": "ignored"},
             "status": {"conditions": [{"type": "Ready", "status": "True"}], "phase": "Running"},
         }
     )
     assert (pod.name, pod.ready, pod.terminating) == ("litellm-abc", True, True)
-    new = GatewayPod.model_validate({"metadata": {"name": "new"}, "status": {"conditions": None}})
+    new = Pod.model_validate({"metadata": {"name": "new"}, "status": {"conditions": None}})
     assert (new.name, new.ready, new.terminating) == ("new", False, False)
 
 
 def test_api_records_refuse_what_they_cant_use() -> None:
     with pytest.raises(ValidationError):
-        GatewayPod.model_validate({"metadata": {}})  # no name
+        Pod.model_validate({"metadata": {}})  # no name
     with pytest.raises(ValidationError):
         Observation.model_validate({"id": "x", "traceId": "t", "type": "SPAN", "level": "DEFAULT", "startTime": "soon"})
 
