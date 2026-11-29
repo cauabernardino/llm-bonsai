@@ -4,6 +4,7 @@ Both go through a port-forward opened on first use. The SDK is built on first us
 and shut down (flushing what it buffered) before that port-forward closes.
 """
 
+import logging
 import time
 import urllib.parse
 import uuid
@@ -11,6 +12,8 @@ from collections.abc import Callable
 
 import httpx
 import langfuse as lf
+from langfuse.api import NotFoundError
+from langfuse.model import ChatPromptClient
 
 from llm_bonsai.catalog import LANGFUSE, LANGFUSE_PROJECT_ID
 from llm_bonsai.clients.tunnels import Tunnels
@@ -18,6 +21,22 @@ from llm_bonsai.config.env import EnvFile
 from llm_bonsai.models.langfuse import Observation
 
 FIELDS = "core,basic,usage,model,prompt,metadata"
+
+
+def find_prompt(sdk: lf.Langfuse, name: str, label: str) -> ChatPromptClient | None:
+    """The chat prompt's version with `label`, or None.
+
+    No retries and no SDK warning: a 404 is expected on the first run, not a network blip.
+    """
+    logger = logging.getLogger("langfuse")
+    level = logger.level
+    logger.setLevel(logging.ERROR)
+    try:
+        return sdk.get_prompt(name, label=label, type="chat", cache_ttl_seconds=0, max_retries=0)
+    except NotFoundError:
+        return None
+    finally:
+        logger.setLevel(level)
 
 
 def run_id(prefix: str) -> str:

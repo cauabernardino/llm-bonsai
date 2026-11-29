@@ -340,18 +340,24 @@ def write_starter(home: Path) -> Path:
     return path
 
 
-def upgrade(path: Path, document: dict[str, Any]) -> dict[str, Any]:
-    """The document in the current schema version."""
+def schema_version(path: Path, document: dict[str, Any], newest: int) -> int:
+    """The `version` a versioned file states, if this llm-bonsai can read it."""
     version = document.get("version")
     if version is None:
-        raise LabError(f"{path}: no schema version; add `version = {VERSION}` as its first line")
+        raise LabError(f"{path}: no schema version; add `version = {newest}` as its first line")
     if not isinstance(version, int) or isinstance(version, bool) or version < 1:
         raise LabError(f"{path}: version must be a positive integer, not {version!r}")
-    if version > VERSION:
+    if version > newest:
         raise LabError(
-            f"{path} uses schema version {version}, and this llm-bonsai reads up to version {VERSION}: "
+            f"{path} uses schema version {version}, and this llm-bonsai reads up to version {newest}: "
             "upgrade llm-bonsai"
         )
+    return version
+
+
+def upgrade(path: Path, document: dict[str, Any]) -> dict[str, Any]:
+    """The document in the current schema version."""
+    version = schema_version(path, document, VERSION)
     if version < VERSION:
         # On stderr: `config show --format toml > bonsai.toml` is how the file gets upgraded.
         report.err_console.print(
@@ -370,12 +376,13 @@ def upgrade(path: Path, document: dict[str, Any]) -> dict[str, Any]:
 INNER_KEY = re.compile(r"[a-z_]+(\[\d+\])?(\.[a-z_]+)*: ")
 
 
-def problem(path: Path, error: ValidationError) -> LabError:
-    """The first thing wrong with the file, in its own terms: the key, and what was there."""
+def problem(path: Path, error: ValidationError, root: type[BaseModel] | None = None) -> LabError:
+    """The first thing wrong with a strict TOML file, in its own terms: the key, and what was there.
+    `root` is the model of the whole file: the lab config's by default."""
     first = error.errors()[0]
     key = dotted(first["loc"])
     if first["type"] == "extra_forbidden":
-        expected = ", ".join(table_at(first["loc"][:-1]).model_fields)
+        expected = ", ".join(table_at(first["loc"][:-1], root or Document).model_fields)
         return LabError(f"{path}: unknown key {key} (expected one of: {expected})")
     if first["type"] == "model_type":
         return LabError(f"{path}: {key} must be a table, not {first['input']!r}")
@@ -398,9 +405,9 @@ def dotted(loc: tuple[int | str, ...]) -> str:
     return "".join(f"[{part}]" if isinstance(part, int) else f".{part}" for part in loc).removeprefix(".")
 
 
-def table_at(loc: tuple[int | str, ...]) -> type[BaseModel]:
+def table_at(loc: tuple[int | str, ...], root: type[BaseModel]) -> type[BaseModel]:
     """The model behind a table of the file, by its location from the top (array indexes skipped)."""
-    model: type[BaseModel] = Document
+    model = root
     for part in loc:
         if isinstance(part, int):
             continue

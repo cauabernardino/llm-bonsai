@@ -1,7 +1,7 @@
 """The `llm-bonsai` command: the root app, which registers every command and turns failures into messages.
 
-`setup` builds the lab, `status` shows its pods, `usage` its traffic, `probe` pokes it, `ui` opens it
-in a browser, `config` shows how it's configured, `teardown` removes it.
+`setup` builds the lab, `status` shows its pods, `usage` its traffic, `probe` pokes it, `eval` scores
+your own suites, `ui` opens it in a browser, `config` shows how it's configured, `teardown` removes it.
 """
 
 import signal
@@ -14,7 +14,7 @@ import typer
 
 from llm_bonsai import __version__, report
 from llm_bonsai.clients.lab import Lab
-from llm_bonsai.commands import chat, config, probe, setup, status, teardown, ui, usage
+from llm_bonsai.commands import chat, config, evals, probe, setup, status, teardown, ui, usage
 from llm_bonsai.config.location import LabLocation
 from llm_bonsai.errors import LabError
 
@@ -26,6 +26,7 @@ app = typer.Typer(
 )
 app.add_typer(setup.app, name="setup")
 app.add_typer(probe.app, name="probe")
+app.add_typer(evals.app, name="eval")
 app.command("status")(status.command)
 app.command("usage")(usage.command)
 app.command("ui")(ui.command)

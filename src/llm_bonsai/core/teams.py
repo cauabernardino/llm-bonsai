@@ -14,6 +14,7 @@ from llm_bonsai.catalog import SCRAPE_KEY_ENV, key_var, member_id, probe_teams
 from llm_bonsai.clients.gateway import GatewayAdmin
 from llm_bonsai.config.env import EnvFile
 from llm_bonsai.config.lab_config import TEAM_NAME, LabConfig, limits
+from llm_bonsai.errors import LabError
 from llm_bonsai.models.gateway import GatewayTeam
 from llm_bonsai.models.lab import Member, Team
 
@@ -149,3 +150,18 @@ def forget_member(admin: GatewayAdmin, env: EnvFile, team: GatewayTeam, user_id:
 def forget_key(env: EnvFile, env_var: str, kept: set[str]) -> None:
     if env_var not in kept:
         env.remove(env_var)
+
+
+def key_holder(teams: Sequence[Team], name: str) -> Team | Member:
+    """The team or member a name picks: a team alias, or team/member."""
+    alias, slash, member = name.partition("/")
+    team = next((team for team in teams if team.alias == alias), None)
+    if team is None:
+        raise LabError(f"no team {alias!r}; the lab has {', '.join(team.alias for team in teams)}")
+    if not slash:
+        return team
+    found = next((m for m in team.members if m.user_id == name), None)
+    if found is None:
+        members = ", ".join(m.user_id for m in team.members) or "none"
+        raise LabError(f"team {alias} has no member {member!r} in the lab config (its members: {members})")
+    return found

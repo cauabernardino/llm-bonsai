@@ -2,7 +2,7 @@
 
 llm-bonsai is a small but real GenAI platform: a LiteLLM gateway, Ollama, Langfuse and optional Prometheus, all in a local minikube cluster, built and examined by one typed Python CLI, `llm-bonsai`. It is a home lab for learning. Output states what happened, with real numbers, and claims only what that run showed.
 
-Use the vocabulary in [GLOSSARY.md](GLOSSARY.md) in code, output and docs. Some of its terms name planned features that have no code yet: eval suite, target, scorer. Build them only when a task asks for them. In code, `LabConfig` is the lab config (`bonsai.toml`) and `LabLocation` is where the lab is (lab home, kube context). Before a hard-to-reverse change, read [docs/adr/](docs/adr/): the choice may already be deliberate.
+Use the vocabulary in [GLOSSARY.md](GLOSSARY.md) in code, output and docs. In code, `LabConfig` is the lab config (`bonsai.toml`) and `LabLocation` is where the lab is (lab home, kube context). Before a hard-to-reverse change, read [docs/adr/](docs/adr/): the choice may already be deliberate.
 
 ## Commands
 
@@ -37,6 +37,7 @@ When a cluster is up (`kubectl --context "${LLM_BONSAI_CONTEXT:-llm-bonsai}" get
 | a values file or manifest under `src/llm_bonsai/infra/` | the matching `setup <step>`, then `status` and `probe smoke`; a new or relabelled workload also needs its entry in `catalog.COMPONENTS` |
 | a probe | that probe, end to end, and read its summary against its own numbers |
 | a probe that redeploys (`setup litellm --set …`) | that probe, then check the lab is back to one replica: its overrides last until the next plain `setup litellm` |
+| eval suites or scorers | `eval init` a suite, `eval run` it twice with an edit in between (the second links a comparison), then `probe eval` |
 | teams or keys | `setup teams` twice (the second run must change nothing), then `probe smoke`; for `--prune`, a team and a member in `bonsai.toml`, removed again |
 
 `.env` is the lab's identity: its passwords are baked into the lab's databases, and in a checkout it lives at the repo root. Ask the user before:

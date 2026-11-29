@@ -79,6 +79,7 @@ Each probe opens its own connections, so nothing else needs to run. Each one pri
 | `probe load` | Past the model server's parallelism, throughput stays flat and time to first token climbs | ~1.5 min |
 | `probe app` | One trace from the app down to the model: retrieval, prompt version, the gateway's call | seconds |
 | `probe eval` | The assistant scored over a dataset; run it with `--prompt strict` too, and compare | ~40 s |
+| `eval run` | Your own eval suite: cases, a prompt and scorers in one file, each run compared with the last ([more](docs/using-the-lab.md#eval-suites)) | seconds per case |
 | `chat` | A streamed conversation with the model, as one Langfuse session ([more](docs/using-the-lab.md#chat-with-the-model)) | interactive |
 | `usage` | Requests, tokens and spend per team and member, end user or model group, over UTC days ([more](docs/using-the-lab.md#usage)) | seconds |
 
@@ -106,7 +107,7 @@ A short tour:
 ## Learn more
 
 - [How it's built](docs/how-its-built.md): phase by phase, with real output and the lessons, from why the node overstates its size to why model servers scale on queue depth.
-- [Using the lab yourself](docs/using-the-lab.md): `chat`, `curl` and the OpenAI SDK against the gateway, `usage` per team, member and model, and PromQL for its metrics.
+- [Using the lab yourself](docs/using-the-lab.md): `chat`, `curl` and the OpenAI SDK against the gateway, `usage` per team, member and model, your own eval suites, and PromQL for its metrics.
 - [Configuration](docs/configuration.md): the lab home, `bonsai.toml` (domain, ports, models), and how the lab stays in its own cluster.
 - [Memory budget](docs/memory.md): what each piece uses, idle and at peak.
 - [Troubleshooting](docs/troubleshooting.md): known symptoms, causes and fixes.

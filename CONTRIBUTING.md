@@ -56,6 +56,7 @@ src/llm_bonsai/           the package behind the `llm-bonsai` command
                           Lab: the clients one command uses, closed (with its port-forwards) when it ends
   core/                   the domains, free of the CLI: chat, status, usage, teams, pages, ollama, assistant
     install/              host checks, cluster, secrets, Helm releases, the Prometheus scrape key
+    evals/                eval suites: the file schema, scorers (shared with `probe eval`), runs
     probes/               one module per probe
   commands/               the CLI layer: one module per command or group
 tests/                    unit tests for the pure logic; no cluster needed

@@ -12,3 +12,5 @@ NOTES.md
 
 # The lab config lives in the lab home, which is the checkout when running with `uv run`.
 bonsai.toml
+# Eval suites live in the lab home too (`llm-bonsai eval init`).
+/evals/

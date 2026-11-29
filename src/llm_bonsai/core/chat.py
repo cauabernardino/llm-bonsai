@@ -6,7 +6,7 @@ session, so its turns read in order under Sessions.
 """
 
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 import openai
@@ -19,7 +19,7 @@ from openai.types.chat import (
 from llm_bonsai.clients.lab import Lab
 from llm_bonsai.clients.langfuse import run_id
 from llm_bonsai.config.lab_config import LabConfig
-from llm_bonsai.core.teams import planned
+from llm_bonsai.core.teams import key_holder, planned
 from llm_bonsai.errors import LabError
 from llm_bonsai.models.lab import Member, Team
 
@@ -85,21 +85,6 @@ class Chat:
             stream.close()
             interrupted = True
         return Reply("".join(parts), time.perf_counter() - start, ttft, tokens, interrupted)
-
-
-def key_holder(teams: Sequence[Team], name: str) -> Team | Member:
-    """The team or member a name picks: a team alias, or team/member."""
-    alias, slash, member = name.partition("/")
-    team = next((team for team in teams if team.alias == alias), None)
-    if team is None:
-        raise LabError(f"no team {alias!r}; the lab has {', '.join(team.alias for team in teams)}")
-    if not slash:
-        return team
-    found = next((m for m in team.members if m.user_id == name), None)
-    if found is None:
-        members = ", ".join(m.user_id for m in team.members) or "none"
-        raise LabError(f"team {alias} has no member {member!r} in the lab config (its members: {members})")
-    return found
 
 
 def default_model(holder: Team | Member, as_: str, config: LabConfig) -> str:

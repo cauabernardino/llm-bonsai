@@ -82,6 +82,43 @@ Not shown: 226 requests ($1.35) from the probe teams and the master key (--inclu
 - **Narrowing it:** `--team search` (a team that still exists), `--days 1`, `--since 2026-11-01 --until 2026-11-15`, at most 401 days at once. `--json` prints the same rows, and what was left out, for a script.
 - **Spend lags a few seconds:** the gateway writes it in batches.
 
+## Eval suites
+
+An eval suite is your own set of cases, scored the way `probe eval` scores the support assistant. A suite is one file, `evals/<suite>.toml` in the [lab home](configuration.md#lab-home), and each run is a Langfuse experiment:
+
+```bash
+llm-bonsai eval init capitals   # a commented starter: four capital cities
+llm-bonsai eval run capitals    # runs it, scores it, links the run in Langfuse
+llm-bonsai eval list            # every suite, and what's wrong with a broken file
+```
+
+```toml
+version = 1
+scorers = ["exact", "keyword", "judge"]
+
+[prompt]
+system = "Answer with the name of the city only, nothing else."
+user = "What is the capital of {{input}}?"
+
+[[cases]]
+id = "australia"
+input = "Australia"
+expected = "Canberra"        # exact, and the judge's reference answer
+must_mention = ["Canberra"]  # keyword: any one of these
+```
+
+- **The target** is a chat model group with the suite's `[prompt]` (`target.model`, the default chat one if unset), or the built-in support assistant (`target.assistant = "baseline"` or `"strict"`, without a `[prompt]`).
+- **Scorers:**
+  - `keyword` passes an answer that mentions one of `must_mention`.
+  - `exact` passes one that is `expected`, ignoring case, spacing and surrounding punctuation.
+  - `regex` passes one in which `pattern` is found; `(?i)` ignores case.
+  - `judge` asks a model group (`judge_model`, the default chat one if unset) for a rating from 1 to 5. The run counts replies that aren't a single number. Without a `rubric`, it rates whether the answer gives the same facts as `expected`, which every case then needs.
+
+  A case field no listed scorer reads is an error, so a typo can't go unscored. The run warns when the judge would grade its own answers.
+- **Iterating is editing the file and running it again.** A changed prompt, model group or `max_tokens` becomes a new version of the Langfuse prompt `eval-<suite>`, a changed case updates its dataset item, and a removed case is archived, so earlier runs keep it. The run says what it changed, then links the comparison with the suite's previous run. For example, asking the capitals suite for "a full sentence" leaves `keyword` and the judge at 4 of 4 and drops `exact` to 0.
+- **`--as TEAM[/MEMBER]`** picks whose key answers and judges (`support-bot` by default). The run is that key's traffic, counted against its limits and budget; a model target's requests also name it as the end user.
+- **It exits with 1** when a case fails to run, such as a timeout. A judge call that fails leaves that case unrated, and the run says so, without failing.
+
 ## Metrics
 
 The gateway serves Prometheus metrics on `/metrics`, and only an admin key may read them:
