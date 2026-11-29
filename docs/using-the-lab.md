@@ -64,26 +64,22 @@ client.chat.completions.create(
 
 ## Usage
 
-`llm-bonsai usage` adds up the gateway's requests, tokens and spend over UTC days, the last 7 by default:
+`llm-bonsai usage` adds up the gateway's requests, tokens and spend over UTC days, the last 7 by default. It counts your teams' traffic, and says what it left out:
 
 ```
 $ llm-bonsai usage
- team / key                    requests   failed     in    out     spend
- support-bot (probe team)           152       18   6625   2694     $1.19
-   team key                         152       18   6625   2694     $1.19
- search (deleted team)               12        4    217     22   $0.0258
-   search/bob (deleted)               5        1     97     10   $0.0114
-   …
- search                               2        0     81     23   $0.0127
-   search/joe                         2        0     81     23   $0.0127
- no team                             13       13    221      0        $0
-   master key                        13       13    221      0        $0
+ team / key     requests   failed   in   out     spend
+ search                2        0   81    23   $0.0127
+   search/joe          2        0   81    23   $0.0127
+ total                 2        0   81    23   $0.0127
+Not shown: 226 requests ($1.35) from the probe teams and the master key (--include-probe); 15 requests ($0.0566) from deleted teams and keys (--include-deleted).
 ```
 
-- **Each team lists its keys:** the team key, each member, and `deleted keys`, mostly the probes' throwaway ones. A key `setup teams` didn't make shows as an unknown key.
-- **History outlives teams.** A deleted team keeps its rows, named after its keys and marked `deleted team`.
+- **Each team lists its keys:** the team key and each member. A key `setup teams` didn't make shows as an unknown key, and keys the gateway didn't itemise as `other keys`.
+- **`--include-probe`** adds the probes' traffic: the probe teams' keys, their throwaway keys, and the master key, which only `probe smoke` sends requests with. `chat` without `--as` talks as `support-bot`, a probe team, so its turns count here too.
+- **`--include-deleted`** adds deleted teams and keys, whose history the gateway keeps. A deleted team is named after its keys and marked `deleted team`.
 - **Other views:** `--by model` sums by model group. `--by end-user` sums by the request's `user`: the probes send a run id there, `chat` the team or member it talks as. Requests that name no `user` aren't in it; it says how many. End users are listed under the teams of the keys they used, as those teams are now, and `--team` picks them the same way.
-- **Narrowing it:** `--team search` (a team that still exists), `--days 1`, `--since 2026-11-01 --until 2026-11-15`, at most 401 days at once. `--json` prints the same rows for a script.
+- **Narrowing it:** `--team search` (a team that still exists), `--days 1`, `--since 2026-11-01 --until 2026-11-15`, at most 401 days at once. `--json` prints the same rows, and what was left out, for a script.
 - **Spend lags a few seconds:** the gateway writes it in batches.
 
 ## Metrics

@@ -140,18 +140,40 @@ def usage_command(
     days: Annotated[int | None, typer.Option(help="The last N UTC days, today included (default 7).")] = None,
     since: Annotated[datetime | None, typer.Option(formats=["%Y-%m-%d"], help="First UTC day.")] = None,
     until: Annotated[datetime | None, typer.Option(formats=["%Y-%m-%d"], help="Last UTC day (default today).")] = None,
+    include_probe: Annotated[
+        bool,
+        typer.Option(
+            "--include-probe",
+            help="Also count the probes' traffic: the probe teams' keys (which `chat` uses without --as) "
+            "and the master key.",
+        ),
+    ] = False,
+    include_deleted: Annotated[
+        bool,
+        typer.Option("--include-deleted", help="Also count deleted teams and keys, whose history the gateway keeps."),
+    ] = False,
     as_json: Annotated[bool, typer.Option("--json", help="Print the rows as JSON instead of a table.")] = False,
 ) -> None:
     """Requests, tokens and spend from the gateway, by team and member, end user or model group.
 
-    Deleted teams and keys keep their history. End users are listed under the teams of the keys they used,
-    as those teams are named now.
+    Without the --include flags, the probes' traffic and deleted teams and keys are left out, and a note says
+    how much. End users are listed under the teams of the keys they used, as those teams are named now.
     """
     lab = Lab.of(ctx)
     configured = {team.alias for team in lab.config.teams}
     start, end = usage.window(days, since.date() if since else None, until.date() if until else None, usage.today_utc())
     with lab.gateway.admin() as admin:
-        usage.run(admin, configured=configured, by=by, team=team, start=start, end=end, as_json_output=as_json)
+        usage.run(
+            admin,
+            configured=configured,
+            by=by,
+            team=team,
+            start=start,
+            end=end,
+            include_probe=include_probe,
+            include_deleted=include_deleted,
+            as_json_output=as_json,
+        )
 
 
 @app.command("ui")

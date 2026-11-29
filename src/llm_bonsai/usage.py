@@ -18,7 +18,7 @@ from llm_bonsai import report
 from llm_bonsai.catalog import PROBE_TEAMS
 from llm_bonsai.clients.gateway import GatewayAdmin
 from llm_bonsai.errors import LabError
-from llm_bonsai.models import MASTER_KEY_USER, DailyActivity, KeyMetadata, SpendMetrics
+from llm_bonsai.models import MASTER_KEY_USER, Activity, DailyActivity, KeyActivity, KeyMetadata, SpendMetrics
 
 UNASSIGNED = "Unassigned"  # LiteLLM's entity for keys in no team, such as the master key
 MAX_RANGE_DAYS = 401  # the gateway refuses a range whose ends are more than 400 days apart
@@ -83,26 +83,67 @@ def alias_from_keys(keys: Iterable[KeyMetadata]) -> str | None:
     return None
 
 
-def by_team(days: Sequence[DailyActivity], live_teams: set[str], configured: set[str]) -> list[Row]:
-    """A row per team, with its keys under it, most spend first. `live_teams` are the ids the gateway still has."""
+@dataclass
+class Scope:
+    """Which traffic to count. By default neither the probes' (their teams' keys and the master key,
+    which only `probe smoke` sends requests with) nor deleted teams' and keys'. What's left out is
+    tallied in `hidden`, so the output can say so."""
+
+    live_teams: dict[str, str | None]  # the gateway's team ids, and their aliases
+    include_probe: bool = False
+    include_deleted: bool = False
+    hidden: dict[str, SpendMetrics] = field(default_factory=lambda: defaultdict(SpendMetrics))
+
+    def why_hidden(self, key: KeyMetadata) -> str | None:
+        """ "probe" or "deleted" for a key whose traffic isn't counted; None to count it."""
+        master = key.user_id == MASTER_KEY_USER and key.key_alias is None
+        probe = master or (key.team_id is not None and self.live_teams.get(key.team_id) in PROBE_TEAMS)
+        if probe and not self.include_probe:
+            return "probe"
+        deleted = not master and (
+            not key.key_exists or (key.team_id is not None and key.team_id not in self.live_teams)
+        )
+        if deleted and not self.include_deleted:
+            return "deleted"
+        return None
+
+    def counted(self, activity: Activity) -> tuple[SpendMetrics, dict[str, KeyActivity]]:
+        """The activity's metrics without its hidden keys', and the keys that stay; tallies the rest."""
+        kept: dict[str, KeyActivity] = {}
+        left_out = SpendMetrics()
+        for key, used in activity.api_key_breakdown.items():
+            reason = self.why_hidden(used.metadata)
+            if reason is None:
+                kept[key] = used
+            else:
+                self.hidden[reason] += used.metrics
+                left_out += used.metrics
+        return activity.metrics - left_out, kept
+
+
+def by_team(days: Sequence[DailyActivity], scope: Scope, configured: set[str]) -> list[Row]:
+    """A row per team, with its keys under it, most spend first."""
     totals: dict[str, SpendMetrics] = defaultdict(SpendMetrics)
     aliases: dict[str, str] = {}
     key_totals: dict[str, dict[str, SpendMetrics]] = defaultdict(lambda: defaultdict(SpendMetrics))
     key_meta: dict[str, dict[str, KeyMetadata]] = defaultdict(dict)
     for day in days:
         for team_id, activity in day.breakdown.entities.items():
-            totals[team_id] += activity.metrics
+            metrics, kept = scope.counted(activity)
+            totals[team_id] += metrics
             if activity.metadata.team_alias:
                 aliases[team_id] = activity.metadata.team_alias
-            for key, used in activity.api_key_breakdown.items():
+            for key, used in kept.items():
                 key_totals[team_id][key] += used.metrics
                 key_meta[team_id][key] = used.metadata
     rows: list[Row] = []
     for team_id, metrics in totals.items():
+        if not metrics:
+            continue  # all of it hidden
         alias = aliases.get(team_id)
         if team_id == UNASSIGNED:
             label, note = "no team", ""
-        elif team_id not in live_teams:  # its daily rows outlive it, without an alias
+        elif team_id not in scope.live_teams:  # its daily rows outlive it, without an alias
             alias = alias or alias_from_keys(key_meta[team_id].values())
             label, note = alias or team_id[:8], "deleted team"
         elif alias is None:
@@ -120,31 +161,44 @@ def by_team(days: Sequence[DailyActivity], live_teams: set[str], configured: set
     return sorted(rows, key=spent, reverse=True)
 
 
-def by_end_user(days: Sequence[DailyActivity], team_aliases: dict[str, str]) -> list[Row]:
-    """A row per end user (the request's `user`), noting the teams of the keys it came through.
-    `team_aliases` maps the gateway's live team ids to their aliases."""
+def by_end_user(days: Sequence[DailyActivity], scope: Scope) -> list[Row]:
+    """A row per end user (the request's `user`), noting the teams of the keys it came through."""
     totals: dict[str, SpendMetrics] = defaultdict(SpendMetrics)
     teams: dict[str, set[str]] = defaultdict(set)
     for day in days:
         for end_user, activity in day.breakdown.entities.items():
-            totals[end_user] += activity.metrics
-            for used in activity.api_key_breakdown.values():
+            metrics, kept = scope.counted(activity)
+            totals[end_user] += metrics
+            for used in kept.values():
                 team_id = used.metadata.team_id
                 if team_id is None:
                     teams[end_user].add("no team")
-                elif team_id in team_aliases:
-                    teams[end_user].add(team_aliases[team_id])
+                elif team_id in scope.live_teams:
+                    teams[end_user].add(scope.live_teams[team_id] or team_id[:8])
                 else:
                     teams[end_user].add("a deleted team")
-    return [Row(name, metrics, ", ".join(sorted(teams[name]))) for name, metrics in most_spent(totals)]
+    return [Row(name, m, ", ".join(sorted(teams[name]))) for name, m in most_spent(totals) if m]
 
 
-def by_model(days: Sequence[DailyActivity]) -> list[Row]:
+def by_model(days: Sequence[DailyActivity], scope: Scope) -> list[Row]:
     totals: dict[str, SpendMetrics] = defaultdict(SpendMetrics)
     for day in days:
         for group, activity in day.breakdown.model_groups.items():
-            totals[group] += activity.metrics
-    return [Row(name, metrics) for name, metrics in most_spent(totals)]
+            totals[group] += scope.counted(activity)[0]
+    return [Row(name, m) for name, m in most_spent(totals) if m]
+
+
+def hidden_note(hidden: dict[str, SpendMetrics]) -> str | None:
+    """What the scope left out, and the flag that brings it back."""
+    parts: list[str] = []
+    for reason, what, flag in (
+        ("probe", "the probe teams and the master key", "--include-probe"),
+        ("deleted", "deleted teams and keys", "--include-deleted"),
+    ):
+        left_out = hidden.get(reason)
+        if left_out:
+            parts.append(f"{left_out.api_requests} requests ({dollars(left_out.spend)}) from {what} ({flag})")
+    return f"Not shown: {'; '.join(parts)}." if parts else None
 
 
 def total(rows: Iterable[Row]) -> SpendMetrics:
@@ -225,6 +279,8 @@ def run(
     team: str | None,
     start: date,
     end: date,
+    include_probe: bool,
+    include_deleted: bool,
     as_json_output: bool,
 ) -> None:
     teams = admin.teams()
@@ -235,25 +291,38 @@ def run(
             existing = ", ".join(sorted(alias for t in teams if (alias := t.team_alias)))
             raise LabError(f"no team {team!r} on the gateway (a deleted one can't be picked); it has {existing}")
         team_ids = [found.team_id]
+
+    def scope() -> Scope:
+        return Scope({t.team_id: t.team_alias for t in teams}, include_probe, include_deleted)
+
+    counting = scope()
     if by is By.end_user:
-        aliases = {t.team_id: t.team_alias or t.team_id[:8] for t in teams}
-        rows = by_end_user(admin.daily_activity("customer", start, end, team_ids), aliases)
+        rows = by_end_user(admin.daily_activity("customer", start, end, team_ids), counting)
     elif by is By.model:
-        rows = by_model(admin.daily_activity("team", start, end, team_ids))
+        rows = by_model(admin.daily_activity("team", start, end, team_ids), counting)
     else:
-        live = {t.team_id for t in teams}
-        rows = by_team(admin.daily_activity("team", start, end, team_ids), live, configured)
+        rows = by_team(admin.daily_activity("team", start, end, team_ids), counting, configured)
     if as_json_output:
-        document = {"start": start.isoformat(), "end": end.isoformat(), "by": by.value, "rows": as_json(rows)}
+        not_shown = {reason: as_json([Row(reason, m)])[0] for reason, m in counting.hidden.items() if m}
+        document = {
+            "start": start.isoformat(),
+            "end": end.isoformat(),
+            "by": by.value,
+            "rows": as_json(rows),
+            "not_shown": not_shown,
+        }
         print(json.dumps(document, indent=2))
         return
-    if not rows:
-        report.note(f"No requests between {start} and {end} (UTC).")
-        return
-    show(rows, by, start, end)
-    if by is By.end_user:
+    if rows:
+        show(rows, by, start, end)
+    else:
+        report.note(f"No requests to show between {start} and {end} (UTC).")
+    note = hidden_note(counting.hidden)
+    if note:
+        report.note(note)
+    if rows and by is By.end_user:
         # The end-user table only holds requests that named a `user`; the team table holds them all.
-        everything = total(by_model(admin.daily_activity("team", start, end, team_ids)))
+        everything = total(by_model(admin.daily_activity("team", start, end, team_ids), scope()))
         without_user = everything.api_requests - total(rows).api_requests
         if without_user > 0:
             report.note(f"{without_user} of {everything.api_requests} requests named no end user, so they aren't here.")

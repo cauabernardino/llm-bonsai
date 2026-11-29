@@ -10,17 +10,24 @@ from llm_bonsai.clients.gateway import GatewayAdmin
 from llm_bonsai.errors import LabError
 from llm_bonsai.models import DailyActivity, KeyMetadata, SpendMetrics
 from llm_bonsai.usage import (
+    Scope,
     alias_from_keys,
     as_json,
     by_end_user,
     by_model,
     by_team,
     dollars,
+    hidden_note,
     key_label,
     window,
 )
 
 TODAY = date(2026, 11, 29)
+LIVE = {"id-support": "support-bot", "id-search": "search", "id-ui": "made-in-the-ui"}  # id-gone was deleted
+
+
+def everything() -> Scope:
+    return Scope(dict(LIVE), include_probe=True, include_deleted=True)
 
 
 def metrics(requests: int, spend: float = 0.0, failed: int = 0) -> dict[str, Any]:
@@ -44,14 +51,16 @@ TEAM_DAYS = [
             "id-support": {
                 "metrics": metrics(3, 0.3),
                 "metadata": {"team_alias": "support-bot"},
-                "api_key_breakdown": {"h1": key(3, 0.3, key_alias="support-bot-key")},
+                "api_key_breakdown": {"h1": key(3, 0.3, key_alias="support-bot-key", team_id="id-support")},
             },
             "id-gone": {  # a deleted team: no alias any more
                 "metrics": metrics(2, 0.02),
                 "metadata": {},
                 "api_key_breakdown": {
-                    "h2": key(1, 0.01, key_alias="search-key", key_exists=False),
-                    "h3": key(1, 0.01, key_alias="search/bob-key", user_id="search/bob", key_exists=False),
+                    "h2": key(1, 0.01, key_alias="search-key", team_id="id-gone", key_exists=False),
+                    "h3": key(
+                        1, 0.01, key_alias="search/bob-key", user_id="search/bob", team_id="id-gone", key_exists=False
+                    ),
                 },
             },
         },
@@ -63,14 +72,16 @@ TEAM_DAYS = [
             "id-support": {
                 "metrics": metrics(1, 0.1),
                 "metadata": {"team_alias": "support-bot"},
-                "api_key_breakdown": {"h1": key(1, 0.1, key_alias="support-bot-key")},
+                "api_key_breakdown": {"h1": key(1, 0.1, key_alias="support-bot-key", team_id="id-support")},
             },
             "id-search": {
                 "metrics": metrics(4, 0.04, failed=1),
                 "metadata": {"team_alias": "search"},
                 "api_key_breakdown": {
-                    "h4": key(2, 0.02, failed=1, key_alias="search/alice-key", user_id="search/alice"),
-                    "h5": key(2, 0.02, key_alias="hand-made"),
+                    "h4": key(
+                        2, 0.02, failed=1, key_alias="search/alice-key", user_id="search/alice", team_id="id-search"
+                    ),
+                    "h5": key(2, 0.02, key_alias="hand-made", team_id="id-search"),
                 },
             },
             "id-ui": {"metrics": metrics(1), "metadata": {"team_alias": "made-in-the-ui"}, "api_key_breakdown": {}},
@@ -130,8 +141,7 @@ def test_a_deleted_teams_alias_comes_back_from_its_keys() -> None:
 
 
 def test_teams_add_up_over_days_with_their_keys_under_them() -> None:
-    live = {"id-support", "id-search", "id-ui"}  # id-gone was deleted
-    found = by_team(TEAM_DAYS, live_teams=live, configured={"search"})
+    found = by_team(TEAM_DAYS, everything(), configured={"search"})
     rows = {(row.label, row.note): row for row in found}
     support = rows[("support-bot", "probe team")]
     assert support.metrics.api_requests == 4 and support.metrics.spend == pytest.approx(0.4)
@@ -158,12 +168,15 @@ def test_end_users_name_the_teams_their_keys_belong_to() -> None:
             },
         )
     ]
-    rows = by_end_user(days, {"id-search": "search"})
+    rows = by_end_user(days, Scope({"id-search": "search"}, include_probe=True, include_deleted=True))
     assert [(row.label, row.note) for row in rows] == [("alice", "a deleted team, search"), ("chat-1234", "no team")]
 
 
 def test_model_groups_add_up_over_days() -> None:
-    assert [(row.label, row.metrics.api_requests) for row in by_model(TEAM_DAYS)] == [("chat-small", 9), ("embed", 3)]
+    assert [(row.label, row.metrics.api_requests) for row in by_model(TEAM_DAYS, everything())] == [
+        ("chat-small", 9),
+        ("embed", 3),
+    ]
 
 
 def test_spend_is_shown_to_the_cent_or_to_the_hundredth_of_a_cent() -> None:
@@ -175,7 +188,8 @@ def test_json_rows_round_away_float_noise() -> None:
         [
             day("2026-11-29", {}, {"chat": {"metrics": {"spend": 0.1}}}),
             day("2026-11-28", {}, {"chat": {"metrics": {"spend": 0.2}}}),
-        ]
+        ],
+        everything(),
     )
     assert as_json(rows)[0]["spend"] == 0.3
 
@@ -201,7 +215,7 @@ def test_daily_activity_asks_for_the_whole_range_at_once() -> None:
 
 def test_a_live_team_without_an_alias_isnt_called_deleted() -> None:
     days = [day("2026-11-29", {"id-anonymous-team": {"metrics": metrics(1), "metadata": {"team_alias": None}}})]
-    [row] = by_team(days, live_teams={"id-anonymous-team"}, configured=set())
+    [row] = by_team(days, Scope({"id-anonymous-team": None}), configured=set())
     assert (row.label, row.note) == ("id-anony", "no alias")
 
 
@@ -218,7 +232,7 @@ def test_keys_the_gateway_didnt_itemise_still_add_up_to_the_team() -> None:
             },
         )
     ]
-    [row] = by_team(days, live_teams={"id-search"}, configured={"search"})
+    [row] = by_team(days, Scope({"id-search": "search"}), configured={"search"})
     assert [(k.label, k.metrics.api_requests) for k in row.keys] == [("team key", 3), ("other keys", 2)]
 
 
@@ -233,3 +247,63 @@ def test_ranges_past_the_gateways_cap_are_refused_before_asking() -> None:
 def test_spend_metrics_add_and_subtract_without_float_crumbs() -> None:
     three = SpendMetrics(spend=0.1) + SpendMetrics(spend=0.2)
     assert not three - SpendMetrics(spend=0.3) and SpendMetrics(api_requests=1)
+
+
+def test_by_default_probe_traffic_and_deleted_teams_and_keys_are_left_out_and_tallied() -> None:
+    scope = Scope(dict(LIVE))
+    rows = by_team(TEAM_DAYS, scope, configured={"search"})
+    assert [(row.label, row.note) for row in rows] == [("search", ""), ("made-in-the-ui", "not in the lab config")]
+    assert scope.hidden["probe"].api_requests == 5  # support-bot's team key, and the master key
+    assert scope.hidden["deleted"].api_requests == 2  # the deleted team's keys
+    assert hidden_note(scope.hidden) == (
+        "Not shown: 5 requests ($0.4000) from the probe teams and the master key (--include-probe); "
+        "2 requests ($0.0200) from deleted teams and keys (--include-deleted)."
+    )
+
+
+def test_a_deleted_key_of_a_live_team_comes_off_the_teams_row() -> None:
+    days = [
+        day(
+            "2026-11-29",
+            {
+                "id-search": {
+                    "metrics": metrics(3, 0.3),
+                    "metadata": {"team_alias": "search"},
+                    "api_key_breakdown": {
+                        "h1": key(2, 0.2, key_alias="search/alice-key", user_id="search/alice"),
+                        "h2": key(1, 0.1, key_alias="search/bob-key", user_id="search/bob", key_exists=False),
+                    },
+                }
+            },
+        )
+    ]
+    [row] = by_team(days, Scope({"id-search": "search"}), configured={"search"})
+    assert row.metrics.api_requests == 2 and [k.label for k in row.keys] == ["search/alice"]
+    with_deleted = Scope({"id-search": "search"}, include_deleted=True)
+    [row] = by_team(days, with_deleted, configured={"search"})
+    assert row.metrics.api_requests == 3 and not with_deleted.hidden
+
+
+def test_the_master_key_is_probe_traffic_never_deleted() -> None:
+    master = KeyMetadata(user_id="default_user_id", key_exists=False)
+    assert Scope({}).why_hidden(master) == "probe"
+    assert Scope({}, include_probe=True).why_hidden(master) is None
+
+
+def test_end_users_with_only_probe_traffic_drop_out() -> None:
+    days = [
+        day(
+            "2026-11-29",
+            {
+                "smoke-1234": {
+                    "metrics": metrics(4),
+                    "api_key_breakdown": {
+                        "h": key(3, team_id="id-support"),
+                        "litellm_proxy_master_key": key(1, user_id="default_user_id", key_exists=False),
+                    },
+                },
+                "search/joe": {"metrics": metrics(2), "api_key_breakdown": {"j": key(2, team_id="id-search")}},
+            },
+        )
+    ]
+    assert [row.label for row in by_end_user(days, Scope(dict(LIVE)))] == ["search/joe"]
