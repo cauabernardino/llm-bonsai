@@ -4,7 +4,7 @@ from dataclasses import replace
 
 import pytest
 
-from llm_bonsai.setup.preflight import (
+from llm_bonsai.commands.setup.preflight import (
     Check,
     Docker,
     Host,

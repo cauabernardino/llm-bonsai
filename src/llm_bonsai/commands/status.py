@@ -15,10 +15,11 @@ from rich.text import Text
 from llm_bonsai import report
 from llm_bonsai.catalog import COMPONENTS
 from llm_bonsai.clients.kube import Kube
-from llm_bonsai.config import DEFAULT_CONTEXT
+from llm_bonsai.commands.setup.infra import CLUSTER_CPUS, CLUSTER_MEMORY_GIB
+from llm_bonsai.config.location import DEFAULT_CONTEXT
 from llm_bonsai.errors import LabError
-from llm_bonsai.models import Component, Node, NodeMetrics, Pod, PodMetrics
-from llm_bonsai.setup.infra import CLUSTER_CPUS, CLUSTER_MEMORY_GIB
+from llm_bonsai.models.kube import Node, NodeMetrics, Pod, PodMetrics
+from llm_bonsai.models.lab import Component
 
 QUANTITY = re.compile(r"\+?(\d+\.?\d*|\.\d+)(?:([eE][+-]?\d+)|([a-zA-Z]*))")
 SUFFIXES = {

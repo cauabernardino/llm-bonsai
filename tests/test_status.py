@@ -8,10 +8,7 @@ from rich.text import Text
 
 from llm_bonsai.catalog import COMPONENTS
 from llm_bonsai.clients.kube import Kube
-from llm_bonsai.config import LabLocation
-from llm_bonsai.errors import LabError
-from llm_bonsai.models import Node, Pod, PodMetrics
-from llm_bonsai.status import (
+from llm_bonsai.commands.status import (
     GIB,
     ComponentStatus,
     assess,
@@ -22,6 +19,9 @@ from llm_bonsai.status import (
     run,
     unhealthy,
 )
+from llm_bonsai.config.location import LabLocation
+from llm_bonsai.errors import LabError
+from llm_bonsai.models.kube import Node, Pod, PodMetrics
 
 
 def pod(

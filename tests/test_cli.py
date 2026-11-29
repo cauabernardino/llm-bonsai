@@ -6,11 +6,11 @@ import typer
 from typer.core import TyperGroup
 from typer.testing import CliRunner
 
-from llm_bonsai import cli
 from llm_bonsai.cli import app, describe
+from llm_bonsai.commands import config, ui
+from llm_bonsai.commands.probe.cli import concurrency_levels
+from llm_bonsai.config.lab_config import Access, Ports
 from llm_bonsai.errors import LabError
-from llm_bonsai.lab_config import Access, Ports
-from llm_bonsai.probe.cli import concurrency_levels
 
 
 def subcommands(*path: str) -> set[str]:
@@ -71,26 +71,26 @@ def test_describe_falls_back_to_detail_or_text() -> None:
 
 def test_ui_serves_each_page_on_the_lab_configs_domain_and_ports() -> None:
     access = Access(domain="bonsai.test", ports=Ports(langfuse=3100, gateway=4100, prometheus=9100))
-    assert [(page.port, page.url) for page in cli.pages(access, prometheus=True)] == [
+    assert [(page.port, page.url) for page in ui.pages(access, prometheus=True)] == [
         (3100, "http://bonsai.test:3100"),
         (4100, "http://bonsai.test:4100/ui"),
         (9100, "http://bonsai.test:9100"),
     ]
-    assert [page.name for page in cli.pages(Access(), prometheus=False)] == ["Langfuse", "LiteLLM UI"]
+    assert [page.name for page in ui.pages(Access(), prometheus=False)] == ["Langfuse", "LiteLLM UI"]
 
 
 def test_ui_warns_when_langfuse_was_installed_for_another_url() -> None:
-    assert cli.login_mismatch("http://localhost:3000", "http://localhost:3000") is None
-    assert cli.login_mismatch(None, "http://localhost:3000") is None
-    warning = cli.login_mismatch("http://localhost:3000", "http://bonsai.test:3000")
+    assert ui.login_mismatch("http://localhost:3000", "http://localhost:3000") is None
+    assert ui.login_mismatch(None, "http://localhost:3000") is None
+    warning = ui.login_mismatch("http://localhost:3000", "http://bonsai.test:3000")
     assert warning is not None and "setup langfuse" in warning
 
 
 def test_ui_reads_the_url_langfuse_was_installed_for() -> None:
-    assert cli.nextauth_url('{"langfuse": {"nextauth": {"url": "http://localhost:3000"}}}') == "http://localhost:3000"
-    assert cli.nextauth_url("null") is None  # helm's answer for a release without values
-    assert cli.nextauth_url('{"langfuse": {"salt": {}}}') is None
-    assert cli.nextauth_url('{"langfuse": {"nextauth": {"url": 3000}}}') is None
+    assert ui.nextauth_url('{"langfuse": {"nextauth": {"url": "http://localhost:3000"}}}') == "http://localhost:3000"
+    assert ui.nextauth_url("null") is None  # helm's answer for a release without values
+    assert ui.nextauth_url('{"langfuse": {"salt": {}}}') is None
+    assert ui.nextauth_url('{"langfuse": {"nextauth": {"url": 3000}}}') is None
 
 
 def test_config_init_writes_the_starter_once(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -125,5 +125,5 @@ qwen2.5:1.5b               65ec06548149    986 MB    2 days ago
 nomic-embed-text:latest    0a109f422b47    274 MB    2 days ago
 qwen2.5:0.5b               a8b0c5157701    397 MB    3 days ago
 """
-    assert cli.ollama_tags(listed) == {"qwen2.5:1.5b", "nomic-embed-text:latest", "qwen2.5:0.5b"}
-    assert cli.same_model("nomic-embed-text") == cli.same_model("nomic-embed-text:latest")
+    assert config.ollama_tags(listed) == {"qwen2.5:1.5b", "nomic-embed-text:latest", "qwen2.5:0.5b"}
+    assert config.same_model("nomic-embed-text") == config.same_model("nomic-embed-text:latest")

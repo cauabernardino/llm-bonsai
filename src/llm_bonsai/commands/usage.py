@@ -18,7 +18,8 @@ from llm_bonsai import report
 from llm_bonsai.catalog import PROBE_TEAMS
 from llm_bonsai.clients.gateway import GatewayAdmin
 from llm_bonsai.errors import LabError
-from llm_bonsai.models import MASTER_KEY_USER, Activity, DailyActivity, KeyActivity, KeyMetadata, SpendMetrics
+from llm_bonsai.models.gateway import MASTER_KEY_USER
+from llm_bonsai.models.usage import Activity, DailyActivity, KeyActivity, KeyMetadata, SpendMetrics
 
 UNASSIGNED = "Unassigned"  # LiteLLM's entity for keys in no team, such as the master key
 MAX_RANGE_DAYS = 401  # the gateway refuses a range whose ends are more than 400 days apart

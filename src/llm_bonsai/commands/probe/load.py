@@ -20,11 +20,20 @@ import httpx
 from llm_bonsai import report
 from llm_bonsai.catalog import SUPPORT_BOT, key_var
 from llm_bonsai.lab import Lab
-from llm_bonsai.models import Attempt
 
 PROMPT = "Explain in three sentences why the sky is blue."
 # A failing request returns instantly; pause so a dead gateway doesn't become a hot loop.
 ERROR_BACKOFF_S = 0.25
+
+
+@dataclass(frozen=True)
+class Attempt:
+    """One request sent by the load generator."""
+
+    started: float  # seconds since the run began
+    latency: float
+    ttft: float | None
+    error: str | None
 
 
 class LoadGenerator:

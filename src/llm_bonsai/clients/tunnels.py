@@ -15,7 +15,7 @@ import time
 
 from llm_bonsai.clients.kube import Kube
 from llm_bonsai.errors import LabError
-from llm_bonsai.models import Service
+from llm_bonsai.models.lab import Service
 
 RESTART_DELAY_S = 0.5
 

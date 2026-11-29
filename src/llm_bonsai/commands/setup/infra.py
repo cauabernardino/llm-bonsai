@@ -20,11 +20,12 @@ from llm_bonsai.catalog import (
 )
 from llm_bonsai.clients.kube import Kube
 from llm_bonsai.clients.shell import run
-from llm_bonsai.config import EnvFile, infra_file
+from llm_bonsai.commands.setup import credentials
+from llm_bonsai.config.env import EnvFile
+from llm_bonsai.config.lab_config import LabConfig
+from llm_bonsai.config.location import infra_file
 from llm_bonsai.errors import LabError
-from llm_bonsai.lab_config import LabConfig
-from llm_bonsai.models import Chart
-from llm_bonsai.setup import credentials
+from llm_bonsai.models.lab import Chart
 
 OLLAMA = Chart(
     release="ollama",

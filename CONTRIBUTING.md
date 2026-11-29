@@ -30,14 +30,14 @@ A PR that breaks one of these needs to say why.
 
 ## Where things live
 
-- **Chart versions and the Kubernetes version:** `src/llm_bonsai/setup/infra.py`. Images installed by a chart follow its version; the first line of each values file records which.
+- **Chart versions and the Kubernetes version:** `src/llm_bonsai/commands/setup/infra.py`. Images installed by a chart follow its version; the first line of each values file records which.
 - **Image tags of the plain manifests** (Postgres, Valkey, Prometheus): the manifests under `src/llm_bonsai/infra/`.
-- **Tool floors and host requirements:** `src/llm_bonsai/setup/preflight.py`. The kubectl floor follows the Kubernetes version.
+- **Tool floors and host requirements:** `src/llm_bonsai/commands/setup/preflight.py`. The kubectl floor follows the Kubernetes version.
 - **Python dependencies:** `pyproject.toml` sets the ranges, `uv.lock` pins them. Run `uv lock` after changing them; CI fails on a stale lock. Each range stops below the next breaking release, because `uv tool install` ignores the lock and the caps are all an installed CLI gets. Dependabot widens them monthly.
 
 When you bump a version, update the [Pinned versions](docs/pinned-versions.md) table, the version comment at the top of the values file, and, for Kubernetes or a tool floor, the requirements in the README's quick start.
 
-The default model groups and the lab config's schema are in `src/llm_bonsai/lab_config.py`; the gateway's model list and Ollama's pull list are generated from them (`setup/infra.py`). The probe teams, their limits and `chat-broken` are in `src/llm_bonsai/catalog.py`; `setup/teams.py` turns them and the lab config's teams into what the gateway should have.
+The default model groups and the lab config's schema are in `src/llm_bonsai/config/lab_config.py`; the gateway's model list and Ollama's pull list are generated from them (`commands/setup/infra.py`). The probe teams, their limits and `chat-broken` are in `src/llm_bonsai/catalog.py`; `commands/setup/teams.py` turns them and the lab config's teams into what the gateway should have.
 
 ## Repository layout
 
@@ -45,20 +45,18 @@ The default model groups and the lab config's schema are in `src/llm_bonsai/lab_
 Makefile                  shortcuts for the CLI, plus `make check`
 src/llm_bonsai/           the package behind the `llm-bonsai` command
   infra/                  what the CLI installs (Helm values, plain manifests); ships in the wheel
-  cli.py                  root command: setup / status / usage / probe / ui / chat / config / teardown
+  cli.py                  root command: declares setup / status / usage / probe / ui / chat / config / teardown
   lab.py                  Lab: the clients one command uses, closed (with its port-forwards) when it ends
-  config.py               where the lab is: lab home, .env (the only source of credentials), kube context, infra files
-  lab_config.py           bonsai.toml: the user's lab config, strict pydantic models, versioned
   catalog.py              namespaces, Services, components, the probe teams and chat-broken
-  models.py               shared records, including the ones parsed from API JSON
   assistant.py            the demo support assistant
-  chat.py                 `llm-bonsai chat`: a streamed conversation through the gateway
-  status.py               `llm-bonsai status`: each component's pods, from kubectl alone
-  usage.py                `llm-bonsai usage`: the gateway's daily activity, by team, end user or model group
   report.py               output conventions every probe follows
+  config/                 location (lab home, kube context, infra files), env (.env, the only source of
+                          credentials), lab_config (bonsai.toml: strict pydantic models, versioned)
+  models/                 records, one module per context: base, lab, kube, gateway, usage, langfuse
   clients/                shell, Kube (pinned kubectl/helm), port-forward tunnels, Gateway, Langfuse
-  setup/                  one module per `setup` concern: preflight, credentials, infra, teams, prometheus
-  probe/                  one module per probe
+  commands/               the work behind each command: chat, status, usage, ui, config
+    setup/                one module per `setup` concern: preflight, credentials, infra, teams, prometheus
+    probe/                one module per probe
 tests/                    unit tests for the pure logic; no cluster needed
 docs/                     the guides linked from the README; adr/ for decisions
 AGENTS.md                 context for coding agents
@@ -67,14 +65,14 @@ GLOSSARY.md               the project's vocabulary
 
 ## Adding a probe
 
-1. Add a module under `src/llm_bonsai/probe/` with a `run(lab: Lab)` function.
+1. Add a module under `src/llm_bonsai/commands/probe/` with a `run(lab: Lab)` function.
 2. Get clients from `lab`, never build your own. That way port-forwards close when the command ends.
 3. Follow the conventions in `report.py`. `probe smoke`, a pass/fail check, is the one exception.
    - `report.header` names the key and the prompt.
    - Tables show what happened.
    - `report.summary` ends the probe with "What you just saw", plus at most one `not_shown=` point.
 4. Build the bullets in a pure function (`takeaways(...)` in most probes) and test it in `tests/test_takeaways.py`. Include the branch where the lab misbehaves.
-5. Register the command in `src/llm_bonsai/probe/cli.py` and in the command tree in `tests/test_cli.py`.
+5. Register the command in `src/llm_bonsai/commands/probe/cli.py` and in the command tree in `tests/test_cli.py`.
 6. Add a row to the probe table in the README.
 
 ## Code and commits

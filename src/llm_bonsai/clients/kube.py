@@ -7,9 +7,9 @@ from typing import Any
 
 from llm_bonsai import report
 from llm_bonsai.clients.shell import run
-from llm_bonsai.config import LabLocation, infra_file
+from llm_bonsai.config.location import LabLocation, infra_file
 from llm_bonsai.errors import LabError
-from llm_bonsai.models import Chart
+from llm_bonsai.models.lab import Chart
 
 
 def missing_context(context: str) -> str:

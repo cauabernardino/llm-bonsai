@@ -14,9 +14,8 @@ from rich.text import Text
 from llm_bonsai import report
 from llm_bonsai.catalog import GATEWAY, SUPPORT_BOT
 from llm_bonsai.clients.gateway import Gateway
+from llm_bonsai.commands.probe import load
 from llm_bonsai.lab import Lab
-from llm_bonsai.models import Attempt
-from llm_bonsai.probe import load
 
 CONCURRENCY = 2
 DURATION_S = 90
@@ -35,13 +34,13 @@ class Damage:
 
 @dataclass(frozen=True)
 class ChaosRun:
-    attempts: list[Attempt]
+    attempts: list[load.Attempt]
     pods_before: int
     killed_at: float  # seconds since the run began
     ready_at: float  # when a replacement pod was Ready
 
 
-def assess(results: list[Attempt], killed_at: float) -> Damage:
+def assess(results: list[load.Attempt], killed_at: float) -> Damage:
     failed = [r for r in results if r.error]
     last_failure = max((r.started for r in failed), default=killed_at)
     successes_after = [r.started for r in results if r.error is None and r.started > last_failure]
@@ -78,7 +77,7 @@ async def kill_during_load(lab: Lab) -> ChaosRun:
     return ChaosRun(await traffic, len(pods), killed_at, ready_at)
 
 
-def timeline(results: list[Attempt]) -> None:
+def timeline(results: list[load.Attempt]) -> None:
     buckets = report.table(
         report.right("started"),
         report.right("ok"),

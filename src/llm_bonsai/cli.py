@@ -4,33 +4,25 @@
 in a browser, `config` shows how it's configured, `teardown` removes it.
 """
 
-import json
 import signal
 import sys
-import threading
-from dataclasses import dataclass
 from datetime import datetime
-from enum import StrEnum
 from types import FrameType
 from typing import Annotated, TypeGuard
 
 import httpx
-import tomli_w
 import typer
-from rich.text import Text
 
-from llm_bonsai import __version__, chat, lab_config, report, status, usage
-from llm_bonsai.catalog import GATEWAY, LANGFUSE, MODELS_NAMESPACE, PROMETHEUS, SUPPORT_BOT
-from llm_bonsai.clients.tunnels import PortForward, port_in_use
-from llm_bonsai.config import LabLocation
+from llm_bonsai import __version__, report
+from llm_bonsai.catalog import SUPPORT_BOT
+from llm_bonsai.commands import chat, status, ui, usage
+from llm_bonsai.commands import config as config_command
+from llm_bonsai.commands.probe.cli import app as probe_app
+from llm_bonsai.commands.setup import infra
+from llm_bonsai.commands.setup.cli import app as setup_app
+from llm_bonsai.config.location import LabLocation
 from llm_bonsai.errors import LabError
 from llm_bonsai.lab import Lab
-from llm_bonsai.lab_config import Access
-from llm_bonsai.models import Service
-from llm_bonsai.probe.cli import app as probe_app
-from llm_bonsai.setup import infra
-from llm_bonsai.setup.cli import app as setup_app
-from llm_bonsai.setup.infra import LANGFUSE as LANGFUSE_CHART
 
 app = typer.Typer(
     help="A real GenAI platform, deliberately kept tiny: LiteLLM, Ollama, Langfuse and Prometheus on Kubernetes.",
@@ -40,76 +32,6 @@ app = typer.Typer(
 )
 app.add_typer(setup_app, name="setup")
 app.add_typer(probe_app, name="probe")
-
-
-class ShowFormat(StrEnum):
-    table = "table"
-    toml = "toml"
-
-
-@dataclass(frozen=True)
-class Page:
-    service: Service
-    port: int
-    name: str
-    url: str
-    login: str
-
-
-def pages(access: Access, prometheus: bool) -> list[Page]:
-    """What `ui` forwards, on the lab config's ports: fixed ones, unlike the commands' own tunnels,
-    because Langfuse's login only works on the URL it was installed with."""
-    ports = access.ports
-    found = [
-        Page(
-            LANGFUSE, ports.langfuse, "Langfuse", access.langfuse_url, "LANGFUSE_INIT_USER_EMAIL / _PASSWORD from .env"
-        ),
-        Page(
-            GATEWAY,
-            ports.gateway,
-            "LiteLLM UI",
-            access.url(ports.gateway, "/ui"),
-            "user admin, password LITELLM_MASTER_KEY from .env",
-        ),
-    ]
-    if prometheus:
-        found.append(
-            Page(
-                PROMETHEUS,
-                ports.prometheus,
-                "Prometheus",
-                access.url(ports.prometheus),
-                "no login; Status → Targets lists the gateway pods",
-            )
-        )
-    return found
-
-
-def login_mismatch(installed: str | None, configured: str) -> str | None:
-    """Why logging in to Langfuse would fail, if the lab config moved it since `setup langfuse`."""
-    if installed is None or installed == configured:
-        return None
-    return (
-        f"Langfuse was installed for {installed}, but the lab config says {configured}: its login only works on "
-        "the first. Run `llm-bonsai setup langfuse` to move it."
-    )
-
-
-def nextauth_url(helm_values: str) -> str | None:
-    """The URL Langfuse was installed for, from `helm get values -o json` (`null` when there are none)."""
-    try:
-        url: object = json.loads(helm_values)["langfuse"]["nextauth"]["url"]
-    except (KeyError, TypeError):
-        return None
-    return url if isinstance(url, str) else None
-
-
-def installed_langfuse_url(lab: Lab) -> str | None:
-    try:
-        values = lab.kube.helm("get", "values", LANGFUSE_CHART.release, "-n", LANGFUSE.namespace, "-o", "json")
-    except LabError:
-        return None  # not installed: the port-forward will say so
-    return nextauth_url(values)
 
 
 @app.command("status")
@@ -177,43 +99,12 @@ def usage_command(
 
 
 @app.command("ui")
-def ui(ctx: typer.Context) -> None:
+def ui_command(ctx: typer.Context) -> None:
     """Open Langfuse, the LiteLLM UI and, if installed, Prometheus in the browser, until Ctrl-C.
 
     They are served on the domain and ports in the lab config (default localhost:3000, :4000 and :9090).
     """
-    lab = Lab.of(ctx)
-    kube, access = lab.kube, lab.config.access
-    prometheus = bool(
-        kube.kubectl(
-            "get", "service", PROMETHEUS.name, "--ignore-not-found", "-o", "name", namespace=PROMETHEUS.namespace
-        )
-    )
-    selected = pages(access, prometheus)
-    busy = [page.port for page in selected if port_in_use(page.port)]
-    if busy:
-        raise LabError(f"port {' and '.join(map(str, busy))} already in use (an old `kubectl port-forward`?)")
-    for warning in (
-        lab_config.domain_warning(access.domain),
-        login_mismatch(installed_langfuse_url(lab), access.langfuse_url),
-    ):
-        if warning:
-            report.line(("warning: ", "bold yellow"), warning)
-    forwards = [PortForward(kube, page.service, page.port) for page in selected]
-    try:
-        for forward in forwards:
-            forward.open()
-        open_pages = report.table("", "URL", "log in", title="Forwarded to this machine")
-        for page in selected:
-            open_pages.add_row(Text(page.name, style="bold"), page.url, page.login)
-        report.console.print(open_pages)
-        report.note("Ctrl-C closes them.")
-        threading.Event().wait()
-    except KeyboardInterrupt:
-        report.note("\nclosed")
-    finally:
-        for forward in forwards:
-            forward.close()
+    ui.run(Lab.of(ctx))
 
 
 config_app = typer.Typer(
@@ -225,75 +116,23 @@ app.add_typer(config_app, name="config")
 @config_app.command("init")
 def config_init(ctx: typer.Context) -> None:
     """Write a commented bonsai.toml with every default, to edit. Never overwrites one."""
-    path = Lab.of(ctx).location.home / lab_config.FILE_NAME
-    if path.exists():
-        raise LabError(f"{path} already exists; edit it, or delete it to start over")
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    path.write_text(lab_config.STARTER)
-    report.line(("wrote ", "bold green"), str(path), " — edit it, then `llm-bonsai config show`")
-
-
-def ollama_tags(ollama_list: str) -> set[str]:
-    """The model tags in `ollama list` output: its first column, after the header."""
-    return {line.split()[0] for line in ollama_list.splitlines()[1:] if line.strip()}
-
-
-def same_model(tag: str) -> str:
-    return tag if ":" in tag else f"{tag}:latest"  # `ollama list` always shows the tag
-
-
-def undeclared_downloads(lab: Lab) -> list[str]:
-    """Models Ollama keeps on disk that no model group uses any more; nothing if the lab can't be asked."""
-    try:
-        # A short timeout: `config show` is mostly about the file, and the cluster may be stopped.
-        listed = lab.kube.kubectl(
-            "--request-timeout=5s", "exec", "deploy/ollama", "--", "ollama", "list", namespace=MODELS_NAMESPACE
-        )
-    except LabError:
-        return []
-    declared = {same_model(group.ollama) for group in lab.config.models}
-    return sorted(tag for tag in ollama_tags(listed) if same_model(tag) not in declared)
+    config_command.init(Lab.of(ctx))
 
 
 @config_app.command("show")
 def config_show(
     ctx: typer.Context,
     fmt: Annotated[
-        ShowFormat,
+        config_command.ShowFormat,
         typer.Option(
             "--format",
             help="table: each setting, where it comes from and what applies it. "
             "toml: the effective config as a current-version file.",
         ),
-    ] = ShowFormat.table,
+    ] = config_command.ShowFormat.table,
 ) -> None:
     """Print the effective lab config: the file's values, and the defaults for what it leaves out."""
-    lab = Lab.of(ctx)
-    config = lab.config
-    if fmt is ShowFormat.toml:
-        # Not through rich, which would wrap long lines: this output is meant to be saved as a file.
-        sys.stdout.write(tomli_w.dumps(lab_config.document(config)))
-        return
-    if config.path is None:
-        source = (
-            f"no {lab_config.FILE_NAME} in {lab.location.home}: built-in defaults (`llm-bonsai config init` writes one)"
-        )
-    else:
-        source = str(config.path)
-    report.line(("Lab config ", "bold"), source)
-    table = report.table("setting", "value", "from", "applied by")
-    for key, value, set_in_file in lab_config.settings(config):
-        table.add_row(key, value, "file" if set_in_file else Text("default", style="dim"), lab_config.applied_by(key))
-    report.show(table)
-    undeclared = undeclared_downloads(lab)
-    if undeclared:
-        report.note(
-            f"Ollama also has {', '.join(undeclared)} on disk, from model groups no longer declared. "
-            "They stay until `llm-bonsai teardown`."
-        )
-    warning = lab_config.domain_warning(config.access.domain)
-    if warning:
-        report.line(("warning: ", "bold yellow"), warning)
+    config_command.show(Lab.of(ctx), fmt)
 
 
 @app.command("chat")

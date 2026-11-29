@@ -7,7 +7,7 @@ from collections.abc import Callable
 from typing import Any
 
 from llm_bonsai.catalog import GATEWAY_NAMESPACE, OBSERVABILITY_NAMESPACE
-from llm_bonsai.config import EnvFile
+from llm_bonsai.config.env import EnvFile
 
 
 def password() -> str:

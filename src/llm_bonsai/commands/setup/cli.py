@@ -3,8 +3,8 @@ from typing import Annotated
 import typer
 
 from llm_bonsai import report
+from llm_bonsai.commands.setup import infra, preflight, prometheus, teams
 from llm_bonsai.lab import Lab
-from llm_bonsai.setup import infra, preflight, prometheus, teams
 
 app = typer.Typer(
     help="Build the lab, one step at a time or all at once. Every step is safe to re-run.",

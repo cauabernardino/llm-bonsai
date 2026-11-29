@@ -3,9 +3,9 @@ from typing import Annotated
 import typer
 
 from llm_bonsai.assistant import Variant
+from llm_bonsai.commands.probe import app as app_probe
+from llm_bonsai.commands.probe import cache, chaos, evaluation, fallback, limits, load, replicas, smoke
 from llm_bonsai.lab import Lab
-from llm_bonsai.probe import app as app_probe
-from llm_bonsai.probe import cache, chaos, evaluation, fallback, limits, load, replicas, smoke
 
 app = typer.Typer(
     help="Poke the running lab and explain what happened.",

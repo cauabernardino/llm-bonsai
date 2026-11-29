@@ -2,10 +2,10 @@ from datetime import UTC, datetime
 
 import pytest
 
-from llm_bonsai.probe.fallback import describe_failure
-from llm_bonsai.probe.limits import DEFAULT_WINDOW_S, seconds_until_reset
-from llm_bonsai.probe.load import percentile
-from llm_bonsai.probe.replicas import ACCESS_LOG
+from llm_bonsai.commands.probe.fallback import describe_failure
+from llm_bonsai.commands.probe.limits import DEFAULT_WINDOW_S, seconds_until_reset
+from llm_bonsai.commands.probe.load import percentile
+from llm_bonsai.commands.probe.replicas import ACCESS_LOG
 
 
 def test_describe_failure_keeps_host_and_reason() -> None:

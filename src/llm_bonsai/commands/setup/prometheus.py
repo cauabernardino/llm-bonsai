@@ -8,7 +8,7 @@ metrics routes, so it can't call models, spend budget or read the management API
 from llm_bonsai import report
 from llm_bonsai.catalog import SCRAPE_KEY_ENV
 from llm_bonsai.clients.gateway import GatewayAdmin
-from llm_bonsai.config import EnvFile
+from llm_bonsai.config.env import EnvFile
 
 SCRAPE_USER = "prometheus"
 SCRAPE_KEY_ALIAS = "prometheus-scrape"

@@ -7,9 +7,7 @@ import httpx
 import pytest
 
 from llm_bonsai.clients.gateway import GatewayAdmin
-from llm_bonsai.errors import LabError
-from llm_bonsai.models import DailyActivity, KeyMetadata, SpendMetrics
-from llm_bonsai.usage import (
+from llm_bonsai.commands.usage import (
     Scope,
     alias_from_keys,
     as_json,
@@ -21,6 +19,8 @@ from llm_bonsai.usage import (
     key_label,
     window,
 )
+from llm_bonsai.errors import LabError
+from llm_bonsai.models.usage import DailyActivity, KeyMetadata, SpendMetrics
 
 TODAY = date(2026, 11, 29)
 LIVE = {"id-support": "support-bot", "id-search": "search", "id-ui": "made-in-the-ui"}  # id-gone was deleted

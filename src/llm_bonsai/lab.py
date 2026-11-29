@@ -5,13 +5,13 @@ from types import TracebackType
 
 import typer
 
-from llm_bonsai import lab_config
 from llm_bonsai.clients.gateway import Gateway
 from llm_bonsai.clients.kube import Kube
 from llm_bonsai.clients.langfuse import Langfuse
 from llm_bonsai.clients.tunnels import Tunnels
-from llm_bonsai.config import LabLocation
-from llm_bonsai.setup.infra import Installer
+from llm_bonsai.commands.setup.infra import Installer
+from llm_bonsai.config import lab_config
+from llm_bonsai.config.location import LabLocation
 
 
 class Lab:

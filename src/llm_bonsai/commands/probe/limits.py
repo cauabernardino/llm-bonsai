@@ -13,9 +13,9 @@ import openai
 
 from llm_bonsai import report
 from llm_bonsai.catalog import PAYMENTS_AI
+from llm_bonsai.config.lab_config import Price
 from llm_bonsai.errors import LabError
 from llm_bonsai.lab import Lab
-from llm_bonsai.lab_config import Price
 
 RPM_LIMIT = 3
 QUICK_REQUESTS = 10

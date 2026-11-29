@@ -12,9 +12,10 @@ from typing import Any
 from llm_bonsai import report
 from llm_bonsai.catalog import SCRAPE_KEY_ENV, key_var, member_id, probe_teams
 from llm_bonsai.clients.gateway import GatewayAdmin
-from llm_bonsai.config import EnvFile
-from llm_bonsai.lab_config import TEAM_NAME, LabConfig, limits
-from llm_bonsai.models import GatewayTeam, Member, Team
+from llm_bonsai.config.env import EnvFile
+from llm_bonsai.config.lab_config import TEAM_NAME, LabConfig, limits
+from llm_bonsai.models.gateway import GatewayTeam
+from llm_bonsai.models.lab import Member, Team
 
 
 def planned(config: LabConfig) -> tuple[Team, ...]:

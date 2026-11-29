@@ -24,11 +24,11 @@ from rich.text import Text
 
 from llm_bonsai import report
 from llm_bonsai.clients.langfuse import run_id
+from llm_bonsai.commands.setup.teams import planned
+from llm_bonsai.config.lab_config import LabConfig
 from llm_bonsai.errors import LabError
 from llm_bonsai.lab import Lab
-from llm_bonsai.lab_config import LabConfig
-from llm_bonsai.models import Member, Team
-from llm_bonsai.setup.teams import planned
+from llm_bonsai.models.lab import Member, Team
 
 # POSIX only. On Windows the chat still works; it just echoes keys typed during a reply.
 if sys.platform != "win32":
