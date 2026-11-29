@@ -132,33 +132,46 @@ class KeyInfo(ApiRecord):
 class Condition(ApiRecord):
     type: str
     status: str
+    reason: str | None = None  # Unschedulable, …
 
 
 Conditions = Annotated[tuple[Condition, ...], null_as(())]
-Labels = Annotated[dict[str, str], NullAsEmptyDict]
+StrMap = Annotated[dict[str, str], NullAsEmptyDict]
 
 
-class Terminated(ApiRecord):
-    reason: str | None = None  # OOMKilled, Error, Completed, …
+class Reason(ApiRecord):
+    reason: str | None = None  # CrashLoopBackOff, ImagePullBackOff, OOMKilled, Error, …
 
 
-class LastState(ApiRecord):
-    terminated: Terminated | None = None
+class ContainerState(ApiRecord):
+    waiting: Reason | None = None
+    terminated: Reason | None = None
 
 
 class ContainerStatus(ApiRecord):
     restart_count: int = 0
-    last_state: LastState = LastState()
+    state: ContainerState = ContainerState()
+    last_state: ContainerState = ContainerState()
+
+
+ContainerStatuses = Annotated[tuple[ContainerStatus, ...], null_as(())]
 
 
 class PodStatus(ApiRecord):
     phase: str = ""  # Pending, Running, Succeeded, Failed
+    reason: str | None = None  # Evicted, for a Failed pod
     conditions: Conditions = ()
-    container_statuses: Annotated[tuple[ContainerStatus, ...], null_as(())] = ()
+    init_container_statuses: ContainerStatuses = ()
+    container_statuses: ContainerStatuses = ()
+
+    @property
+    def containers(self) -> tuple[ContainerStatus, ...]:
+        """Init containers first, the order they run in."""
+        return self.init_container_statuses + self.container_statuses
 
 
 class Resources(ApiRecord):
-    limits: Labels = Field(default_factory=dict[str, str])  # quantities, such as {"memory": "2560Mi"}
+    limits: StrMap = Field(default_factory=dict[str, str])  # quantities, such as {"memory": "2560Mi"}
 
 
 class Container(ApiRecord):
@@ -172,7 +185,7 @@ class PodSpec(ApiRecord):
 class ObjectMetadata(ApiRecord):
     name: str
     namespace: str = ""
-    labels: Labels = Field(default_factory=dict[str, str])
+    labels: StrMap = Field(default_factory=dict[str, str])
     deletion_timestamp: datetime | None = None
 
 
@@ -202,7 +215,7 @@ class Pod(ApiRecord):
 
 
 class NodeStatus(ApiRecord):
-    allocatable: Labels = Field(default_factory=dict[str, str])
+    allocatable: StrMap = Field(default_factory=dict[str, str])
     conditions: Conditions = ()
 
 
@@ -215,19 +228,20 @@ class Node(ApiRecord):
         return any(c.type == "Ready" and c.status == "True" for c in self.status.conditions)
 
 
-class Usage(ApiRecord):
-    usage: Labels = Field(default_factory=dict[str, str])  # quantities: {"cpu": "250m", "memory": "1200Mi"}
+class ContainerMetrics(ApiRecord):
+    usage: StrMap = Field(default_factory=dict[str, str])  # quantities: {"cpu": "250m", "memory": "1200Mi"}
 
 
 class PodMetrics(ApiRecord):
     """A pod's current usage, from metrics-server (/apis/metrics.k8s.io/v1beta1/pods)."""
 
     metadata: ObjectMetadata
-    containers: tuple[Usage, ...] = ()
+    containers: tuple[ContainerMetrics, ...] = ()
 
 
-class NodeMetrics(Usage):
+class NodeMetrics(ApiRecord):
     metadata: ObjectMetadata
+    usage: StrMap = Field(default_factory=dict[str, str])
 
 
 class Observation(ApiRecord):

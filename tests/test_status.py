@@ -1,12 +1,27 @@
 """What `status` makes of the pods, nodes and metrics kubectl returns."""
 
+import json
 from typing import Any
 
 import pytest
+from rich.text import Text
 
 from llm_bonsai.catalog import COMPONENTS
+from llm_bonsai.clients.kube import Kube
+from llm_bonsai.config import LabLocation
+from llm_bonsai.errors import LabError
 from llm_bonsai.models import Node, Pod, PodMetrics
-from llm_bonsai.status import GIB, assess, capacity_note, memory_cells, memory_total, quantity, unhealthy
+from llm_bonsai.status import (
+    GIB,
+    ComponentStatus,
+    assess,
+    capacity_note,
+    memory_cells,
+    memory_total,
+    quantity,
+    run,
+    unhealthy,
+)
 
 
 def pod(
@@ -40,16 +55,32 @@ VALKEY = {"app": "valkey"}
 PROMETHEUS = {"app": "prometheus"}
 
 
-def by_name(pods: list[Pod], metrics: list[PodMetrics] | None = None) -> dict[str, Any]:
+def by_name(pods: list[Pod], metrics: list[PodMetrics] | None = None) -> dict[str, ComponentStatus]:
     return {status.component.name: status for status in assess(pods, metrics)}
 
 
 @pytest.mark.parametrize(
     ("text", "value"),
-    [("1536Mi", 1536 * 2**20), ("2Gi", 2 * GIB), ("250m", 0.25), ("6", 6.0), ("123456789n", 0.123456789), ("1k", 1e3)],
+    [
+        ("1536Mi", 1536 * 2**20),
+        ("2Gi", 2 * GIB),
+        ("250m", 0.25),
+        ("6", 6.0),
+        ("123456789n", 0.123456789),
+        ("1k", 1e3),
+        ("1e9", 1e9),
+        ("+1.5E3", 1500.0),
+        ("1Pi", 2**50),
+        ("1E", 1e18),
+    ],
 )
 def test_quantities(text: str, value: float) -> None:
     assert quantity(text) == pytest.approx(value)
+
+
+@pytest.mark.parametrize("text", [None, "", "lots", "1Qi", "-"])
+def test_what_isnt_a_quantity_is_unknown_rather_than_an_error(text: str | None) -> None:
+    assert quantity(text) is None
 
 
 def test_a_component_is_its_namespaces_pods_with_its_labels() -> None:
@@ -79,17 +110,19 @@ def test_memory_against_the_limit_in_the_limits_unit() -> None:
         [pod("valkey-1", "gateway", VALKEY, memory_limit="256Mi"), pod("valkey-2", "gateway", VALKEY)],
         [usage("valkey-1", "gateway", "64Mi"), usage("valkey-2", "gateway", "128Mi")],
     )
-    assert memory_cells(statuses["Valkey"]) == ("192 / 768 MiB", "25%")
+    assert memory_cells(statuses["Valkey"]) == ("192 / 768 MiB", Text("25%"))
 
 
 def test_memory_without_metrics_or_limits() -> None:
     no_metrics = by_name([pod("valkey-1", "gateway", VALKEY, memory_limit="2Gi")])["Valkey"]
-    assert memory_cells(no_metrics) == ("? / 2.0 GiB", "")
-    no_limit = by_name([pod("valkey-1", "gateway", VALKEY, memory_limit=None)], [usage("valkey-1", "gateway", "1Gi")])
-    assert memory_cells(no_limit["Valkey"]) == ("1.0 GiB, no limit", "")
+    assert memory_cells(no_metrics) == ("? / 2.0 GiB", Text(""))
+    no_limit = by_name([pod("valkey-1", "gateway", VALKEY, memory_limit=None)], [usage("valkey-1", "gateway", "20Mi")])
+    assert memory_cells(no_limit["Valkey"]) == ("20 MiB, no limit", Text(""))
+    near = by_name([pod("valkey-1", "gateway", VALKEY)], [usage("valkey-1", "gateway", "500Mi")])
+    assert memory_cells(near["Valkey"])[1].style == "bold yellow"
 
 
-def test_restarts_add_up_and_an_oom_kill_is_flagged() -> None:
+def test_restarts_add_up_init_containers_included_and_an_oom_kill_is_flagged() -> None:
     statuses = by_name(
         [
             pod(
@@ -98,10 +131,16 @@ def test_restarts_add_up_and_an_oom_kill_is_flagged() -> None:
                 VALKEY,
                 containerStatuses=[{"restartCount": 3, "lastState": {"terminated": {"reason": "OOMKilled"}}}],
             ),
-            pod("valkey-2", "gateway", VALKEY, containerStatuses=[{"restartCount": 1, "lastState": {}}]),
+            pod(
+                "valkey-2",
+                "gateway",
+                VALKEY,
+                initContainerStatuses=[{"restartCount": 2}],
+                containerStatuses=[{"restartCount": 1, "lastState": {}}],
+            ),
         ]
     )
-    assert statuses["Valkey"].restarts == 4 and statuses["Valkey"].oom_killed
+    assert statuses["Valkey"].restarts == 6 and statuses["Valkey"].last_oom_killed
 
 
 def test_the_docker_vms_capacity_is_called_out() -> None:
@@ -110,7 +149,7 @@ def test_the_docker_vms_capacity_is_called_out() -> None:
             {"metadata": {"name": "n"}, "status": {"allocatable": {"cpu": cpu, "memory": memory}}}
         )
 
-    assert "the Docker VM's 14 CPUs and 16.6 GiB" in (capacity_note(node("14", "17395116Ki")) or "")
+    assert "The node reports 14 CPUs and 16.6 GiB, the Docker host's" in (capacity_note(node("14", "17395116Ki")) or "")
     assert capacity_note(node("6", "14Gi")) is None
 
 
@@ -123,3 +162,78 @@ def test_the_total_names_the_pods_it_couldnt_count() -> None:
         memory_total(statuses)
         == "The lab's pods use 1.0 GiB, not counting Prometheus: metrics-server hasn't measured them yet."
     )
+
+
+def test_a_failed_pod_is_kept_apart_from_the_running_ones() -> None:
+    statuses = by_name(
+        [
+            pod("valkey-1", "gateway", VALKEY),
+            pod("valkey-old", "gateway", VALKEY, ready=False, phase="Failed", reason="Evicted"),
+        ]
+    )
+    valkey = statuses["Valkey"]
+    assert valkey.healthy and [p.name for p in valkey.failed] == ["valkey-old"]
+
+
+@pytest.mark.parametrize(
+    ("status", "reason"),
+    [
+        ({"initContainerStatuses": [{"state": {"waiting": {"reason": "Init:Error"}}}]}, "Init:Error"),
+        ({"containerStatuses": [{"state": {"waiting": {"reason": "CrashLoopBackOff"}}}]}, "CrashLoopBackOff"),
+        (
+            {
+                "phase": "Pending",
+                "conditions": [{"type": "PodScheduled", "status": "False", "reason": "Unschedulable"}],
+            },
+            "Unschedulable",
+        ),
+        ({"phase": "Pending", "conditions": []}, "Pending"),
+    ],
+)
+def test_a_pod_that_isnt_ready_says_why(status: dict[str, Any], reason: str) -> None:
+    broken = pod("valkey-1", "gateway", VALKEY, ready=False)
+    broken = Pod.model_validate({**broken.model_dump(by_alias=True), "status": status})
+    assert by_name([broken])["Valkey"].why_not_ready() == reason
+
+
+class FakeKube(Kube):
+    """Canned kubectl answers: the lab is the given pods on one Ready node, metrics-server down."""
+
+    def __init__(self, pods: list[Pod], context_exists: bool = True) -> None:
+        super().__init__(LabLocation(home=LabLocation.from_environment().home, kube_context="lab-ctx"))
+        self.pods = pods
+        self.context_exists = context_exists
+
+    def require_context(self) -> None:
+        if not self.context_exists:
+            raise LabError("no kube context 'lab-ctx': create the lab's cluster with `llm-bonsai setup cluster`")
+
+    def kubectl(self, *args: str, namespace: str | None = None, stdin: str | None = None) -> str:
+        if "--raw" in args:
+            raise LabError("metrics-server isn't there")
+        if "nodes" in args:
+            node = {"metadata": {"name": "n"}, "status": {"conditions": [{"type": "Ready", "status": "True"}]}}
+            return json.dumps({"items": [node]})
+        return json.dumps({"items": [p.model_dump(by_alias=True, mode="json") for p in self.pods]})
+
+
+def everything_running() -> list[Pod]:
+    found: list[Pod] = []
+    for i, component in enumerate(COMPONENTS):
+        labels = dict(pair.split("=", 1) for pair in component.selector.split(","))
+        found.append(pod(f"pod-{i}", component.namespace, labels))
+    return found
+
+
+def test_status_passes_when_everything_runs_even_without_metrics() -> None:
+    assert run(FakeKube(everything_running()))
+
+
+def test_status_fails_when_a_required_component_has_no_pods() -> None:
+    without_valkey = [p for p in everything_running() if p.metadata.labels != VALKEY]
+    assert not run(FakeKube(without_valkey))
+
+
+def test_a_missing_context_keeps_its_own_advice() -> None:
+    with pytest.raises(LabError, match="setup cluster"):
+        run(FakeKube([], context_exists=False))

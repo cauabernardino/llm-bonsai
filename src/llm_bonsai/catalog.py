@@ -19,6 +19,21 @@ GATEWAY_POD_LABELS = "app.kubernetes.io/name=litellm,app.kubernetes.io/component
 
 # What `status` reports on, in the order it lists them. The selectors are the charts' and manifests' own labels.
 COMPONENTS = (
+    # The cluster's own: without DNS no Service resolves, and without the provisioner no volume binds.
+    Component(name="CoreDNS", namespace="kube-system", selector="k8s-app=kube-dns", setup="cluster"),
+    Component(
+        name="storage-provisioner",
+        namespace="kube-system",
+        selector="integration-test=storage-provisioner",
+        setup="cluster",
+    ),
+    Component(
+        name="metrics-server",
+        namespace="kube-system",
+        selector="k8s-app=metrics-server",
+        setup="cluster",
+        required=False,
+    ),
     Component(name="LiteLLM", namespace=GATEWAY_NAMESPACE, selector=GATEWAY_POD_LABELS, setup="litellm"),
     Component(name="Postgres", namespace=GATEWAY_NAMESPACE, selector="app=postgres", setup="postgres"),
     Component(name="Valkey", namespace=GATEWAY_NAMESPACE, selector="app=valkey", setup="valkey"),
