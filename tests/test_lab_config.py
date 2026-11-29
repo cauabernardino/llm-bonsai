@@ -101,6 +101,11 @@ def test_the_effective_document_reads_back_as_the_same_config(tmp_path: Path) ->
     assert again.access == config.access
 
 
+def test_locations_read_like_the_file() -> None:
+    assert lab_config.dotted(("access", "ports", "langfuse")) == "access.ports.langfuse"
+    assert lab_config.dotted(("teams", 0, "members", 1, "name")) == "teams[0].members[1].name"
+
+
 def test_config_show_knows_which_step_applies_every_setting() -> None:
     assert {key for key, _, _ in lab_config.settings(LabConfig())} == set(lab_config.APPLIED_BY)
 

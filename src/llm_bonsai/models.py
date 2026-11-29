@@ -8,7 +8,7 @@ field names and ignore whatever else it sends.
 from datetime import datetime
 from typing import Annotated, Any
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, BeforeValidator, ConfigDict, Field
 from pydantic.alias_generators import to_camel
 
 
@@ -17,7 +17,8 @@ class Record(BaseModel):
 
 
 class ApiRecord(BaseModel):
-    """Parsed from JSON with `model_validate`: camelCase keys, extra keys ignored."""
+    """Parsed from JSON with `model_validate`: camelCase keys, extra keys ignored. Lax on purpose, unlike
+    `Record`: someone else's JSON may send "413" for 413, and that's still the number we want."""
 
     model_config = ConfigDict(frozen=True, extra="ignore", alias_generator=to_camel, validate_by_name=True)
 
@@ -105,7 +106,7 @@ class Observation(ApiRecord):
     parent_id: Annotated[str | None, BlankAsNone] = Field(default=None, alias="parentObservationId")
     type: str  # "SPAN", "GENERATION", "RETRIEVER", ...
     name: Annotated[str, null_as("")] = ""
-    start_time: datetime
+    start_time: AwareDatetime  # probes subtract these, and naive and aware datetimes don't mix
     level: str  # "DEFAULT", or "ERROR" for a failed call
     latency: Annotated[float, null_as(0.0)] = 0.0  # seconds
     model: Annotated[str | None, BlankAsNone] = None

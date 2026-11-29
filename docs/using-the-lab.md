@@ -49,9 +49,11 @@ The OpenAI `user` field becomes the Langfuse user id, which is why the last quer
 From Python it's the plain OpenAI SDK:
 
 ```python
+import os
+
 from openai import OpenAI
 
-client = OpenAI(base_url="http://localhost:4000/v1", api_key="<a team key>")
+client = OpenAI(base_url="http://localhost:4000/v1", api_key=os.environ["LITELLM_KEY_SUPPORT_BOT"])  # .env sourced above
 client.chat.completions.create(
     model="chat-small",
     messages=[{"role": "user", "content": "Tell me a joke"}],

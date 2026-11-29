@@ -14,7 +14,7 @@ import socket
 import tomllib
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Annotated, Any, Self, cast
+from typing import Annotated, Any, Self, cast, get_args
 
 from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, ValidationError, model_validator
 
@@ -32,7 +32,7 @@ HOSTNAME = re.compile(r"(?!-)[a-z0-9-]{1,63}(?<!-)(\.(?!-)[a-z0-9-]{1,63}(?<!-))
 PORT_FORWARD_ADDRESSES = {ipaddress.ip_address("127.0.0.1"), ipaddress.ip_address("::1")}
 
 
-class Strict(BaseModel):
+class Table(BaseModel):
     """A table of the file: unknown keys and wrong types are errors, never silently a default."""
 
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
@@ -61,7 +61,7 @@ def unprivileged_port(port: int) -> int:
 Port = Annotated[int, AfterValidator(unprivileged_port)]
 
 
-class Ports(Strict):
+class Ports(Table):
     """The local ports `llm-bonsai ui` serves each page on."""
 
     langfuse: Port = 3000
@@ -75,7 +75,7 @@ class Ports(Strict):
         return self
 
 
-class Access(Strict):
+class Access(Table):
     """How people reach the lab's web pages. See docs/adr/0001: port-forwards on loopback, for now."""
 
     domain: Domain = "localhost"
@@ -90,21 +90,28 @@ class Access(Strict):
         return self.url(self.ports.langfuse)
 
 
-class Document(Strict):
+class Settings(Table):
+    """Every table of the file: a new one is added here, and nowhere else."""
+
+    access: Access = Access()
+
+
+class Document(Settings):
     """What bonsai.toml holds, in the current schema version."""
 
     version: int
-    access: Access = Access()
 
 
-class LabConfig(BaseModel):
+class LabConfig(Settings):
     """The effective lab config: the file's values, and the defaults for what it leaves out."""
 
-    model_config = ConfigDict(frozen=True)
-
-    access: Access = Access()
     path: Path | None = None  # None when there is no file and every value is a default
     set_in_file: frozenset[str] = frozenset()  # the dotted keys the file sets
+
+
+def settings_of(model: Settings) -> dict[str, Any]:
+    """The tables of a Document or LabConfig, as validated models."""
+    return {name: getattr(model, name) for name in Settings.model_fields}
 
 
 # Which setup step applies each key once it changes, for `config show`.
@@ -129,7 +136,8 @@ def load(home: Path) -> LabConfig:
         document = Document.model_validate(upgrade(path, raw))
     except ValidationError as error:
         raise problem(path, error) from None
-    return LabConfig(access=document.access, path=path, set_in_file=frozenset(keys_set(document)))
+    set_in_file = keys_set(document) - {"version"}
+    return LabConfig(**settings_of(document), path=path, set_in_file=frozenset(set_in_file))
 
 
 def upgrade(path: Path, document: dict[str, Any]) -> dict[str, Any]:
@@ -159,35 +167,50 @@ def upgrade(path: Path, document: dict[str, Any]) -> dict[str, Any]:
 
 
 def problem(path: Path, error: ValidationError) -> LabError:
-    """The first thing wrong with the file, in its own terms: the dotted key, and what was there."""
+    """The first thing wrong with the file, in its own terms: the key, and what was there."""
     first = error.errors()[0]
-    key = ".".join(str(part) for part in first["loc"])
+    key = dotted(first["loc"])
     if first["type"] == "extra_forbidden":
         expected = ", ".join(table_at(first["loc"][:-1]).model_fields)
         return LabError(f"{path}: unknown key {key} (expected one of: {expected})")
     if first["type"] == "model_type":
         return LabError(f"{path}: {key} must be a table, not {first['input']!r}")
+    if first["type"] == "missing":
+        return LabError(f"{path}: {key} is required")
     # "Value error, must be …" from our own validators, "Input should be a valid integer" from pydantic's.
     message = first["msg"].removeprefix("Value error, ").replace("Input should be", "should be")
-    # A whole table's problem (from a model validator) says what it found itself.
-    found = "" if isinstance(first["input"], dict) else f", not {first['input']!r}"
-    return LabError(f"{path}: {key or 'the file'} {message}{found}")
+    if not key:  # a check across tables: its message names the keys itself
+        return LabError(f"{path}: {message}")
+    # A model validator's message already says what it found in its table.
+    found = "" if first["type"] == "value_error" and isinstance(first["input"], dict) else f", not {first['input']!r}"
+    return LabError(f"{path}: {key} {message}{found}")
+
+
+def dotted(loc: tuple[int | str, ...]) -> str:
+    """A location as the file's reader would write it: `teams[0].models`."""
+    return "".join(f"[{part}]" if isinstance(part, int) else f".{part}" for part in loc).removeprefix(".")
 
 
 def table_at(loc: tuple[int | str, ...]) -> type[BaseModel]:
-    """The model behind a table of the file, by its path from the top."""
+    """The model behind a table of the file, by its location from the top (array indexes skipped)."""
     model: type[BaseModel] = Document
     for part in loc:
-        annotation = model.model_fields[str(part)].annotation
-        assert isinstance(annotation, type) and issubclass(annotation, BaseModel), f"{part} isn't a table"
-        model = annotation
+        if isinstance(part, int):
+            continue
+        annotation = model.model_fields[part].annotation
+        # A table is a model; an array of tables is a tuple or list of one.
+        candidates = (annotation, *get_args(annotation))
+        found = next((c for c in candidates if isinstance(c, type) and issubclass(c, BaseModel)), None)
+        if found is None:
+            raise LookupError(f"{part} isn't a table")
+        model = found
     return model
 
 
 def keys_set(table: BaseModel, prefix: str = "") -> set[str]:
     """The dotted keys the file spelled out, as opposed to the ones left to their defaults."""
     found: set[str] = set()
-    for name in table.model_fields_set - {"version"}:
+    for name in table.model_fields_set:
         value = getattr(table, name)
         found |= keys_set(value, f"{prefix}{name}.") if isinstance(value, BaseModel) else {f"{prefix}{name}"}
     return found
@@ -195,7 +218,7 @@ def keys_set(table: BaseModel, prefix: str = "") -> set[str]:
 
 def document(config: LabConfig) -> dict[str, Any]:
     """The effective config as a current-version document, defaults included."""
-    return Document(version=VERSION, access=config.access).model_dump()
+    return Document(version=VERSION, **settings_of(config)).model_dump()
 
 
 def settings(config: LabConfig) -> list[tuple[str, str, bool]]:

@@ -27,7 +27,14 @@ flowchart LR
 
 ## Quick start
 
-You need macOS or Linux (arm64 or amd64), Docker with **at least 16.5 GiB of memory** and 6 CPUs, 40 GiB of free disk, and `kubectl` ≥ 1.36, `helm` ≥ 3.8, `minikube` ≥ 1.39 and [`uv`](https://docs.astral.sh/uv/). `setup preflight` checks all of it and tells you what to fix.
+You need:
+
+- macOS or Linux, on arm64 or amd64;
+- Docker, usable without `sudo`, with **at least 16.5 GiB of memory** and 6 CPUs (in Docker Desktop: Settings → Resources → Memory ≥ 17 GB);
+- 40 GiB of free disk where Docker keeps its data;
+- `kubectl` ≥ 1.36, `helm` ≥ 3.8, `minikube` ≥ 1.39, and [`uv`](https://docs.astral.sh/uv/) to install the CLI.
+
+`setup preflight` checks everything but `uv`, and says what to fix.
 
 ```bash
 brew install kubernetes-cli helm minikube uv                       # on Linux, see the note below
@@ -38,6 +45,7 @@ llm-bonsai setup cluster     # a minikube profile of its own: 6 CPUs, 14 GiB, 40
 llm-bonsai setup all         # Ollama, Postgres, Valkey, Langfuse, LiteLLM: ~6 min the first time
 llm-bonsai setup teams       # two teams with one key each, saved to .env
 llm-bonsai probe smoke       # end-to-end check
+llm-bonsai ui                # the web pages, until Ctrl-C (see "Where to look")
 ```
 
 ```
@@ -50,11 +58,11 @@ PASS  failed call traced in Langfuse (4.2s): ERROR generation: litellm.APIConnec
 all smoke checks passed
 ```
 
-Every step is safe to re-run. When you're done, `llm-bonsai teardown` removes the lab but keeps the cluster, and `teardown --cluster` deletes the cluster too. Both ask first.
+Every step is safe to re-run, and each runs on its own (`llm-bonsai setup --help`). When you're done, `llm-bonsai teardown` removes the lab and its data but keeps the cluster, and `teardown --cluster` deletes the cluster too. Both ask first.
 
 - **On Linux:** install [Docker Engine](https://docs.docker.com/engine/install/), [kubectl](https://kubernetes.io/docs/tasks/tools/install-kubectl-linux/), [helm](https://helm.sh/docs/intro/install/), [minikube](https://minikube.sigs.k8s.io/docs/start/) and [uv](https://docs.astral.sh/uv/getting-started/installation/). Preflight's Linux rules are unit-tested, but nobody has run the whole lab on Linux yet; a [run report](https://github.com/cauabernardino/llm-bonsai/issues/new?template=run-report.yml) is welcome.
-- **On macOS:** use Homebrew's `kubectl`; the one Docker Desktop ships can be too old. Tested end to end on Apple Silicon with 24 GB.
-- **Your other clusters are safe.** The lab has its own kube context, and every command names it. [Configuration](docs/configuration.md) covers that, where the credentials live, and how to change the domain and ports.
+- **On macOS:** use Homebrew's `kubectl`; the one Docker Desktop ships can be too old. Tested end to end on macOS 26 on Apple Silicon (24 GB, Docker Engine 29.9, kubectl 1.37, helm 4.3, minikube 1.39).
+- **Your other clusters are safe:** the lab has its own kube context, and every command names it. See [Configuration](docs/configuration.md) for that, for where `.env` lives, and for changing the domain or ports.
 
 ## What to try
 
@@ -70,17 +78,19 @@ Each probe opens its own connections, so nothing else needs to run. Each one pri
 | `probe load` | Past the model server's parallelism, throughput stays flat and time to first token climbs | ~1.5 min |
 | `probe app` | One trace from the app down to the model: retrieval, prompt version, the gateway's call | seconds |
 | `probe eval` | The assistant scored over a dataset; run it with `--prompt strict` too, and compare | ~40 s |
-| `chat` | A streamed conversation with the model, as one Langfuse session | |
+| `chat` | A streamed conversation with the model, as one Langfuse session ([more](docs/using-the-lab.md#chat-with-the-model)) | interactive |
+
+Every command takes `--help`. `probe app` and `probe eval` take `--prompt strict` for the other prompt version, and `probe eval --no-judge` skips the LLM judge.
 
 ## Where to look
 
-`llm-bonsai ui` opens the web pages until Ctrl-C. The passwords are in `.env`.
+`llm-bonsai ui` opens the web pages until Ctrl-C, on these default URLs (`llm-bonsai config show` has yours). The passwords are in `.env` in the [lab home](docs/configuration.md#lab-home): `~/.config/llm-bonsai/.env` for the installed CLI.
 
 | Page | URL | Log in with |
 |---|---|---|
 | Langfuse | http://localhost:3000 | `LANGFUSE_INIT_USER_EMAIL` / `LANGFUSE_INIT_USER_PASSWORD` |
 | LiteLLM | http://localhost:4000/ui | `admin` / `LITELLM_MASTER_KEY` |
-| Prometheus (if installed) | http://localhost:9090 | |
+| Prometheus (if installed) | http://localhost:9090 | no login |
 
 A short tour:
 
@@ -88,7 +98,8 @@ A short tour:
 2. **One team's traffic:** Langfuse → Tracing, filter by tag `user_api_key_team_alias:support-bot`. The gateway sets it from the key, so clients can't fake it.
 3. **A fallback:** after `probe fallback`, filter Tracing by the user id it prints: an `ERROR` generation for the dead backend, then the one that succeeded, milliseconds later.
 4. **App and gateway in one trace:** follow the link `probe app` prints. Its spans and the gateway's call share a trace through one `traceparent` header.
-5. **Prompt versions and experiments:** Langfuse → Prompts → `support-answer`, then the side-by-side link from the second `probe eval`.
+5. **Prompt versions and experiments:** Langfuse → Prompts → `support-answer`. Then `probe eval` and `probe eval --prompt strict`: the second prints a link comparing the two runs side by side.
+6. **Metrics:** after `llm-bonsai setup prometheus`, Prometheus → Status → Targets shows the gateway pod `UP`. [Using the lab](docs/using-the-lab.md#metrics) has queries to paste.
 
 ## Learn more
 
@@ -98,7 +109,8 @@ A short tour:
 - [Memory budget](docs/memory.md): what each piece uses, idle and at peak.
 - [Troubleshooting](docs/troubleshooting.md): known symptoms, causes and fixes.
 - [Pinned versions](docs/pinned-versions.md): every chart, image and tool version.
-- [Contributing](CONTRIBUTING.md): the dev loop, the ground rules and the repository layout. [Releases](https://github.com/cauabernardino/llm-bonsai/releases) has the changelog.
+- [Contributing](CONTRIBUTING.md): the dev loop, the ground rules and the repository layout.
+- [Releases](https://github.com/cauabernardino/llm-bonsai/releases): the changelog.
 
 ## Security
 
