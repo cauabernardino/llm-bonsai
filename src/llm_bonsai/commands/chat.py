@@ -1,0 +1,198 @@
+"""`llm-bonsai chat`: an interactive conversation with a model through the gateway.
+
+The keyboard handling lives here; the conversation and the gateway call are `core.chat`'s.
+"""
+
+import os
+import re
+import sys
+from collections.abc import Generator
+from contextlib import contextmanager
+from enum import Enum
+from typing import Annotated
+
+import openai
+import typer
+from rich.text import Text
+
+from llm_bonsai import report
+from llm_bonsai.catalog import SUPPORT_BOT
+from llm_bonsai.commands.context import lab_of
+from llm_bonsai.core.chat import Conversation, Reply, open_chat
+
+# POSIX only. On Windows the chat still works; it just echoes keys typed during a reply.
+if sys.platform != "win32":
+    import readline  # also gives the prompt line editing and history
+    import termios
+
+
+class Command(Enum):
+    EXIT = "exit"
+    RESET = "reset"
+    HELP = "help"
+    UNKNOWN = "unknown"
+
+
+ALIASES = {
+    "/exit": Command.EXIT, "/quit": Command.EXIT, "/q": Command.EXIT, "exit": Command.EXIT, "quit": Command.EXIT,
+    "/reset": Command.RESET, "/clear": Command.RESET,
+    "/help": Command.HELP, "/?": Command.HELP,
+}  # fmt: skip
+HELP = [
+    ("/reset, /clear", "forget the conversation so far"),
+    ("/exit, /quit", "leave (Ctrl-D works too)"),
+    ("/help", "this list"),
+    ("Ctrl-C", "stop a reply that is still streaming"),
+]
+
+
+def parse(line: str) -> Command | str:
+    """A command, or the message to send. Anything starting with "/" is a command, never a message."""
+    text = line.strip()
+    command = ALIASES.get(text.lower())
+    if command is not None:
+        return command
+    return Command.UNKNOWN if text.startswith("/") else text
+
+
+def split_typed(partial: str, typed: str) -> tuple[list[str], str]:
+    """What was typed while a reply streamed: the finished lines, and what's left on the current one.
+
+    The terminal doesn't edit the line while it's in raw mode, so backspaces are applied here, and
+    escape sequences (arrow keys, Home, End) are dropped whole.
+    """
+    lines: list[str] = []
+    current = list(partial)
+    typed = re.sub(r"\x1b(\[[0-9;]*[ -/]*[@-~]|O.|.)?", "", typed)
+    for char in typed:
+        if char in "\x7f\b":
+            if current:
+                current.pop()
+        elif char in "\r\n":
+            lines.append("".join(current))
+            current = []
+        elif char.isprintable():
+            current.append(char)
+    return lines, "".join(current)
+
+
+class Keyboard:
+    """Reads the user's lines. While a reply streams, keys aren't echoed, so they can't land in the
+    middle of the reply; what was typed comes back at the next prompt instead."""
+
+    def __init__(self) -> None:
+        self._fd = sys.stdin.fileno() if sys.platform != "win32" and sys.stdin.isatty() else None
+        self._lines: list[str] = []
+        self._partial = ""
+
+    @contextmanager
+    def quiet(self) -> Generator[None]:
+        fd = self._fd
+        if sys.platform == "win32" or fd is None:
+            yield
+            return
+        saved = termios.tcgetattr(fd)
+        raw = termios.tcgetattr(fd)
+        raw[3] &= ~(termios.ECHO | termios.ICANON)  # no echo, and keys readable before Enter
+        raw[6][termios.VMIN] = 0
+        raw[6][termios.VTIME] = 0
+        termios.tcsetattr(fd, termios.TCSANOW, raw)
+        try:
+            yield
+        finally:
+            typed = b"".join(iter(lambda: os.read(fd, 1024), b"")).decode(errors="replace")
+            termios.tcsetattr(fd, termios.TCSANOW, saved)
+            lines, self._partial = split_typed(self._partial, typed)
+            self._lines += lines
+
+    def read(self, prompt: Text) -> str:
+        if self._lines:
+            line = self._lines.pop(0)
+            report.console.print(prompt, line, sep="")
+            return line
+        prefill, self._partial = self._partial, ""
+        if sys.platform == "win32":
+            return report.console.input(prompt)
+        if prefill:
+            readline.set_startup_hook(lambda: readline.insert_text(prefill))
+        try:
+            return report.console.input(prompt)
+        finally:
+            readline.set_startup_hook(None)
+
+
+def stats(reply: Reply) -> str:
+    details = [f"{reply.seconds:.1f}s"]
+    if reply.ttft is not None:
+        details.append(f"first token {reply.ttft:.2f}s")
+    if reply.tokens is not None:
+        details.append(f"{reply.tokens} tokens")
+    if reply.interrupted:
+        details.append("stopped")
+    return " · ".join(details)
+
+
+def command(
+    ctx: typer.Context,
+    model: Annotated[
+        str | None,
+        typer.Option(help="Gateway model group to talk to (default: the first chat model group the key may use)."),
+    ] = None,
+    system: Annotated[str | None, typer.Option(help="A system prompt for the whole conversation.")] = None,
+    as_: Annotated[
+        str,
+        typer.Option(
+            "--as",
+            metavar="TEAM[/MEMBER]",
+            help="Whose key to chat with: a team, or one of its members from the lab config.",
+        ),
+    ] = SUPPORT_BOT,
+) -> None:
+    """Chat with a model through the gateway, streamed; the conversation is one Langfuse session."""
+    lab = lab_of(ctx)
+    chat = open_chat(lab, model, as_)
+    conversation = Conversation(system)
+    keyboard = Keyboard()
+    report.pairs(
+        ("Model", f"{chat.model}, through the gateway as {as_}"),
+        ("Session", f"{lab.langfuse.session_url(chat.session)} (`llm-bonsai ui` first)"),
+        ("Commands", "/reset, /exit, /help"),
+        label_style="bold cyan",
+    )
+    while True:
+        try:
+            entered = parse(keyboard.read(Text("\nyou ", style="bold green")))
+        except (EOFError, KeyboardInterrupt):
+            entered = Command.EXIT
+        if entered is Command.EXIT:
+            report.note("\nbye")
+            return
+        if entered is Command.HELP:
+            report.pairs(*HELP)
+            continue
+        if entered is Command.RESET:
+            conversation.turns.clear()
+            report.note("conversation cleared: the model starts from scratch")
+            continue
+        if entered is Command.UNKNOWN:
+            report.note("unknown command; /help lists them (nothing was sent)")
+            continue
+        if not entered:
+            continue
+
+        report.console.print(Text("model ", style="bold magenta"), end="")
+        try:
+            with keyboard.quiet():
+                reply = chat.reply(
+                    conversation.messages(entered), lambda text: report.console.print(text, end="", soft_wrap=True)
+                )
+        except openai.APIStatusError as error:
+            report.line(report.http(error.status_code), f" {error.message}")
+            continue
+        except openai.APIConnectionError as error:
+            report.line(("the gateway didn't answer: ", "red"), str(error))
+            continue
+        report.console.print()
+        report.note(stats(reply))
+        if reply.text:
+            conversation.record(entered, reply.text)

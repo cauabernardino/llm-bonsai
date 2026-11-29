@@ -6,12 +6,13 @@ import pytest
 
 from llm_bonsai.catalog import LAB_NAMESPACES
 from llm_bonsai.clients.kube import Kube
-from llm_bonsai.config import CHECKOUT, INFRA, EnvFile, LabLocation, infra_file, lab_home
+from llm_bonsai.config.env import EnvFile
+from llm_bonsai.config.lab_config import Access, LabConfig, ModelGroup, Ollama, Ports, Price
+from llm_bonsai.config.location import CHECKOUT, INFRA, LabLocation, infra_file, lab_home
+from llm_bonsai.core.install import infra
+from llm_bonsai.core.install.credentials import GENERATORS
 from llm_bonsai.errors import LabError
-from llm_bonsai.lab_config import Access, LabConfig, ModelGroup, Ollama, Ports, Price
-from llm_bonsai.models import Chart
-from llm_bonsai.setup import infra
-from llm_bonsai.setup.credentials import GENERATORS
+from llm_bonsai.models.lab import Chart
 
 LOCATION = LabLocation.from_environment()
 KUBE = Kube(LabLocation(home=LOCATION.home, kube_context="lab-ctx"))
@@ -86,7 +87,7 @@ def test_lab_home_is_the_checkout_when_running_from_one() -> None:
 
 
 def test_lab_home_of_an_installed_package_is_the_config_dir(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    monkeypatch.setattr("llm_bonsai.config.CHECKOUT", tmp_path / "site-packages-parent")
+    monkeypatch.setattr("llm_bonsai.config.location.CHECKOUT", tmp_path / "site-packages-parent")
     assert lab_home({"XDG_CONFIG_HOME": str(tmp_path)}) == tmp_path / "llm-bonsai"
 
 

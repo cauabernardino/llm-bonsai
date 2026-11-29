@@ -1,7 +1,7 @@
 """The fixed parts of the lab: namespaces, Services, the probes' model group and teams. What the user
 configures is in lab_config."""
 
-from llm_bonsai.models import Component, Service, Team
+from llm_bonsai.models.lab import Component, Service, Team
 
 # Also spelled out in infra/ (namespaces.yaml, the plain manifests, Service hosts in the values files).
 GATEWAY_NAMESPACE = "gateway"  # LiteLLM and the state only it uses: Postgres, Valkey

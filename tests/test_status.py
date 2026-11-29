@@ -8,20 +8,11 @@ from rich.text import Text
 
 from llm_bonsai.catalog import COMPONENTS
 from llm_bonsai.clients.kube import Kube
-from llm_bonsai.config import LabLocation
+from llm_bonsai.commands.status import memory_cells, memory_total, show
+from llm_bonsai.config.location import LabLocation
+from llm_bonsai.core.status import GIB, ComponentStatus, assess, capacity_note, quantity, unhealthy
 from llm_bonsai.errors import LabError
-from llm_bonsai.models import Node, Pod, PodMetrics
-from llm_bonsai.status import (
-    GIB,
-    ComponentStatus,
-    assess,
-    capacity_note,
-    memory_cells,
-    memory_total,
-    quantity,
-    run,
-    unhealthy,
-)
+from llm_bonsai.models.kube import Node, Pod, PodMetrics
 
 
 def pod(
@@ -226,14 +217,14 @@ def everything_running() -> list[Pod]:
 
 
 def test_status_passes_when_everything_runs_even_without_metrics() -> None:
-    assert run(FakeKube(everything_running()))
+    assert show(FakeKube(everything_running()))
 
 
 def test_status_fails_when_a_required_component_has_no_pods() -> None:
     without_valkey = [p for p in everything_running() if p.metadata.labels != VALKEY]
-    assert not run(FakeKube(without_valkey))
+    assert not show(FakeKube(without_valkey))
 
 
 def test_a_missing_context_keeps_its_own_advice() -> None:
     with pytest.raises(LabError, match="setup cluster"):
-        run(FakeKube([], context_exists=False))
+        show(FakeKube([], context_exists=False))

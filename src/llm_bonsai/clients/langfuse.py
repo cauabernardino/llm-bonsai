@@ -14,8 +14,8 @@ import langfuse as lf
 
 from llm_bonsai.catalog import LANGFUSE, LANGFUSE_PROJECT_ID
 from llm_bonsai.clients.tunnels import Tunnels
-from llm_bonsai.config import EnvFile
-from llm_bonsai.models import Observation
+from llm_bonsai.config.env import EnvFile
+from llm_bonsai.models.langfuse import Observation
 
 FIELDS = "core,basic,usage,model,prompt,metadata"
 

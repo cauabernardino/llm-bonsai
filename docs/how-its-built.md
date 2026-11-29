@@ -179,7 +179,7 @@ The defaults are `--concurrency 1,2,4,8 --duration 20 --max-tokens 64`, against 
 
 ## Phase 5: App tracing and a mini eval
 
-A tiny support assistant (`src/llm_bonsai/assistant.py`) answers in two steps. First it picks the relevant snippets from 8 built-in FAQ entries by keyword. Then it makes one gateway call using the `support-answer` prompt, stored in **Langfuse prompt management**. That prompt has two versions: `baseline`, and `strict` ("one sentence, only from the context"). The probes create them, and update them when the text in the code changes.
+A tiny support assistant (`src/llm_bonsai/core/assistant.py`) answers in two steps. First it picks the relevant snippets from 8 built-in FAQ entries by keyword. Then it makes one gateway call using the `support-answer` prompt, stored in **Langfuse prompt management**. That prompt has two versions: `baseline`, and `strict` ("one sentence, only from the context"). The probes create them, and update them when the text in the code changes.
 
 ```
 $ llm-bonsai probe app

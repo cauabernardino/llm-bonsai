@@ -2,8 +2,8 @@
 
 import pytest
 
-from llm_bonsai.assistant import PROMPTS, Variant, messages, retrieve, stem
-from llm_bonsai.probe.evaluation import CASES, mentions, parse_rating
+from llm_bonsai.core.assistant import PROMPTS, Variant, messages, retrieve, stem
+from llm_bonsai.core.probes.evaluation import CASES, mentions, parse_rating
 
 
 def test_retrieve_ranks_by_shared_words() -> None:

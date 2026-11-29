@@ -1,0 +1,133 @@
+"""`llm-bonsai setup`: build the lab, one step at a time or all at once."""
+
+from typing import Annotated
+
+import typer
+
+from llm_bonsai import report
+from llm_bonsai.commands.context import installer_of, lab_of
+from llm_bonsai.core import teams
+from llm_bonsai.core.install import infra, preflight, prometheus
+
+app = typer.Typer(
+    help="Build the lab, one step at a time or all at once. Every step is safe to re-run.",
+    no_args_is_help=True,
+)
+
+
+@app.command("preflight")
+def preflight_command(ctx: typer.Context) -> None:
+    """Check the host against the hard requirements (OS, Docker memory and CPUs, disk, tool versions). Read-only."""
+    if not preflight.run(lab_of(ctx).location.kube_context):
+        raise typer.Exit(code=1)
+
+
+@app.command("cluster")
+def cluster(ctx: typer.Context) -> None:
+    """Start the lab's own minikube profile (6 CPUs, 14 GiB, 40 GB of disk), plus metrics-server."""
+    infra.create_cluster(lab_of(ctx).location.minikube_profile)
+
+
+@app.command("namespaces")
+def namespaces(ctx: typer.Context) -> None:
+    """Create the gateway, models and observability namespaces."""
+    installer_of(ctx).install_namespaces()
+
+
+@app.command("secrets")
+def secrets(
+    ctx: typer.Context,
+    force: Annotated[
+        bool, typer.Option("--force", help="Generate missing values even if the lab already has its Secrets.")
+    ] = False,
+) -> None:
+    """Fill .env with random dev secrets (keeping existing ones) and apply them as Kubernetes Secrets."""
+    installer_of(ctx).install_secrets(force)
+
+
+@app.command("ollama")
+def ollama(ctx: typer.Context) -> None:
+    """Install Ollama and pull the lab config's models (first run: a few minutes)."""
+    installer_of(ctx).install_ollama(lab_of(ctx).config)
+
+
+@app.command("postgres")
+def postgres(ctx: typer.Context) -> None:
+    """Install the gateway's Postgres (keys, teams, spend)."""
+    installer_of(ctx).install_postgres()
+
+
+@app.command("valkey")
+def valkey(ctx: typer.Context) -> None:
+    """Install Valkey, the gateway's shared cache and rate-limit store."""
+    installer_of(ctx).install_valkey()
+
+
+@app.command("cert-manager")
+def cert_manager(ctx: typer.Context) -> None:
+    """Install cert-manager, a prerequisite of the ClickHouse operator."""
+    installer_of(ctx).install_cert_manager()
+
+
+@app.command("clickhouse-operator")
+def clickhouse_operator(ctx: typer.Context) -> None:
+    """Install the ClickHouse operator, a prerequisite of the Langfuse chart."""
+    installer_of(ctx).install_clickhouse_operator()
+
+
+@app.command("langfuse")
+def langfuse(ctx: typer.Context) -> None:
+    """Install Langfuse v4 with ClickHouse, Postgres, Valkey and SeaweedFS (first run: up to 15 min)."""
+    installer_of(ctx).install_langfuse(lab_of(ctx).config)
+
+
+@app.command("litellm")
+def litellm(
+    ctx: typer.Context,
+    set_values: Annotated[
+        list[str] | None,
+        typer.Option("--set", metavar="KEY=VALUE", help="One-off Helm override, e.g. gateway.replicaCount=2."),
+    ] = None,
+) -> None:
+    """Install the LiteLLM gateway (needs Postgres and Valkey). Re-run without --set to undo overrides."""
+    installer_of(ctx).install_litellm(lab_of(ctx).config, set_values or [])
+
+
+@app.command("all")
+def all_steps(ctx: typer.Context) -> None:
+    """Run every install step, namespaces through litellm, in order (not `cluster` or `teams`)."""
+    installer_of(ctx).install_all(lab_of(ctx).config)
+
+
+@app.command("teams")
+def teams_command(
+    ctx: typer.Context,
+    prune: Annotated[
+        bool,
+        typer.Option(
+            "--prune",
+            help="Also delete the teams and members the gateway has but the lab config doesn't, with their keys.",
+        ),
+    ] = False,
+    yes: Annotated[bool, typer.Option("--yes", "-y", help="With --prune, don't ask for confirmation.")] = False,
+) -> None:
+    """Create the probe teams and the lab config's, with a key per team and member saved to .env. Safe to re-run."""
+    lab = lab_of(ctx)
+
+    def confirm(what: str) -> None:
+        if not yes:
+            typer.confirm(f"Delete {what}, with their keys?", abort=True)
+
+    with lab.gateway.admin() as admin:
+        teams.ensure_teams(admin, lab.env, teams.planned(lab.config), prune=prune, confirm=confirm)
+
+
+@app.command("prometheus")
+def prometheus_command(ctx: typer.Context) -> None:
+    """Optional: one Prometheus pod scraping the gateway with a key limited to /metrics (needs the gateway)."""
+    lab = lab_of(ctx)
+    with lab.gateway.admin() as admin:
+        scrape_key = prometheus.ensure_scrape_key(admin, lab.env)
+    installer_of(ctx).install_prometheus(scrape_key)
+    prometheus_url = lab.config.access.url(lab.config.access.ports.prometheus)
+    report.line(("✓ Prometheus is up; ", "bold green"), f"`llm-bonsai ui` serves it on {prometheus_url}")

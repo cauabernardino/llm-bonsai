@@ -1,0 +1,327 @@
+"""The cluster and everything installed into it, one method per step.
+
+Every step is idempotent (`helm upgrade --install`, `kubectl apply`), so any of them,
+or `install_all`, can be re-run to converge the cluster on what is in infra/ and the lab config.
+"""
+
+from collections.abc import Callable, Iterable
+from functools import partial
+from typing import Any
+
+from llm_bonsai import report
+from llm_bonsai.catalog import (
+    BROKEN_URL,
+    CHAT_BROKEN,
+    GATEWAY_NAMESPACE,
+    LAB_NAMESPACES,
+    MODELS_NAMESPACE,
+    OBSERVABILITY_NAMESPACE,
+    OLLAMA_URL,
+)
+from llm_bonsai.clients.kube import Kube
+from llm_bonsai.clients.lab import Lab
+from llm_bonsai.clients.shell import run
+from llm_bonsai.config.env import EnvFile
+from llm_bonsai.config.lab_config import LabConfig
+from llm_bonsai.config.location import infra_file
+from llm_bonsai.core.install import credentials
+from llm_bonsai.errors import LabError
+from llm_bonsai.models.lab import Chart
+
+OLLAMA = Chart(
+    release="ollama",
+    chart="ollama",
+    repo="https://helm.otwld.com/",
+    version="1.96.0",
+    namespace=MODELS_NAMESPACE,
+    values="ollama/values.yaml",
+)
+LITELLM = Chart(
+    release="litellm",
+    chart="oci://ghcr.io/berriai/litellm/chart/litellm",
+    version="1.111.0",
+    namespace=GATEWAY_NAMESPACE,
+    values="litellm/values.yaml",
+    wait_timeout="10m",
+)
+# Cluster-wide prerequisites of the Langfuse chart: the ClickHouse operator renders
+# ClickHouseCluster/KeeperCluster CRs and gets its webhook certificates from cert-manager.
+CERT_MANAGER = Chart(
+    release="cert-manager",
+    chart="oci://quay.io/jetstack/charts/cert-manager",
+    version="v1.21.3",
+    namespace="cert-manager",
+    values="cert-manager/values.yaml",
+    create_namespace=True,
+    wait_timeout="5m",
+)
+CLICKHOUSE_OPERATOR = Chart(
+    release="clickhouse-operator",
+    chart="oci://ghcr.io/clickhouse/clickhouse-operator-helm",
+    version="0.0.8",
+    namespace="clickhouse-operator",
+    create_namespace=True,
+    wait_timeout="5m",
+)
+# The release name must be `langfuse`: service names (langfuse-web, ...) derive from it.
+LANGFUSE = Chart(
+    release="langfuse",
+    chart="langfuse",
+    repo="https://langfuse.github.io/langfuse-k8s",
+    version="2.3.0",
+    namespace=OBSERVABILITY_NAMESPACE,
+    values="langfuse/values.yaml",
+)
+
+CLUSTER_CPUS = 6
+CLUSTER_MEMORY_GIB = 14
+CLUSTER_DISK_GB = 40
+# Pinned so the cluster doesn't change with the minikube version, and kubectl's version floor follows it.
+KUBERNETES_VERSION = "v1.37.0"
+
+# Where minikube's storage-provisioner keeps each volume: <root><namespace>/<claim name>.
+HOSTPATH_ROOT = "/tmp/hostpath-provisioner/"  # noqa: S108 (a path on the node, not a local temp file)
+
+
+def orphaned_volumes(volumes: Iterable[dict[str, Any]]) -> tuple[list[str], list[str]]:
+    """Names of the PVs once claimed from the lab's namespaces, and the node directories holding their data.
+
+    Only meaningful after every claim in those namespaces is deleted. minikube's provisioner
+    stamps each PV with an identity it picks at random on startup and deletes only PVs carrying
+    its current one, so after a restart a deleted claim leaves its PV Released and its data on
+    the node. A new claim with the same name gets the same directory, stale data included.
+    """
+    names: list[str] = []
+    paths: list[str] = []
+    for volume in volumes:
+        if volume["spec"].get("claimRef", {}).get("namespace") not in LAB_NAMESPACES:
+            continue
+        names.append(volume["metadata"]["name"])
+        path = volume["spec"].get("hostPath", {}).get("path", "")
+        if path.startswith(HOSTPATH_ROOT):
+            paths.append(path)
+    return names, paths
+
+
+PART_OF_LABEL = "app.kubernetes.io/part-of"
+PART_OF = "llm-bonsai"
+
+
+def create_cluster(profile: str) -> None:
+    run(
+        "minikube", "start", "-p", profile, "--driver=docker", f"--kubernetes-version={KUBERNETES_VERSION}",
+        f"--cpus={CLUSTER_CPUS}", f"--memory={CLUSTER_MEMORY_GIB}g", f"--disk-size={CLUSTER_DISK_GB}g",
+        capture=False,
+    )  # fmt: skip
+    run("minikube", "addons", "enable", "metrics-server", "-p", profile, capture=False)
+
+
+def delete_cluster(profile: str) -> None:
+    run("minikube", "delete", "-p", profile, capture=False)
+
+
+def foreign_namespaces(namespaces: Iterable[dict[str, Any]]) -> list[str]:
+    """The lab's namespaces that exist but weren't created by llm-bonsai, so teardown must not empty them."""
+    return [
+        namespace["metadata"]["name"]
+        for namespace in namespaces
+        if namespace["metadata"]["name"] in LAB_NAMESPACES
+        and namespace["metadata"].get("labels", {}).get(PART_OF_LABEL) != PART_OF
+    ]
+
+
+def ollama_values(config: LabConfig) -> dict[str, Any]:
+    """What the lab config sets in the Ollama chart: the models to pull, and the memory to hold them."""
+    tags = list(dict.fromkeys(group.ollama for group in config.models))  # in order, each once
+    return {"ollama": {"models": {"pull": tags}}, "resources": {"limits": {"memory": config.ollama.memory_limit}}}
+
+
+def litellm_values(config: LabConfig) -> dict[str, Any]:
+    """What the lab config sets in the gateway: its model groups, plus chat-broken falling back to the
+    default chat one. Lists replace the chart's own, so these are the gateway's whole model list."""
+    model_list: list[dict[str, Any]] = []
+    for group in config.models:
+        provider = "ollama_chat" if group.kind == "chat" else "ollama"
+        entry: dict[str, Any] = {
+            "model_name": group.name,
+            "litellm_params": {"model": f"{provider}/{group.ollama}", "api_base": OLLAMA_URL},
+        }
+        if group.price:
+            entry["model_info"] = {
+                "input_cost_per_token": group.price.input,
+                "output_cost_per_token": group.price.output,
+            }
+        model_list.append(entry)
+    default_chat = config.first("chat")
+    # Points at nothing on purpose, to demonstrate fallbacks. Fail fast, no retries.
+    model_list.append(
+        {
+            "model_name": CHAT_BROKEN,
+            "litellm_params": {
+                "model": f"ollama_chat/{default_chat.ollama}",
+                "api_base": BROKEN_URL,
+                "timeout": 5,
+                "num_retries": 0,
+            },
+        }
+    )
+    proxy_config = {"model_list": model_list, "router_settings": {"fallbacks": [{CHAT_BROKEN: [default_chat.name]}]}}
+    return {"gateway": {"config": {"proxy_config": proxy_config}}}
+
+
+def langfuse_values(config: LabConfig) -> dict[str, Any]:
+    """What the lab config sets in the Langfuse chart: the one URL its login works on."""
+    return {"langfuse": {"nextauth": {"url": config.access.langfuse_url}}}
+
+
+class Installer:
+    def __init__(self, kube: Kube, env: EnvFile) -> None:
+        self._kube = kube
+        self._env = env
+
+    @classmethod
+    def of(cls, lab: Lab) -> "Installer":
+        return cls(lab.kube, lab.env)
+
+    def install_namespaces(self) -> None:
+        self._kube.apply_file("namespaces.yaml")
+
+    def install_secrets(self, force: bool = False) -> None:
+        missing = self._env.missing(credentials.GENERATORS)
+        if missing and not force:
+            self._refuse_to_replace_persisted_secrets(missing)
+        added = self._env.fill_missing(credentials.GENERATORS)
+        report.line(
+            (f"{self._env.path}: ", "bold"), f"added {', '.join(added)}" if added else "nothing to add (all present)"
+        )
+        self._kube.apply_objects(credentials.kubernetes_secrets(self._env))
+
+    def _refuse_to_replace_persisted_secrets(self, missing: list[str]) -> None:
+        """New values for a lab that already has its Secrets wouldn't match its databases."""
+        found = [
+            f"{namespace}/{name}"
+            for name, namespace in credentials.PERSISTED_SECRETS
+            if self._kube.kubectl("get", "secret", name, "--ignore-not-found", "-o", "name", namespace=namespace)
+        ]
+        if found:
+            raise LabError(
+                f"{self._env.path} lacks {len(missing)} generated values, but the cluster already has "
+                f"{', '.join(found)}: new passwords wouldn't match the ones its databases started with. "
+                "Point LLM_BONSAI_HOME at the directory whose .env built this lab, or wipe the lab with "
+                "`llm-bonsai teardown` first. `llm-bonsai setup secrets --force` writes new ones anyway."
+            )
+
+    def install_ollama(self, config: LabConfig) -> None:
+        self._kube.helm_upgrade(OLLAMA, overlay=ollama_values(config))
+        self._kube.wait_ready(MODELS_NAMESPACE, timeout_s=900)
+
+    def install_postgres(self) -> None:
+        self._kube.apply_file("postgres/postgres.yaml")
+        self._kube.rollout_status("statefulset/postgres", GATEWAY_NAMESPACE, timeout_s=180)
+
+    def install_valkey(self) -> None:
+        self._kube.apply_file("valkey/valkey.yaml")
+        self._kube.rollout_status("deployment/valkey", GATEWAY_NAMESPACE, timeout_s=120)
+
+    def install_cert_manager(self) -> None:
+        self._kube.helm_upgrade(CERT_MANAGER)
+        self._kube.wait_for_crds("certificates.cert-manager.io", "issuers.cert-manager.io")
+
+    def install_clickhouse_operator(self) -> None:
+        self._kube.helm_upgrade(CLICKHOUSE_OPERATOR)
+        self._kube.wait_for_crds("clickhouseclusters.clickhouse.com", "keeperclusters.clickhouse.com")
+
+    def install_langfuse(self, config: LabConfig) -> None:
+        self._kube.helm_upgrade(LANGFUSE, overlay=langfuse_values(config))
+        self._kube.wait_ready(OBSERVABILITY_NAMESPACE, timeout_s=900)
+
+    def install_prometheus(self, scrape_key: str) -> None:
+        """Optional, so not part of `install_all`. The gateway must be up to issue `scrape_key`."""
+        self._kube.apply_objects(
+            [credentials.secret("prometheus-litellm", OBSERVABILITY_NAMESPACE, {"key": scrape_key})]
+        )
+        self._kube.apply_file("prometheus/prometheus.yaml")
+        self._kube.rollout_status("deployment/prometheus", OBSERVABILITY_NAMESPACE, timeout_s=180)
+
+    def install_litellm(self, config: LabConfig, set_values: Iterable[str] = (), quiet: bool = False) -> None:
+        """Postgres must be up first: migrations run as a pre-install hook.
+
+        `set_values` are one-off `helm --set` overrides on top of values.yaml; a later run
+        without them puts the gateway back to normal.
+        """
+        self._kube.helm_upgrade(LITELLM, set_values, overlay=litellm_values(config), quiet=quiet)
+        self._kube.wait_ready(GATEWAY_NAMESPACE, quiet=quiet)
+
+    def install_all(self, config: LabConfig) -> None:
+        # Langfuse goes before LiteLLM so the gateway's first requests are traced.
+        steps: list[tuple[str, Callable[[], None]]] = [
+            ("namespaces", self.install_namespaces),
+            ("secrets", self.install_secrets),
+            ("ollama", partial(self.install_ollama, config)),
+            ("postgres", self.install_postgres),
+            ("valkey", self.install_valkey),
+            ("cert-manager", self.install_cert_manager),
+            ("clickhouse-operator", self.install_clickhouse_operator),
+            ("langfuse", partial(self.install_langfuse, config)),
+            ("litellm", partial(self.install_litellm, config)),
+        ]
+        for number, (name, step) in enumerate(steps, start=1):
+            report.step(number, len(steps), name)
+            step()
+        report.console.print()
+        report.line(
+            ("✓ lab installed. ", "bold green"), "Next: `llm-bonsai setup teams`, then `llm-bonsai probe smoke`."
+        )
+
+    def uninstall(self) -> None:
+        """Remove the lab's releases and data, keeping the cluster and its cluster-wide
+        prerequisites (cert-manager, the ClickHouse operator). Missing pieces are skipped.
+
+        Refuses to start if a namespace it would empty wasn't created by llm-bonsai.
+        """
+        # All of them: named ones with --ignore-not-found print nothing at all when none exist.
+        foreign = foreign_namespaces(self._kube.kubectl_json("get", "namespaces")["items"])
+        if foreign:
+            raise LabError(
+                f"namespace {', '.join(foreign)} wasn't created by llm-bonsai (no {PART_OF_LABEL}={PART_OF} label), "
+                "so teardown won't delete its data. If it is this lab's, label it with `llm-bonsai setup namespaces`."
+            )
+        helm, kubectl = self._kube.helm, self._kube.kubectl
+        manifests = [str(infra_file(f)) for f in ("valkey/valkey.yaml", "postgres/postgres.yaml")]
+        prometheus = str(infra_file("prometheus/prometheus.yaml"))
+        steps: list[Callable[[], str]] = [
+            partial(kubectl, "delete", "--ignore-not-found", "-f", prometheus),
+            partial(helm, "uninstall", LANGFUSE.release, "-n", LANGFUSE.namespace, "--wait"),
+            partial(kubectl, "delete", "pvc", "--all", namespace=OBSERVABILITY_NAMESPACE),
+            partial(helm, "uninstall", LITELLM.release, "-n", LITELLM.namespace),
+            partial(kubectl, "delete", "--ignore-not-found", "-f", manifests[0], "-f", manifests[1]),
+            partial(kubectl, "delete", "pvc", "--all", namespace=GATEWAY_NAMESPACE),
+            partial(helm, "uninstall", OLLAMA.release, "-n", OLLAMA.namespace),
+            partial(kubectl, "delete", "pvc", "--all", namespace=MODELS_NAMESPACE),
+            self.delete_orphaned_volumes,
+        ]
+        skipped = False
+        for step in steps:
+            try:
+                report.console.print(step(), end="", soft_wrap=True)
+            except LabError as error:
+                report.note(f"skipped: {error}")
+                skipped = True
+        if skipped:
+            report.note("kept the database Secrets: some of the data they protect may still be there")
+            return
+        # Their passwords belonged to the data just deleted, so the next `setup secrets` may write new ones.
+        for name, namespace in credentials.PERSISTED_SECRETS:
+            report.console.print(
+                kubectl("delete", "secret", name, "--ignore-not-found", namespace=namespace), end="", soft_wrap=True
+            )
+
+    def delete_orphaned_volumes(self) -> str:
+        """Delete what the provisioner may have left behind (see `orphaned_volumes`)."""
+        names, paths = orphaned_volumes(self._kube.kubectl_json("get", "pv")["items"])
+        if not names:
+            return "no volumes left behind\n"
+        self._kube.kubectl("delete", "pv", "--ignore-not-found", *names)
+        if paths:
+            run("minikube", "ssh", "-p", self._kube.location.minikube_profile, "--", "sudo", "rm", "-rf", *paths)
+        return f"deleted {len(names)} leftover volumes and {len(paths)} data directories on the node\n"

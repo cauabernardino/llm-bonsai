@@ -6,9 +6,9 @@ from pathlib import Path
 import pytest
 from dotenv import dotenv_values
 
-from llm_bonsai.config import EnvFile
+from llm_bonsai.config.env import EnvFile
+from llm_bonsai.core.install import credentials
 from llm_bonsai.errors import LabError
-from llm_bonsai.setup import credentials
 
 
 def test_fill_missing_adds_missing_values_and_keeps_existing_ones(tmp_path: Path) -> None:
