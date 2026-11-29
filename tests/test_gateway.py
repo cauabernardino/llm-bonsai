@@ -26,6 +26,7 @@ class FakeLiteLLM:
 
     def __init__(self, teams: dict[str, str], valid_keys: tuple[str, ...] = ()) -> None:
         self.teams = dict(teams)  # alias -> id
+        self.unnamed: list[str] = []  # ids of teams made without an alias
         self.valid_keys = set(valid_keys)
         self.blocked_keys: set[str] = set()
         self.users: dict[str, str] = {}  # id -> role
@@ -39,12 +40,14 @@ class FakeLiteLLM:
         body: dict[str, Any] = json.loads(request.content) if request.content else dict(request.url.params)
         self.calls.append((path, body))
         if path == "/team/list":
-            return httpx.Response(200, json=[self.team(alias, team_id) for alias, team_id in self.teams.items()])
+            listed = [self.team(alias, team_id) for alias, team_id in self.teams.items()]
+            return httpx.Response(200, json=listed + [self.team(None, team_id) for team_id in self.unnamed])
         if path == "/team/new":
             self.teams[body["team_alias"]] = f"id-{body['team_alias']}"
             return httpx.Response(200, json=self.team(body["team_alias"], self.teams[body["team_alias"]]))
         if path == "/team/delete":
             self.teams = {a: i for a, i in self.teams.items() if i not in body["team_ids"]}
+            self.unnamed = [i for i in self.unnamed if i not in body["team_ids"]]
         if path == "/team/member_add":
             self.users.setdefault(body["member"]["user_id"], "internal_user")
             self.members.setdefault(body["team_id"], set()).add(body["member"]["user_id"])
@@ -67,7 +70,7 @@ class FakeLiteLLM:
             return httpx.Response(200, json={"key": f"sk-{body['key_alias']}"})
         return httpx.Response(200, json={})
 
-    def team(self, alias: str, team_id: str) -> dict[str, Any]:
+    def team(self, alias: str | None, team_id: str) -> dict[str, Any]:
         members = [{"user_id": "default_user_id", "role": "admin"}]
         members += [{"user_id": user_id, "role": "user"} for user_id in sorted(self.members.get(team_id, ()))]
         return {"team_alias": alias, "team_id": team_id, "members_with_roles": members}
@@ -288,3 +291,55 @@ def test_prune_deletes_dropped_teams_and_members_with_their_users_and_env_entrie
     assert "search" not in fake.teams and not fake.users
     assert env.find("LITELLM_KEY_SEARCH") is None and env.find("LITELLM_KEY_SEARCH_ALICE") is None
     assert env.find("LITELLM_KEY_SUPPORT_BOT")
+
+
+def test_prune_asks_first_and_stops_when_refused(tmp_path: Path) -> None:
+    fake, env = FakeLiteLLM({"made-in-the-ui": "id-ui"}), EnvFile(tmp_path / ".env")
+    asked: list[str] = []
+
+    def refuse(what: str) -> None:
+        asked.append(what)
+        raise RuntimeError("no")
+
+    with pytest.raises(RuntimeError):
+        ensure_teams(fake.admin(), env, planned(LabConfig()), prune=True, confirm=refuse)
+    assert asked == ["team made-in-the-ui"] and "made-in-the-ui" in fake.teams
+
+
+def test_prune_leaves_alone_what_setup_teams_didnt_make(tmp_path: Path) -> None:
+    env = EnvFile(tmp_path / ".env")
+    env.set(SCRAPE_KEY_ENV, "sk-scrape")
+    # UI-made teams whose names map onto keys the lab uses, and one with no alias at all.
+    fake = FakeLiteLLM({"prometheus": "id-prom", "support_bot": "id-sb"})
+    fake.unnamed.append("id-anonymous")
+    fake.members["id-prom"] = {"carol"}
+    fake.users["carol"] = "internal_user"
+    ensure_teams(fake.admin(), env, planned(SEARCH))
+    fake.members["id-search"].add("search/ALICE")  # added in the UI
+    fake.users["search/ALICE"] = "internal_user"
+
+    ensure_teams(fake.admin(), env, planned(SEARCH), prune=True)
+
+    assert set(fake.teams) == {"payments-ai", "support-bot", "search"} and not fake.unnamed
+    assert env.find(SCRAPE_KEY_ENV) == "sk-scrape" and env.find("LITELLM_KEY_SUPPORT_BOT")
+    assert env.find("LITELLM_KEY_SEARCH_ALICE")
+    assert fake.members["id-search"] == {"search/alice", "search/bob"}
+    assert {"carol", "search/ALICE"} <= set(fake.users)  # users it didn't create are kept
+
+
+def test_a_member_made_team_admin_in_the_ui_is_still_a_member(tmp_path: Path) -> None:
+    fake, env = FakeLiteLLM({}), EnvFile(tmp_path / ".env")
+    ensure_teams(fake.admin(), env, planned(SEARCH))
+    original = fake.team
+
+    def alice_is_admin(alias: str | None, team_id: str) -> dict[str, Any]:
+        team = original(alias, team_id)
+        for member in team["members_with_roles"]:
+            if member["user_id"] == "search/alice":
+                member["role"] = "admin"
+        return team
+
+    fake.team = alice_is_admin  # type: ignore[method-assign]
+    fake.calls.clear()
+    ensure_teams(fake.admin(), env, planned(SEARCH))
+    assert "/team/member_add" not in fake.paths()

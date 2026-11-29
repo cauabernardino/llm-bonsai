@@ -68,11 +68,13 @@ def test_as_names_a_team_or_one_of_its_members() -> None:
         key_holder(teams, "serch")
     with pytest.raises(LabError, match=r"no member 'bob' in the lab config \(its members: search/alice\)"):
         key_holder(teams, "search/bob")
+    with pytest.raises(LabError, match="no member ''"):
+        key_holder(teams, "search/")
 
 
 def test_the_default_model_is_the_first_chat_group_the_key_may_use() -> None:
     teams = planned(CONFIG)
-    assert default_model(key_holder(teams, "payments-ai"), CONFIG) == "small"  # the default chat group
-    assert default_model(key_holder(teams, "search"), CONFIG) == "large"
-    with pytest.raises(LabError, match="no chat model group, only vectors"):
-        default_model(key_holder(teams, "search/alice"), CONFIG)
+    assert default_model(key_holder(teams, "payments-ai"), "payments-ai", CONFIG) == "small"  # the default chat group
+    assert default_model(key_holder(teams, "search"), "search", CONFIG) == "large"
+    with pytest.raises(LabError, match="search/alice's key may use no chat model group, only vectors"):
+        default_model(key_holder(teams, "search/alice"), "search/alice", CONFIG)

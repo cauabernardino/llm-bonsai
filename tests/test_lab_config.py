@@ -140,6 +140,11 @@ def test_the_file_overrides_only_what_it_sets(tmp_path: Path) -> None:
             "teams[1]: its key would be saved as LITELLM_KEY_SEARCH_ALICE, like teams[0].members[0]'s",
         ),
         ('version = 1\n[[teams]]\nalias = "prometheus"\nmodels = ["embed"]\n', "like the Prometheus scrape key's"),
+        (f"version = 1\n{TEAM}{TEAM}", "teams: each alias must be unique, but search repeats"),
+        (
+            f'version = 1\n{TEAM}[[teams.members]]\nname = "alice"\nmodels = []\n',
+            "members[0].models must name at least one",
+        ),
     ],
 )
 def test_mistakes_are_refused_with_the_key_that_is_wrong(tmp_path: Path, text: str, complaint: str) -> None:

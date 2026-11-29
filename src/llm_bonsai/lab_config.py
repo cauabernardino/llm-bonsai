@@ -177,8 +177,8 @@ def not_a_probe_team(alias: str) -> str:
     return alias
 
 
-def some_models(models: tuple[str, ...]) -> tuple[str, ...]:
-    if not models:
+def some_models[T: tuple[str, ...] | None](models: T) -> T:
+    if models is not None and not models:
         raise ValueError("must name at least one model group")
     return models
 
@@ -188,7 +188,7 @@ class Member(Table):
 
     name: TeamName
     # None: the team's model groups.
-    models: Annotated[tuple[str, ...] | None, Field(strict=False)] = None
+    models: Annotated[tuple[str, ...] | None, Field(strict=False), AfterValidator(some_models)] = None
     rpm_limit: RpmLimit = None
     max_budget: Budget = None
 
@@ -244,6 +244,10 @@ class Settings(Table):
         # Every key's .env variable, against what holds it, so two can't overwrite each other.
         holders = {key_var(alias): f"probe team {alias}" for alias in PROBE_TEAMS}
         holders[SCRAPE_KEY_ENV] = "the Prometheus scrape key"
+        aliases = [team.alias for team in self.teams]
+        repeated = sorted({alias for alias in aliases if aliases.count(alias) > 1})
+        if repeated:
+            raise ValueError(f"teams: each alias must be unique, but {', '.join(repeated)} repeats")
         for i, team in enumerate(self.teams):
             unknown = sorted(set(team.models) - declared)
             if unknown:
@@ -451,13 +455,13 @@ def describe(group: ModelGroup) -> str:
     return f"{group.name}: {group.kind}, Ollama {group.ollama}{price}"
 
 
-def limits(rpm_limit: int | None, max_budget: float | None) -> str:
+def limits(rpm_limit: int | None, max_budget: float | None, none: str = "no limits") -> str:
     """For people: 60 requests/min, $10 budget."""
     found = [
-        f"{rpm_limit} requests/min" if rpm_limit else "",
+        f"{rpm_limit} requests/min" if rpm_limit is not None else "",
         f"${max_budget:g} budget" if max_budget is not None else "",
     ]
-    return ", ".join(part for part in found if part) or "no limits"
+    return ", ".join(part for part in found if part) or none
 
 
 def describe_team(team: Team) -> str:
@@ -468,7 +472,7 @@ def describe_team(team: Team) -> str:
 
 def describe_member(member: Member) -> str:
     own = [", ".join(member.models)] if member.models else []
-    if member.rpm_limit or member.max_budget is not None:
+    if member.rpm_limit is not None or member.max_budget is not None:
         own.append(limits(member.rpm_limit, member.max_budget))
     return f"{member.name} ({'; '.join(own)})" if own else member.name
 

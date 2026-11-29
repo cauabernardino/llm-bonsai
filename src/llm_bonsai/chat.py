@@ -204,11 +204,11 @@ def stats(reply: Reply) -> str:
 
 def key_holder(teams: Sequence[Team], name: str) -> Team | Member:
     """The team or member `--as` names: a team alias, or team/member."""
-    alias, _, member = name.partition("/")
+    alias, slash, member = name.partition("/")
     team = next((team for team in teams if team.alias == alias), None)
     if team is None:
         raise LabError(f"no team {alias!r}; the lab has {', '.join(team.alias for team in teams)}")
-    if not member:
+    if not slash:
         return team
     found = next((m for m in team.members if m.user_id == name), None)
     if found is None:
@@ -217,18 +217,21 @@ def key_holder(teams: Sequence[Team], name: str) -> Team | Member:
     return found
 
 
-def default_model(holder: Team | Member, config: LabConfig) -> str:
+def default_model(holder: Team | Member, as_: str, config: LabConfig) -> str:
     """The first chat model group the key may use: the default one, for the probe teams."""
     chat_groups = {group.name for group in config.models if group.kind == "chat"}
     found = next((model for model in holder.models if model in chat_groups), None)
     if found is None:
-        raise LabError(f"its key has no chat model group, only {', '.join(holder.models)}")
+        raise LabError(
+            f"{as_}'s key may use no chat model group, only {', '.join(holder.models)}; "
+            f"add one to its models in {config.path or 'bonsai.toml'}"
+        )
     return found
 
 
 def run(lab: Lab, model: str | None, system: str | None, as_: str) -> None:
     holder = key_holder(planned(lab.config), as_)
-    model = model or default_model(holder, lab.config)
+    model = model or default_model(holder, as_, lab.config)
     lab.gateway.require()
     client = lab.gateway.client(lab.env.get(holder.env_var), timeout_s=120)
     conversation = Conversation(system)

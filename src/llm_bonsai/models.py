@@ -92,9 +92,12 @@ class Team(Record):
         return {"models": list(self.models), **(limits if self.limits_on_key else dict.fromkeys(limits))}
 
 
+# The user the gateway's master key acts as.
+MASTER_KEY_USER = "default_user_id"
+
+
 class TeamMembership(ApiRecord):
     user_id: str | None = None
-    role: str
 
 
 class GatewayTeam(ApiRecord):
@@ -106,8 +109,9 @@ class GatewayTeam(ApiRecord):
 
     @property
     def member_ids(self) -> set[str]:
-        """Its members' user ids; the admin the gateway adds to every team isn't one."""
-        return {m.user_id for m in self.members_with_roles if m.role == "user" and m.user_id}
+        """Its members' user ids, admins included; not the master key's user, which the gateway adds to
+        every team it creates."""
+        return {m.user_id for m in self.members_with_roles if m.user_id and m.user_id != MASTER_KEY_USER}
 
 
 class KeyInfo(ApiRecord):

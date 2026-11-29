@@ -88,7 +88,7 @@ rpm_limit = 20                    # optional, and within the team's, like max_bu
 
 - **Every team and member gets a key.** `setup teams` saves the team key to `.env` as `LITELLM_KEY_SEARCH`, and alice's as `LITELLM_KEY_SEARCH_ALICE`. On the gateway, alice is the user `search/alice`, a member of that team only; `chat --as search/alice` talks through her key.
 - **A team's limits are shared.** Its team key and its members' keys draw on the same requests per minute and the same budget. A member's own limits narrow their key further.
-- **`setup teams` adds and updates, and only reports what it would remove.** Teams and members the gateway has but the file doesn't (dropped from it, or made in the LiteLLM UI) are listed; `setup teams --prune` deletes them, their keys, and the `.env` entries it wrote for them.
+- **`setup teams` adds and updates, and only reports what it would remove.** Teams and members the gateway has but the file doesn't (dropped from it, or made in the LiteLLM UI) are listed; `setup teams --prune` asks, then deletes them and their keys, along with the users and `.env` entries it made for them (`--yes` skips the question).
 
 ### Strict, and versioned
 

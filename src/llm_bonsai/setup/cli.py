@@ -110,11 +110,17 @@ def teams_command(
             help="Also delete the teams and members the gateway has but the lab config doesn't, with their keys.",
         ),
     ] = False,
+    yes: Annotated[bool, typer.Option("--yes", "-y", help="With --prune, don't ask for confirmation.")] = False,
 ) -> None:
     """Create the probe teams and the lab config's, with a key per team and member saved to .env. Safe to re-run."""
     lab = Lab.of(ctx)
+
+    def confirm(what: str) -> None:
+        if not yes:
+            typer.confirm(f"Delete {what}, with their keys?", abort=True)
+
     with lab.gateway.admin() as admin:
-        teams.ensure_teams(admin, lab.env, teams.planned(lab.config), prune=prune)
+        teams.ensure_teams(admin, lab.env, teams.planned(lab.config), prune=prune, confirm=confirm)
 
 
 @app.command("prometheus")
