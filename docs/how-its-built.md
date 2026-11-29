@@ -12,9 +12,39 @@ The lab was built in phases. Each one adds a piece of a real GenAI platform. Thi
 | 4b | The tooling packaged as the `llm-bonsai` CLI | ✅ |
 | [5](#phase-5-app-tracing-and-a-mini-eval) | App tracing, prompt versions and a small eval | ✅ |
 | [6](#phase-6-gateway-metrics) | Gateway metrics and an optional Prometheus | ✅ |
-| 7 | vLLM on CPU (optional) | planned |
-| 8 | Argo CD (optional) | planned |
+| [7](#phase-7-making-it-yours-namespaces-and-the-lab-config) | Namespaces per role, and the lab config: your domain, models and teams | ✅ |
+| [8](#phase-8-reading-the-lab-status-and-usage) | `status` for the pods, `usage` for requests and spend | ✅ |
+| [9](#phase-9-your-own-eval-suites) | Eval suites: your own cases, prompts and scorers | ✅ |
+| 10 | Network access through ingress, TLS and a login ([ADR 0001](adr/0001-local-first-network-later.md)) | planned |
+| 11 | vLLM on CPU (optional) | planned |
+| 12 | Argo CD (optional) | planned |
 | — | Linux and WSL2 | preflight supports them; not yet run end to end |
+
+[At scale](at-scale.md) says what each piece would change on a bigger platform.
+
+## The path of one request
+
+Everything below hangs off this path. A chat request from any client (the probes, `chat`, the demo app, your own code) goes through the gateway, and the gateway alone talks to the model:
+
+```mermaid
+sequenceDiagram
+  participant C as Client
+  participant G as Gateway (LiteLLM)
+  participant V as Valkey
+  participant O as Ollama
+  participant P as Postgres
+  participant L as Langfuse
+  C->>G: POST /v1/chat/completions, with a key
+  G->>G: key → team: may it use this model group? budget left?
+  G->>V: count it against the rate limits, shared by every replica
+  G->>O: the model group's backend, or its fallback group if that fails
+  O-->>G: the answer, token by token
+  G-->>C: the answer, plus x-litellm-* headers
+  G-)L: a trace over OpenTelemetry, tagged with the team
+  G-)P: spend, written in batches a few seconds later
+```
+
+The last two arrows happen after the answer, which is why Langfuse and spend lag a few seconds. Batched spend is also why rate limits are counted in Valkey rather than Postgres. Phase 2 builds the gateway, phase 3 the tracing, and phase 4 pokes at every step.
 
 ## Phase 0: Preflight and a local cluster
 
@@ -232,4 +262,91 @@ The gateway's `prometheus` callback, enabled next to `langfuse_otel` in `src/llm
 - **It scrapes each gateway pod separately,** found through the Kubernetes API with a Role that can only read pods in `gateway`. Through the Service, each scrape would land on a different replica and the counters would jump around. With 2 replicas, both showed up as `UP`.
 - **Config changes apply without a restart** (`--config.auto-reload`). The ConfigMap is mounted as a directory, because a `subPath` mount never sees updates.
 - **Every throwaway probe key leaves its own series** for the whole day of retention: ~620 series after a few probes.
-- **Not covered:** Grafana and alerting. In production that's the Prometheus Operator, with a `ServiceMonitor` and recording rules.
+- **Not covered:** Grafana and alerting. At scale that's the Prometheus Operator, with a `ServiceMonitor` and recording rules.
+
+## Phase 7: Making it yours: namespaces and the lab config
+
+Until here, everything ran in one `llm` namespace with the models, teams and URLs written into the code. This phase splits the lab by role and lets one file, [the lab config](configuration.md#the-lab-config), describe what's yours.
+
+| Namespace | Holds | Why on its own |
+|---|---|---|
+| `gateway` | LiteLLM, and the Postgres and Valkey only it uses | the front door and its state: the part you'd make highly available |
+| `models` | Ollama (vLLM later) | model servers scale, and are scheduled, on different terms than the gateway |
+| `observability` | Langfuse and its stores, Prometheus | apps and gateways send to it; it can go down without stopping requests |
+
+cert-manager and the ClickHouse operator keep namespaces of their own: they're cluster-wide prerequisites, which `teardown` leaves in place.
+
+`bonsai.toml` declares the domain and ports, the model groups and the teams. Each setup step generates only its share: `setup ollama` turns `[[models]]` into Ollama's pull list, `setup litellm` into the gateway's `model_list`, and `setup teams` into teams, members and keys. Each passes its share to Helm as an overlay on stdin, after the chart's own values file, so the shipped values stay readable.
+
+- **The gateway checks two model lists.** After the default chat group changed, keys had been updated but requests still got `403 … not available for this API key`: LiteLLM also checks the *team's* list. `setup teams` now updates both.
+- **A team's limits are shared by all its keys.** At 3 requests a minute, alternating between the team key and a member's key gave ok, ok, ok, then `429 Rate limit exceeded for team` on both.
+- **The gateway doesn't check a member's limits against the team's** when it makes the key, so the lab config does: a member asking for more than the team has is refused before anything reaches the gateway.
+- **Changing the domain, a port or a model has a cost** of its own: Langfuse logins are bound to the URL it was installed with, and pulling a model takes Ollama offline. [Configuration](configuration.md#the-lab-config) has each one, and which step applies it.
+
+## Phase 8: Reading the lab: status and usage
+
+Two read-only commands answer "is it healthy?" and "who used what?", without opening the web pages.
+
+`llm-bonsai status` uses only `kubectl`, so it works while the gateway or Langfuse is down:
+
+```
+$ llm-bonsai status
+context llm-bonsai
+node llm-bonsai Ready · in use: CPU 0.3 cores, memory 8.9 GiB
+The node reports 14 CPUs and 16.6 GiB, the Docker host's: more than the 6 CPUs and 14 GiB `setup cluster` gives minikube, so `kubectl top`'s percentages overstate the room.
+
+ component               ready   restarts             memory   used
+ kube-system
+   CoreDNS                 1/1          1       39 / 170 MiB    23%
+ ⋮
+ gateway
+   LiteLLM                 1/1          0      0.8 / 2.5 GiB    34%
+   Postgres                1/1          0      104 / 512 MiB    20%
+   Valkey                  1/1          0       17 / 256 MiB     7%
+ models
+   Ollama                  1/1          0      1.9 / 2.5 GiB    77%
+ observability
+   Langfuse web            1/1          0      0.9 / 1.5 GiB    59%
+ ⋮
+   ClickHouse              1/1          0      1.7 / 2.5 GiB    69%
+ ⋮
+The lab's pods use 6.9 GiB in all.
+✓ the node and every installed component are ready
+```
+
+- **Memory against each limit is the number to watch.** The node reports the Docker host's resources, not minikube's (phase 0), so Kubernetes' own percentages overstate the room. A container near its limit is the one that gets OOM-killed, and `status` marks restarts caused by that with `last OOMKilled`.
+- **Optional pieces are never failures.** Without Prometheus, its row says "no pods (optional)". A required piece that isn't ready makes the command exit with 1, with Kubernetes' reason.
+
+`llm-bonsai usage` adds up requests, tokens and spend per team and member, end user or model group ([using it](using-the-lab.md#usage)). It reads the gateway's daily activity endpoints with the master key.
+
+- **Days are UTC days, both ends included.** That's how the gateway stores them.
+- **`/global/spend/report` is enterprise-only;** the daily activity endpoints aren't.
+- **The gateway itemises only the top keys by spend,** so `usage` asks for up to 1000 and puts any remainder under `other keys`. Each team's keys always add up to the team.
+- **Deleted teams keep their history but lose their name.** `usage` recovers it from their keys and marks the row `deleted team`.
+- **End-user totals miss requests that name no `user`.** On this lab, 180 of 243 requests didn't. The view says how many it left out, rather than presenting a smaller total as the whole.
+
+## Phase 9: Your own eval suites
+
+`probe eval` scores one built-in dataset. An [eval suite](using-the-lab.md#eval-suites) is your own: a file with cases, a prompt and scorers, run as a Langfuse experiment. Iterating is editing the file and running it again. Here, a capitals suite scored by `exact`, `keyword` and the judge, first run with the city alone (4 of 4 on every scorer), then asked for "a full sentence", with one case swapped:
+
+```
+$ llm-bonsai eval run capitals
+Suite    …/evals/capitals.toml (4 cases)
+Key      support-bot, for the target and the judge
+Scorers  exact, keyword, judge (judge: chat-small)
+warning: the judge is the target's own model group, chat-small, so it grades its own answers; the lab config has no other chat model group to judge with.
+Target prompt eval-capitals v2 on chat-small
+Langfuse the prompt changed, so it is now version 2
+Langfuse 1 case added: turkey
+Langfuse 1 case archived: canada
+ ⋮  (the table of answers and scores)
+• exact: 0 of 4 answers pass.
+• keyword: 4 of 4 answers pass.
+• judge (chat-small, 1–5): mean 5.0 over 4 answers.
+Side by side with the previous run: http://localhost:3000/project/llm-bonsai/experiments/results?baseline=…&c=…
+```
+
+- **Scorers disagree, and that's the information.** `exact` went from 4 of 4 to 0: a sentence such as "The capital of Australia is Canberra." fails it, and passes `keyword` and the judge. Which one is right depends on what the prompt promised: a format, or a fact.
+- **Dataset item ids are unique across a Langfuse project,** not per dataset. Two suites with a case called `france` would overwrite each other, so item ids carry the suite's name (`eval-capitals.france`).
+- **Langfuse lists experiments by latest activity, not by start.** A run that gets a score later moves back to the top, so the previous run is the one that *started* last.
+- **A model judging its own answers is the weakest judge.** The run warns when the judge is the target's model group. A real judge is a stronger model, checked against human labels (phase 5).

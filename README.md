@@ -10,7 +10,7 @@ llm-bonsai runs the core of a GenAI platform on your laptop, in a local Kubernet
 |---|---|---|
 | [LiteLLM](https://docs.litellm.ai/) | The LLM gateway: one OpenAI-compatible endpoint, per-team keys, budgets, rate limits, fallbacks, caching | `gateway` |
 | Postgres, [Valkey](https://valkey.io/) | The gateway's system of record (keys, teams, spend), and its shared counters and cache | `gateway` |
-| [Ollama](https://ollama.com/) with `qwen2.5:1.5b` (or [your models](docs/configuration.md#models)) | Self-hosted model serving, on CPU (vLLM on GPUs in production) | `models` |
+| [Ollama](https://ollama.com/) with `qwen2.5:1.5b` (or [your models](docs/configuration.md#models)) | Self-hosted model serving, on CPU (vLLM on GPUs at scale) | `models` |
 | [Langfuse](https://langfuse.com/) | Tracing, prompt versions, datasets and scored experiments | `observability` |
 | [Prometheus](https://prometheus.io/) (optional) | The gateway's requests, spend and latency over time | `observability` |
 
@@ -102,13 +102,27 @@ A short tour:
 3. **A fallback:** after `probe fallback`, filter Tracing by the user id it prints: an `ERROR` generation for the dead backend, then the one that succeeded, milliseconds later.
 4. **App and gateway in one trace:** follow the link `probe app` prints. Its spans and the gateway's call share a trace through one `traceparent` header.
 5. **Prompt versions and experiments:** Langfuse → Prompts → `support-answer`. Then `probe eval` and `probe eval --prompt strict`: the second prints a link comparing the two runs side by side.
-6. **Metrics:** after `llm-bonsai setup prometheus`, Prometheus → Status → Targets shows the gateway pod `UP`. [Using the lab](docs/using-the-lab.md#metrics) has queries to paste.
+6. **Your own eval suite:** `llm-bonsai eval init capitals`, then `llm-bonsai eval run capitals`. Edit `[prompt]` in `evals/capitals.toml` (in the lab home) and run it again: Langfuse → Prompts → `eval-capitals` has both versions, and the run prints a link comparing it with the first.
+7. **Metrics:** after `llm-bonsai setup prometheus`, Prometheus → Status → Targets shows the gateway pod `UP`. [Using the lab](docs/using-the-lab.md#metrics) has queries to paste.
+
+## At scale
+
+The lab works at small scale. A platform for many teams and real traffic keeps the same shape, with more of each piece and guards around it:
+
+- a gateway with several replicas sharing a highly available Redis (`probe replicas` shows why);
+- vLLM on GPU node pools, scaled on queue depth rather than CPU (`probe load` shows why);
+- Langfuse on a replicated ClickHouse cluster, and eval suites run in CI on every prompt change;
+- an ingress with TLS and single sign-on in front of every page, instead of port-forwards;
+- Argo CD applying all of it from git.
+
+[The same platform, at scale](docs/at-scale.md) goes through it piece by piece.
 
 ## Learn more
 
-- [How it's built](docs/how-its-built.md): phase by phase, with real output and the lessons, from why the node overstates its size to why model servers scale on queue depth.
+- [How it's built](docs/how-its-built.md): the path of one request, then phase by phase with real output and the lessons, from why the node overstates its size to why model servers scale on queue depth.
+- [At scale](docs/at-scale.md): what each piece would change on a bigger platform, and which probe shows why.
 - [Using the lab yourself](docs/using-the-lab.md): `chat`, `curl` and the OpenAI SDK against the gateway, `usage` per team, member and model, your own eval suites, and PromQL for its metrics.
-- [Configuration](docs/configuration.md): the lab home, `bonsai.toml` (domain, ports, models), and how the lab stays in its own cluster.
+- [Configuration](docs/configuration.md): the lab home, `bonsai.toml` (domain, ports, models, teams), and how the lab stays in its own cluster.
 - [Memory budget](docs/memory.md): what each piece uses, idle and at peak.
 - [Troubleshooting](docs/troubleshooting.md): known symptoms, causes and fixes.
 - [Pinned versions](docs/pinned-versions.md): every chart, image and tool version.

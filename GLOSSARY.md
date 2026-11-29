@@ -9,7 +9,7 @@ One running installation of the platform in its own cluster context.
 _Avoid_: environment, deployment, stack
 
 **Lab home**:
-The directory holding a lab's credentials and its lab config.
+The directory holding a lab's credentials, its lab config and its eval suites.
 _Avoid_: config dir, workspace
 
 **Lab config**:
