@@ -5,9 +5,10 @@ It is reached through a port-forward opened on first use (see `tunnels`).
 
 import time
 import uuid
-from collections.abc import Generator
+from collections.abc import Generator, Sequence
 from contextlib import contextmanager
-from typing import Any
+from datetime import date
+from typing import Any, Literal
 
 import httpx
 import openai
@@ -18,7 +19,7 @@ from llm_bonsai.clients.kube import Kube
 from llm_bonsai.clients.tunnels import Tunnels
 from llm_bonsai.config import EnvFile
 from llm_bonsai.errors import LabError
-from llm_bonsai.models import GatewayTeam, KeyInfo, Pod
+from llm_bonsai.models import DailyActivity, GatewayTeam, KeyInfo, Pod
 
 # A port-forward pinned to a pod that is shutting down accepts connections but never
 # answers; after this long without an answer, reconnect to pick a live pod.
@@ -111,6 +112,17 @@ class GatewayAdmin:
         """A key acting as the user (and with its role), not as a team."""
         response = self._http.post("/key/generate", json={"user_id": user_id, "key_alias": alias, **limits})
         return str(response.raise_for_status().json()["key"])
+
+    def daily_activity(
+        self, of: Literal["team", "customer"], start: date, end: date, team_ids: Sequence[str] = ()
+    ) -> list[DailyActivity]:
+        """Requests, tokens and spend per UTC day from start to end (inclusive), by team or by end user
+        ("customer" in LiteLLM's terms), with each one's keys. One call covers the whole range."""
+        params = {"start_date": start.isoformat(), "end_date": end.isoformat()}
+        if team_ids:
+            params["team_ids"] = ",".join(team_ids)
+        found = self._http.get(f"/{of}/daily/activity/aggregated", params=params).raise_for_status().json()
+        return [DailyActivity.model_validate(day) for day in found["results"]]
 
     def update_key(self, key: str, **limits: Any) -> None:
         self._http.post("/key/update", json={"key": key, **limits}).raise_for_status()

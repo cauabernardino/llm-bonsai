@@ -1,7 +1,7 @@
 """The `llm-bonsai` command.
 
-`setup` builds the lab, `status` shows its pods, `probe` pokes it, `ui` opens it in a browser,
-`config` shows how it's configured, `teardown` removes it.
+`setup` builds the lab, `status` shows its pods, `usage` its traffic, `probe` pokes it, `ui` opens it
+in a browser, `config` shows how it's configured, `teardown` removes it.
 """
 
 import json
@@ -9,6 +9,7 @@ import signal
 import sys
 import threading
 from dataclasses import dataclass
+from datetime import datetime
 from enum import StrEnum
 from types import FrameType
 from typing import Annotated, TypeGuard
@@ -18,7 +19,7 @@ import tomli_w
 import typer
 from rich.text import Text
 
-from llm_bonsai import __version__, chat, lab_config, report, status
+from llm_bonsai import __version__, chat, lab_config, report, status, usage
 from llm_bonsai.catalog import GATEWAY, LANGFUSE, MODELS_NAMESPACE, PROMETHEUS, SUPPORT_BOT
 from llm_bonsai.clients.tunnels import PortForward, port_in_use
 from llm_bonsai.config import LabLocation
@@ -120,6 +121,39 @@ def status_command(ctx: typer.Context) -> None:
     """
     if not status.run(Lab.of(ctx).kube):
         raise typer.Exit(code=1)
+
+
+@app.command("usage")
+def usage_command(
+    ctx: typer.Context,
+    by: Annotated[
+        usage.By,
+        typer.Option(help="member: each team with its keys. end-user: the request's `user`. model: model groups."),
+    ] = usage.By.member,
+    team: Annotated[str | None, typer.Option(help="Only this team (its alias).")] = None,
+    days: Annotated[int | None, typer.Option(help="The last N UTC days, today included (default 7).")] = None,
+    since: Annotated[datetime | None, typer.Option(formats=["%Y-%m-%d"], help="First UTC day.")] = None,
+    until: Annotated[datetime | None, typer.Option(formats=["%Y-%m-%d"], help="Last UTC day (default today).")] = None,
+    as_json: Annotated[bool, typer.Option("--json", help="Print the rows as JSON instead of a table.")] = False,
+) -> None:
+    """Requests, tokens and spend from the gateway, by team and member, end user or model group.
+
+    Deleted teams and keys keep their history. End users are listed under the teams of the keys they used,
+    as those teams are named now.
+    """
+    lab = Lab.of(ctx)
+    configured = {team.alias for team in lab.config.teams}
+    with lab.gateway.admin() as admin:
+        usage.run(
+            admin,
+            configured,
+            by,
+            team,
+            days,
+            since.date() if since else None,
+            until.date() if until else None,
+            as_json,
+        )
 
 
 @app.command("ui")

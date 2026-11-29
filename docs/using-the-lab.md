@@ -62,6 +62,30 @@ client.chat.completions.create(
 )
 ```
 
+## Usage
+
+`llm-bonsai usage` adds up the gateway's requests, tokens and spend over UTC days, the last 7 by default:
+
+```
+$ llm-bonsai usage
+ team / key                    requests   failed     in    out     spend
+ support-bot (probe team)           152       18   6625   2694     $1.19
+   team key                         152       18   6625   2694     $1.19
+ search (deleted team)               12        4    217     22   $0.0258
+   search/bob (deleted)               5        1     97     10   $0.0114
+   …
+ search                               2        0     81     23   $0.0127
+   search/joe                         2        0     81     23   $0.0127
+ no team                             13       13    221      0        $0
+   master key                        13       13    221      0        $0
+```
+
+- **Each team lists its keys:** the team key, each member, and `deleted keys`, mostly the probes' throwaway ones. A key `setup teams` didn't make shows as an unknown key.
+- **History outlives teams.** A deleted team keeps its rows, named after its keys and marked `deleted team`.
+- **Other views:** `--by model` sums by model group. `--by end-user` sums by the request's `user`: the probes send a run id there, `chat` the team or member it talks as. End users are listed under the teams of the keys they used, as those teams are named now.
+- **Narrowing it:** `--team search`, `--days 1`, `--since 2026-11-01 --until 2026-11-15`. `--json` prints the same rows for a script.
+- **Spend lags a few seconds:** the gateway writes it in batches.
+
 ## Metrics
 
 The gateway serves Prometheus metrics on `/metrics`, and only an admin key may read them:

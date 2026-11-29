@@ -244,6 +244,60 @@ class NodeMetrics(ApiRecord):
     usage: StrMap = Field(default_factory=dict[str, str])
 
 
+class Metrics(ApiRecord):
+    """What the gateway counted for some slice of a day's traffic (LiteLLM's daily activity)."""
+
+    api_requests: int = 0
+    failed_requests: int = 0
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    spend: float = 0.0
+
+    def __add__(self, other: "Metrics") -> "Metrics":
+        return Metrics(
+            api_requests=self.api_requests + other.api_requests,
+            failed_requests=self.failed_requests + other.failed_requests,
+            prompt_tokens=self.prompt_tokens + other.prompt_tokens,
+            completion_tokens=self.completion_tokens + other.completion_tokens,
+            spend=self.spend + other.spend,
+        )
+
+
+class KeyMetadata(ApiRecord):
+    key_alias: str | None = None
+    team_id: str | None = None
+    user_id: str | None = None
+    key_exists: bool = True
+
+
+class KeyActivity(ApiRecord):
+    metrics: Metrics
+    metadata: KeyMetadata = KeyMetadata()
+
+
+class Activity(ApiRecord):
+    """One team, end user or model group's traffic for a day, and the keys it came through."""
+
+    metrics: Metrics
+    metadata: Annotated[dict[str, Any], NullAsEmptyDict] = Field(default_factory=dict[str, Any])  # a team's alias
+    api_key_breakdown: Annotated[dict[str, KeyActivity], NullAsEmptyDict] = Field(
+        default_factory=dict[str, KeyActivity]
+    )
+
+
+class Breakdown(ApiRecord):
+    entities: Annotated[dict[str, Activity], NullAsEmptyDict] = Field(default_factory=dict[str, Activity])
+    model_groups: Annotated[dict[str, Activity], NullAsEmptyDict] = Field(default_factory=dict[str, Activity])
+
+
+class DailyActivity(ApiRecord):
+    """A day of /team or /customer daily activity. Entities are team ids (or "Unassigned" for keys in no
+    team, such as the master key), or end-user ids."""
+
+    date: str
+    breakdown: Breakdown = Breakdown()
+
+
 class Observation(ApiRecord):
     """One span or generation as Langfuse recorded it (/api/public/v2/observations)."""
 
