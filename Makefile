@@ -24,7 +24,7 @@ bootstrap:
 smoke:
 	$(CLI) probe smoke
 
-# Langfuse on localhost:3000 and the LiteLLM UI on localhost:4000, until Ctrl-C.
+# Langfuse, the LiteLLM UI and Prometheus in the browser (localhost:3000, :4000, :9090 by default), until Ctrl-C.
 ui:
 	$(CLI) ui
 

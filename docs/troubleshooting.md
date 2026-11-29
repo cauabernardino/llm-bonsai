@@ -21,8 +21,9 @@ Find the symptom, check the cause, apply the fix. `llm-bonsai setup preflight` c
 | `setup secrets`: `… lacks N generated values, but the cluster already has …` | `.env` is new or incomplete (a different lab home, or the file was lost) while the lab's database passwords are still in the cluster. | Set `LLM_BONSAI_HOME` to the directory with the original `.env`. If it's gone, `llm-bonsai teardown` (which wipes the data) and then `setup all`. |
 | A probe says `the gateway didn't answer` | The gateway pod is restarting or still starting. | `kubectl -n gateway get pods` and the gateway's logs. |
 | 2 gateway replicas left running after killing `probe replicas` | It restores on errors and a single Ctrl-C, not when killed outright. | `llm-bonsai setup litellm`. |
-| `connection refused` on `localhost:3000`, `:4000` or `:9090` | Only `llm-bonsai ui` forwards those ports. | Run `llm-bonsai ui`. |
-| `llm-bonsai ui`: `port ... already in use` | Usually a leftover `kubectl port-forward`, or a dev server on 3000. | `pkill -f 'port-forward svc/'`, or free the port (`lsof -i :3000`), then `llm-bonsai ui`. |
+| `connection refused` on `localhost:3000`, `:4000` or `:9090` (the default ports; `llm-bonsai config show` has yours) | Only `llm-bonsai ui` forwards those ports. | Run `llm-bonsai ui`. |
+| `llm-bonsai ui`: `port ... already in use` | Usually a leftover `kubectl port-forward`, or a dev server on the same port. | `pkill -f 'port-forward svc/'`, free the port (`lsof -i :3000`), or move the page with `[access.ports]` in the [lab config](../README.md#configure-your-lab). |
+| Langfuse login fails, or `ui` warns `Langfuse was installed for …` | The domain or Langfuse's port changed in the lab config; Langfuse only accepts logins on the URL it was installed with. | `llm-bonsai setup langfuse`. |
 | `curl … /metrics` prints nothing | The 307 redirect to `/metrics/`. | Add `-L`, or use `/metrics/`. |
 | 401 with `Received='sk-****…', expected to start with 'sk-'` | The key was read from `.env` with its quotes (e.g. via `cut`). | Source the file instead: `set -a; . <lab home>/.env; set +a`. |
 | `probe app` / `probe eval`: `NotFoundError` from Langfuse | Langfuse was reset while a run started. | Re-run; the probes recreate the prompt and dataset. |

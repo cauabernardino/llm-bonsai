@@ -1,4 +1,6 @@
-"""Where the lab lives: its home (holding .env), the manifests it installs, and the cluster context."""
+"""Where the lab is: its home (holding .env and bonsai.toml), the manifests it installs, and the cluster context.
+
+What the lab is made of, as the user configured it, is `lab_config.LabConfig`."""
 
 import os
 from collections.abc import Callable, Iterable, Mapping
@@ -74,7 +76,7 @@ class EnvFile:
 
 
 @dataclass(frozen=True)
-class LabConfig:
+class LabLocation:
     home: Path
     # Every kubectl/helm call is pinned to this context, so a command can never act on
     # whatever other cluster happens to be current. It is also the lab's minikube profile:
@@ -82,7 +84,7 @@ class LabConfig:
     kube_context: str
 
     @classmethod
-    def from_environment(cls) -> "LabConfig":
+    def from_environment(cls) -> "LabLocation":
         return cls(home=lab_home(os.environ), kube_context=os.environ.get("LLM_BONSAI_CONTEXT", DEFAULT_CONTEXT))
 
     @property

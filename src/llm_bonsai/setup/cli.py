@@ -15,14 +15,14 @@ app = typer.Typer(
 @app.command("preflight")
 def preflight_command(ctx: typer.Context) -> None:
     """Check the host against the hard requirements (OS, Docker memory and CPUs, disk, tool versions). Read-only."""
-    if not preflight.run(Lab.of(ctx).config.kube_context):
+    if not preflight.run(Lab.of(ctx).location.kube_context):
         raise typer.Exit(code=1)
 
 
 @app.command("cluster")
 def cluster(ctx: typer.Context) -> None:
     """Start the lab's own minikube profile (6 CPUs, 14 GiB, 40 GB of disk), plus metrics-server."""
-    infra.create_cluster(Lab.of(ctx).config.minikube_profile)
+    infra.create_cluster(Lab.of(ctx).location.minikube_profile)
 
 
 @app.command("namespaces")
@@ -75,7 +75,8 @@ def clickhouse_operator(ctx: typer.Context) -> None:
 @app.command("langfuse")
 def langfuse(ctx: typer.Context) -> None:
     """Install Langfuse v4 with ClickHouse, Postgres, Valkey and SeaweedFS (first run: up to 15 min)."""
-    Lab.of(ctx).installer.install_langfuse()
+    lab = Lab.of(ctx)
+    lab.installer.install_langfuse(lab.config)
 
 
 @app.command("litellm")
@@ -93,7 +94,8 @@ def litellm(
 @app.command("all")
 def all_steps(ctx: typer.Context) -> None:
     """Run every install step, namespaces through litellm, in order (not `cluster` or `teams`)."""
-    Lab.of(ctx).installer.install_all()
+    lab = Lab.of(ctx)
+    lab.installer.install_all(lab.config)
 
 
 @app.command("teams")
@@ -111,4 +113,5 @@ def prometheus_command(ctx: typer.Context) -> None:
     with lab.gateway.admin() as admin:
         scrape_key = prometheus.ensure_scrape_key(admin, lab.env)
     lab.installer.install_prometheus(scrape_key)
-    report.line(("✓ Prometheus is up; ", "bold green"), "`llm-bonsai ui` serves it on http://localhost:9090")
+    prometheus_url = lab.config.access.url(lab.config.access.ports.prometheus)
+    report.line(("✓ Prometheus is up; ", "bold green"), f"`llm-bonsai ui` serves it on {prometheus_url}")

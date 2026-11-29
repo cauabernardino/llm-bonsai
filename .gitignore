@@ -9,3 +9,6 @@ __pycache__/
 SPEC.md
 # Personal lab notes (machine-specific results). README.md is the public guide.
 NOTES.md
+
+# The lab config lives in the lab home, which is the checkout when running with `uv run`.
+bonsai.toml

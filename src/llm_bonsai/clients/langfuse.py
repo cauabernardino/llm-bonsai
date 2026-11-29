@@ -12,7 +12,7 @@ from collections.abc import Callable
 import httpx
 import langfuse as lf
 
-from llm_bonsai.catalog import LANGFUSE, LANGFUSE_PROJECT_ID, LANGFUSE_UI_URL
+from llm_bonsai.catalog import LANGFUSE, LANGFUSE_PROJECT_ID
 from llm_bonsai.clients.tunnels import Tunnels
 from llm_bonsai.config import EnvFile
 from llm_bonsai.models import Observation
@@ -25,22 +25,25 @@ def run_id(prefix: str) -> str:
     return f"{prefix}-{uuid.uuid4().hex[:8]}"
 
 
-def trace_url(trace_id: str) -> str:
-    """The trace in the browser, served by `llm-bonsai ui`."""
-    return f"{LANGFUSE_UI_URL}/project/{LANGFUSE_PROJECT_ID}/traces/{trace_id}"
-
-
-def experiments_url(baseline: str, *compared: str) -> str:
-    """One experiment's results, or several side by side (the UI's own `baseline` + `c` parameters)."""
-    query = urllib.parse.urlencode([("baseline", baseline), *(("c", other) for other in compared)])
-    return f"{LANGFUSE_UI_URL}/project/{LANGFUSE_PROJECT_ID}/experiments/results?{query}"
-
-
 class Langfuse:
-    def __init__(self, tunnels: Tunnels, env: EnvFile) -> None:
+    def __init__(self, tunnels: Tunnels, env: EnvFile, ui_url: str) -> None:
         self._tunnels = tunnels
         self._env = env
+        self.ui_url = ui_url
+        self._project_url = f"{ui_url}/project/{LANGFUSE_PROJECT_ID}"
         self._sdk: lf.Langfuse | None = None
+
+    # Links for the browser, which reaches Langfuse through `llm-bonsai ui`, not this command's tunnel.
+    def trace_url(self, trace_id: str) -> str:
+        return f"{self._project_url}/traces/{trace_id}"
+
+    def session_url(self, session_id: str) -> str:
+        return f"{self._project_url}/sessions/{session_id}"
+
+    def experiments_url(self, baseline: str, *compared: str) -> str:
+        """One experiment's results, or several side by side (the UI's own `baseline` + `c` parameters)."""
+        query = urllib.parse.urlencode([("baseline", baseline), *(("c", other) for other in compared)])
+        return f"{self._project_url}/experiments/results?{query}"
 
     @property
     def base_url(self) -> str:
