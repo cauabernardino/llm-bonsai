@@ -20,7 +20,7 @@ from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, Fie
 
 from llm_bonsai import report
 from llm_bonsai.catalog import CHAT_BROKEN, PROBE_TEAMS, SCRAPE_KEY_ENV, key_var
-from llm_bonsai.core.errors import LabError
+from llm_bonsai.errors import LabError
 
 FILE_NAME = "bonsai.toml"
 VERSION = 1

@@ -10,7 +10,7 @@ from llm_bonsai.cli import app, describe
 from llm_bonsai.commands.probe import concurrency_levels
 from llm_bonsai.config.lab_config import Access, Ports
 from llm_bonsai.core import ollama, pages
-from llm_bonsai.core.errors import LabError
+from llm_bonsai.errors import LabError
 
 
 def subcommands(*path: str) -> set[str]:

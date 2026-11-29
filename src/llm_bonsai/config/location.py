@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from llm_bonsai.config.env import EnvFile
-from llm_bonsai.core.errors import LabError
+from llm_bonsai.errors import LabError
 
 # A profile of its own, so the lab never touches another minikube cluster on the machine.
 DEFAULT_CONTEXT = "llm-bonsai"

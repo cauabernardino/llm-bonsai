@@ -20,8 +20,8 @@ from rich.text import Text
 from llm_bonsai import report
 from llm_bonsai.catalog import GATEWAY, PAYMENTS_AI
 from llm_bonsai.clients.lab import Lab
-from llm_bonsai.core.errors import LabError
 from llm_bonsai.core.install.infra import Installer
+from llm_bonsai.errors import LabError
 
 RPM_LIMIT = 3
 BURST = 16

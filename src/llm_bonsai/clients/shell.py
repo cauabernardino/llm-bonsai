@@ -1,7 +1,7 @@
 import shlex
 import subprocess
 
-from llm_bonsai.core.errors import LabError
+from llm_bonsai.errors import LabError
 
 
 def run(*cmd: str, capture: bool = True, stdin: str | None = None) -> str:

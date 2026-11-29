@@ -8,7 +8,6 @@ import pytest
 
 from llm_bonsai.clients.gateway import GatewayAdmin
 from llm_bonsai.commands.usage import dollars, hidden_note, window
-from llm_bonsai.core.errors import LabError
 from llm_bonsai.core.usage import (
     Scope,
     alias_from_keys,
@@ -18,6 +17,7 @@ from llm_bonsai.core.usage import (
     by_team,
     key_label,
 )
+from llm_bonsai.errors import LabError
 from llm_bonsai.models.usage import DailyActivity, KeyMetadata, SpendMetrics
 
 TODAY = date(2026, 11, 29)

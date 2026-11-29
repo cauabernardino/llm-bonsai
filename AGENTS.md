@@ -17,7 +17,7 @@ Use the vocabulary in [GLOSSARY.md](GLOSSARY.md) in code, output and docs. Some 
 - **Run kubectl and helm through `Kube`.** It pins every call to the lab's kube context, so the CLI never touches another cluster.
 - **Read credentials through `lab.env` (`EnvFile`), never `os.environ`.** A key exported for another Langfuse must not reach the lab.
 - **Pass secrets on stdin** (`kube.apply_objects`, `kubectl apply -f -`): `shell.run` prints the full argv when a command fails.
-- **Raise `LabError` (`core/errors.py`) for expected failures,** with a message that names the fix. Let management-API `httpx.HTTPStatusError`s propagate. `cli.main` prints both, and `cli.describe` leaves out the query string, which could hold a key.
+- **Raise `LabError` (`errors.py`) for expected failures,** with a message that names the fix. Let management-API `httpx.HTTPStatusError`s propagate. `cli.main` prints both, and `cli.describe` leaves out the query string, which could hold a key.
 - **Build every URL a person sees from `lab.config.access`** (the lab config, `config/lab_config.py`), never from a literal `localhost`. Probes' own tunnels (`tunnels.url`) are internal and stay on loopback.
 - **Pass values generated from the lab config to helm as an overlay on stdin** (`kube.helm_upgrade(chart, overlay=…)`), after the chart's values file, so the shipped values stay readable.
 - **Validate data from outside with pydantic, at the boundary.** API JSON becomes an `ApiRecord` (`models/`, one module per context; `Model.model_validate(json)`), and `bonsai.toml` becomes strict `lab_config` models. Types a probe builds from numbers it already holds stay plain dataclasses.

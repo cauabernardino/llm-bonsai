@@ -24,8 +24,8 @@ from llm_bonsai.clients.shell import run
 from llm_bonsai.config.env import EnvFile
 from llm_bonsai.config.lab_config import LabConfig
 from llm_bonsai.config.location import infra_file
-from llm_bonsai.core.errors import LabError
 from llm_bonsai.core.install import credentials
+from llm_bonsai.errors import LabError
 from llm_bonsai.models.lab import Chart
 
 OLLAMA = Chart(

@@ -48,13 +48,13 @@ src/llm_bonsai/           the package behind the `llm-bonsai` command
   cli.py                  the root app: registers every command, turns failures into messages
   catalog.py              namespaces, Services, components, the probe teams and chat-broken
   report.py               output conventions every probe follows
+  errors.py               LabError, the expected failure every layer raises
   config/                 location (lab home, kube context, infra files), env (.env, the only source of
                           credentials), lab_config (bonsai.toml: strict pydantic models, versioned)
   models/                 records, one module per context: base, lab, kube, gateway, usage, langfuse
   clients/                shell, Kube (pinned kubectl/helm), port-forward tunnels, Gateway, Langfuse, and
                           Lab: the clients one command uses, closed (with its port-forwards) when it ends
-  core/                   the domains, free of the CLI: chat, status, usage, teams, pages, ollama, assistant,
-                          and errors (LabError, which every layer raises)
+  core/                   the domains, free of the CLI: chat, status, usage, teams, pages, ollama, assistant
     install/              host checks, cluster, secrets, Helm releases, the Prometheus scrape key
     probes/               one module per probe
   commands/               the CLI layer: one module per command or group

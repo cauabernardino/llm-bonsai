@@ -13,9 +13,9 @@ from llm_bonsai.catalog import SCRAPE_KEY_ENV, probe_teams
 from llm_bonsai.clients.gateway import GatewayAdmin
 from llm_bonsai.config.env import EnvFile
 from llm_bonsai.config.lab_config import LabConfig
-from llm_bonsai.core.errors import LabError
 from llm_bonsai.core.install.prometheus import SCRAPE_LIMITS, ensure_scrape_key
 from llm_bonsai.core.teams import ensure_teams, planned
+from llm_bonsai.errors import LabError
 from llm_bonsai.models.kube import Pod
 from llm_bonsai.models.langfuse import Observation
 

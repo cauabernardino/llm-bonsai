@@ -8,7 +8,7 @@ import tomli_w
 from llm_bonsai.config import lab_config
 from llm_bonsai.config.lab_config import Access, LabConfig, Ports
 from llm_bonsai.config.location import infra_file
-from llm_bonsai.core.errors import LabError
+from llm_bonsai.errors import LabError
 
 
 def write(tmp_path: Path, text: str) -> Path:

@@ -6,7 +6,7 @@ from pathlib import Path
 from dotenv import dotenv_values, set_key, unset_key
 
 from llm_bonsai.catalog import SCRAPE_KEY_ENV
-from llm_bonsai.core.errors import LabError
+from llm_bonsai.errors import LabError
 
 
 class EnvFile:
