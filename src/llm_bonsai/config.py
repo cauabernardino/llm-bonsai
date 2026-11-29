@@ -7,7 +7,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from dotenv import dotenv_values, set_key
+from dotenv import dotenv_values, set_key, unset_key
 
 from llm_bonsai.errors import LabError
 
@@ -57,6 +57,10 @@ class EnvFile:
     def set(self, name: str, value: str) -> None:
         self._create()
         set_key(self.path, name, value)
+
+    def remove(self, name: str) -> None:
+        if self.find(name) is not None:
+            unset_key(self.path, name)
 
     def missing(self, names: Iterable[str]) -> list[str]:
         existing = dotenv_values(self.path) if self.path.exists() else {}

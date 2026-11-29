@@ -19,7 +19,7 @@ import typer
 from rich.text import Text
 
 from llm_bonsai import __version__, chat, lab_config, report
-from llm_bonsai.catalog import GATEWAY, LANGFUSE, MODELS_NAMESPACE, PROMETHEUS
+from llm_bonsai.catalog import GATEWAY, LANGFUSE, MODELS_NAMESPACE, PROMETHEUS, SUPPORT_BOT
 from llm_bonsai.clients.tunnels import PortForward, port_in_use
 from llm_bonsai.config import LabLocation
 from llm_bonsai.errors import LabError
@@ -235,12 +235,21 @@ def config_show(
 def chat_command(
     ctx: typer.Context,
     model: Annotated[
-        str | None, typer.Option(help="Gateway model group to talk to (default: the default chat model group).")
+        str | None,
+        typer.Option(help="Gateway model group to talk to (default: the first chat model group the key may use)."),
     ] = None,
     system: Annotated[str | None, typer.Option(help="A system prompt for the whole conversation.")] = None,
+    as_: Annotated[
+        str,
+        typer.Option(
+            "--as",
+            metavar="TEAM[/MEMBER]",
+            help="Whose key to chat with: a team, or one of its members from the lab config.",
+        ),
+    ] = SUPPORT_BOT,
 ) -> None:
     """Chat with a model through the gateway, streamed; the conversation is one Langfuse session."""
-    chat.run(Lab.of(ctx), model, system)
+    chat.run(Lab.of(ctx), model, system, as_)
 
 
 @app.command("teardown")

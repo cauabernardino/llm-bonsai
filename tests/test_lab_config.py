@@ -30,6 +30,7 @@ def refusal(tmp_path: Path, text: str) -> str:
 
 CHAT = '[[models]]\nname = "chat"\nollama = "llama3.2:1b"\nkind = "chat"\n'
 EMBED = '[[models]]\nname = "vectors"\nollama = "all-minilm"\nkind = "embed"\n'
+TEAM = '[[teams]]\nalias = "search"\nmodels = ["chat-small"]\nrpm_limit = 60\nmax_budget = 10.0\n'
 
 
 def test_no_file_means_the_defaults(tmp_path: Path) -> None:
@@ -41,7 +42,8 @@ def test_no_file_means_the_defaults(tmp_path: Path) -> None:
 def test_the_starter_file_spells_out_every_default(tmp_path: Path) -> None:
     config = load(tmp_path, lab_config.STARTER)
     assert config.access == Access()
-    assert all(set_in_file for _, _, set_in_file in lab_config.settings(config))
+    # Its teams are an example, commented out: the default is none.
+    assert all(set_in_file for key, _, set_in_file in lab_config.settings(config) if key != "teams")
 
 
 def test_the_file_overrides_only_what_it_sets(tmp_path: Path) -> None:
@@ -105,6 +107,39 @@ def test_the_file_overrides_only_what_it_sets(tmp_path: Path) -> None:
         ),
         ("version = 1\n[access.ports]\ngateway = 3000\n", "three different ports"),
         ('version = 1\n[access\ndomain = "x"\n', "line 2"),
+        (
+            'version = 1\n[[teams]]\nalias = "search"\nmodels = ["chat-large"]\n',
+            "teams[0].models: chat-large isn't a declared",
+        ),
+        ('version = 1\n[[teams]]\nalias = "search"\n', "teams[0].models is required"),
+        (
+            'version = 1\n[[teams]]\nalias = "search"\nmodels = []\n',
+            "teams[0].models must name at least one model group",
+        ),
+        ('version = 1\n[[teams]]\nalias = "support-bot"\nmodels = ["embed"]\n', "teams[0].alias is a probe team"),
+        ('version = 1\n[[teams]]\nalias = "a.b"\nmodels = ["embed"]\n', "teams[0].alias must be up to 63"),
+        (
+            f'version = 1\n{TEAM}[[teams.members]]\nname = "alice"\nmodels = ["embed"]\n',
+            "teams[0].members[0].models: embed isn't in the team's models",
+        ),
+        (
+            f'version = 1\n{TEAM}[[teams.members]]\nname = "alice"\nrpm_limit = 61\n',
+            "teams[0].members[0].rpm_limit: 61 is more than the team's 60",
+        ),
+        (
+            f'version = 1\n{TEAM}[[teams.members]]\nname = "alice"\n[[teams.members]]\nname = "alice"\n',
+            "teams[0].members: each name must be unique, but alice repeats",
+        ),
+        (
+            f'version = 1\n{TEAM}[[teams.members]]\nname = "alice"\nrole = "admin"\n',
+            "unknown key teams[0].members[0].role (expected one of: name, models, rpm_limit, max_budget)",
+        ),
+        (
+            f'version = 1\n{TEAM}[[teams.members]]\nname = "alice"\n'
+            '[[teams]]\nalias = "search-alice"\nmodels = ["embed"]\n',
+            "teams[1]: its key would be saved as LITELLM_KEY_SEARCH_ALICE, like teams[0].members[0]'s",
+        ),
+        ('version = 1\n[[teams]]\nalias = "prometheus"\nmodels = ["embed"]\n', "like the Prometheus scrape key's"),
     ],
 )
 def test_mistakes_are_refused_with_the_key_that_is_wrong(tmp_path: Path, text: str, complaint: str) -> None:
@@ -203,4 +238,23 @@ def test_the_memory_floor_is_ollamas_request() -> None:
 
 def test_every_setting_needs_a_setup_step() -> None:
     with pytest.raises(LookupError, match="add it to APPLIED_BY"):
-        lab_config.applied_by("teams[0]")
+        lab_config.applied_by("tunnels.timeout")
+
+
+def test_teams_and_members_read_back_from_the_effective_document(tmp_path: Path) -> None:
+    text = f'version = 1\n{TEAM}[[teams.members]]\nname = "alice"\nmax_budget = 2\n[[teams.members]]\nname = "bob"\n'
+    config = load(tmp_path, text)
+    assert [member.name for member in config.teams[0].members] == ["alice", "bob"]
+    assert config.teams[0].members[0].max_budget == 2.0 and config.teams[0].members[1].models is None
+    assert load(tmp_path, tomli_w.dumps(lab_config.document(config))).teams == config.teams
+
+
+def test_config_show_lists_one_row_per_team_with_its_members(tmp_path: Path) -> None:
+    config = load(tmp_path, f'version = 1\n{TEAM}[[teams.members]]\nname = "alice"\nrpm_limit = 10\n')
+    rows = {key: (value, set_in_file) for key, value, set_in_file in lab_config.settings(config)}
+    assert rows["teams[0]"] == (
+        "search: chat-small; 60 requests/min, $10 budget; members alice (10 requests/min)",
+        True,
+    )
+    assert lab_config.applied_by("teams[0]") == "setup teams"
+    assert dict((k, v) for k, v, _ in lab_config.settings(LabConfig()))["teams"].startswith("none besides")

@@ -3,7 +3,6 @@ from typing import Annotated
 import typer
 
 from llm_bonsai import report
-from llm_bonsai.catalog import probe_teams
 from llm_bonsai.lab import Lab
 from llm_bonsai.setup import infra, preflight, prometheus, teams
 
@@ -102,11 +101,20 @@ def all_steps(ctx: typer.Context) -> None:
 
 
 @app.command("teams")
-def teams_command(ctx: typer.Context) -> None:
-    """Create the probe teams and one virtual key each; saves the keys to .env. Safe to re-run."""
+def teams_command(
+    ctx: typer.Context,
+    prune: Annotated[
+        bool,
+        typer.Option(
+            "--prune",
+            help="Also delete the teams and members the gateway has but the lab config doesn't, with their keys.",
+        ),
+    ] = False,
+) -> None:
+    """Create the probe teams and the lab config's, with a key per team and member saved to .env. Safe to re-run."""
     lab = Lab.of(ctx)
     with lab.gateway.admin() as admin:
-        teams.ensure_teams(admin, lab.env, probe_teams(lab.config.default_chat, lab.config.default_embed))
+        teams.ensure_teams(admin, lab.env, teams.planned(lab.config), prune=prune)
 
 
 @app.command("prometheus")

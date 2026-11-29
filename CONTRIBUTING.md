@@ -37,7 +37,7 @@ A PR that breaks one of these needs to say why.
 
 When you bump a version, update the [Pinned versions](docs/pinned-versions.md) table, the version comment at the top of the values file, and, for Kubernetes or a tool floor, the requirements in the README's quick start.
 
-The default model groups and the lab config's schema are in `src/llm_bonsai/lab_config.py`; the gateway's model list and Ollama's pull list are generated from them (`setup/infra.py`). The probe teams, their limits and `chat-broken` are in `src/llm_bonsai/catalog.py`.
+The default model groups and the lab config's schema are in `src/llm_bonsai/lab_config.py`; the gateway's model list and Ollama's pull list are generated from them (`setup/infra.py`). The probe teams, their limits and `chat-broken` are in `src/llm_bonsai/catalog.py`; `setup/teams.py` turns them and the lab config's teams into what the gateway should have.
 
 ## Repository layout
 

@@ -60,7 +60,7 @@ The probe teams, whose models follow the default chat and embedding groups:
 | `payments-ai` | `chat-small`, `chat-broken` | 3 requests/min, $1000 budget |
 | `support-bot` | `chat-small`, `embed` | 600 requests/min, $1000 budget |
 
-`setup teams` saves the team keys to `.env` as `LITELLM_KEY_PAYMENTS_AI` and `LITELLM_KEY_SUPPORT_BOT`. Running it again keeps keys that still work, and applies any limit you changed in `probe_teams` (`src/llm_bonsai/catalog.py`). The budgets are generous on purpose: probes that need to run out of budget make throwaway keys.
+`setup teams` saves the team keys to `.env` as `LITELLM_KEY_PAYMENTS_AI` and `LITELLM_KEY_SUPPORT_BOT`. Running it again keeps keys that still work, and applies any limit you changed in `probe_teams` (`src/llm_bonsai/catalog.py`). The budgets are generous on purpose: probes that need to run out of budget make throwaway keys. Unlike your own [teams](configuration.md#teams), whose limits belong to the team and are shared by all its keys, a probe team's limits sit on its team key, so those throwaway keys aren't held to them.
 
 - **Local models cost $0**, so `chat-small` carries made-up prices (about $0.005 per short chat). Otherwise no budget could ever run out.
 - **Spend shows up a few seconds late.** It's written to Postgres in batches.
