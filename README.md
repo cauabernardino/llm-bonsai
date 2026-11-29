@@ -259,7 +259,9 @@ src/llm_bonsai/           the package behind the `llm-bonsai` command
   setup/                  one module per `setup` concern: preflight, credentials, infra, teams, prometheus
   probe/                  one module per probe
 tests/                    unit tests for the pure logic; no cluster needed
-docs/                     how it's built, phase by phase
+docs/                     how it's built phase by phase, troubleshooting, pinned versions; adr/ for decisions
+AGENTS.md                 context for coding agents
+GLOSSARY.md               the project's vocabulary
 ```
 
 No Bitnami images or charts are used anywhere: Bitnami changed its free catalog in 2025, and old references break. Postgres and Valkey use the official images with plain manifests.
