@@ -85,7 +85,7 @@ On first start, Langfuse creates the organisation, the `llm-bonsai` project, its
 - **The gateway sets the team tags** (`langfuse_default_tags`). Clients can add their own tags but can't remove or fake these. That's what makes per-team views trustworthy.
 - **Failures are traced; refused requests aren't.** A 403 for a forbidden model never reaches the callback. The gateway's logs and spend tables cover those.
 - **Read observations, not traces.** In v4, `GET /api/public/traces` answers "not available in v4 events_only mode"; use `/api/public/v2/observations`. Its `tags` filter is silently ignored, so the probes find their traces by a unique user id instead.
-- **ClickHouse caps itself below its container limit:** 1.5 GiB (`max_server_memory_usage`) under 2 GiB. Under pressure it refuses a query instead of being OOM-killed. The stack idles at ~1.8 GiB.
+- **ClickHouse caps itself below its container limit:** 1.5 GiB (`max_server_memory_usage`) under 2.5 GiB. Under pressure it refuses a query instead of being OOM-killed. The cap covers only ClickHouse's own allocations; its container also carries page cache and kernel memory, and idles at ~1.9 GiB ([memory budget](memory.md)). The whole stack idles at ~3.5 GiB.
 - **Two Valkeys, two policies.** Langfuse's must never evict, because it holds job queues. The gateway's evicts the least recently used keys (`allkeys-lru`), because it only holds a cache and counters.
 - **A few restarts on first boot are normal.** `langfuse-web` and ClickHouse restart while the operator and Keeper come up, and settle within a minute or two.
 

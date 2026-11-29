@@ -95,7 +95,9 @@ clickhouse:
       size: 5Gi
     resources:
       requests: { cpu: 500m, memory: 1Gi }
-      limits: { cpu: "2", memory: 2Gi }
+      # Idle, the container is charged ~1.9 GiB: ~0.9 GiB of ClickHouse itself, ~0.4 GiB of page
+      # cache for its files, and kernel accounting memory.stat doesn't itemise. 2Gi left ~0.1 GiB.
+      limits: { cpu: "2", memory: 2560Mi }
     settings:
       # ClickHouse caches aggressively and would grow to ~90% of its limit; cap it below the
       # container limit so it refuses big queries instead of getting OOM-killed.
