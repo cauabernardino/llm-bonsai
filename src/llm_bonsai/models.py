@@ -67,6 +67,16 @@ class Member(Record):
         return {"models": list(self.models), "rpm_limit": self.rpm_limit, "max_budget": self.max_budget}
 
 
+class Component(Record):
+    """A piece of the lab `status` reports on: the pods in `namespace` matching `selector`."""
+
+    name: str
+    namespace: str
+    selector: str  # equality only, such as app=web,tier=front
+    setup: str  # the `setup` step that installs it
+    required: bool = True
+
+
 class Team(Record):
     """A gateway team with one long-lived team key, saved to .env as `env_var`, and its members.
 
@@ -119,24 +129,58 @@ class KeyInfo(ApiRecord):
     blocked: Annotated[bool, null_as(False)] = False
 
 
-class PodCondition(ApiRecord):
+class Condition(ApiRecord):
     type: str
     status: str
 
 
+Conditions = Annotated[tuple[Condition, ...], null_as(())]
+Labels = Annotated[dict[str, str], NullAsEmptyDict]
+
+
+class Terminated(ApiRecord):
+    reason: str | None = None  # OOMKilled, Error, Completed, …
+
+
+class LastState(ApiRecord):
+    terminated: Terminated | None = None
+
+
+class ContainerStatus(ApiRecord):
+    restart_count: int = 0
+    last_state: LastState = LastState()
+
+
 class PodStatus(ApiRecord):
-    conditions: Annotated[tuple[PodCondition, ...], null_as(())] = ()
+    phase: str = ""  # Pending, Running, Succeeded, Failed
+    conditions: Conditions = ()
+    container_statuses: Annotated[tuple[ContainerStatus, ...], null_as(())] = ()
 
 
-class PodMetadata(ApiRecord):
+class Resources(ApiRecord):
+    limits: Labels = Field(default_factory=dict[str, str])  # quantities, such as {"memory": "2560Mi"}
+
+
+class Container(ApiRecord):
+    resources: Resources = Resources()
+
+
+class PodSpec(ApiRecord):
+    containers: tuple[Container, ...] = ()
+
+
+class ObjectMetadata(ApiRecord):
     name: str
+    namespace: str = ""
+    labels: Labels = Field(default_factory=dict[str, str])
     deletion_timestamp: datetime | None = None
 
 
-class GatewayPod(ApiRecord):
-    """A gateway pod, as `kubectl get pods -o json` lists it."""
+class Pod(ApiRecord):
+    """A pod, as `kubectl get pods -o json` lists it."""
 
-    metadata: PodMetadata
+    metadata: ObjectMetadata
+    spec: PodSpec = PodSpec()
     status: PodStatus = PodStatus()
 
     @property
@@ -150,6 +194,40 @@ class GatewayPod(ApiRecord):
     @property
     def terminating(self) -> bool:
         return self.metadata.deletion_timestamp is not None
+
+    def matches(self, selector: str) -> bool:
+        """Whether the pod carries every label of an equality selector such as `app=web,tier=front`."""
+        wanted = dict(pair.split("=", 1) for pair in selector.split(","))
+        return wanted.items() <= self.metadata.labels.items()
+
+
+class NodeStatus(ApiRecord):
+    allocatable: Labels = Field(default_factory=dict[str, str])
+    conditions: Conditions = ()
+
+
+class Node(ApiRecord):
+    metadata: ObjectMetadata
+    status: NodeStatus = NodeStatus()
+
+    @property
+    def ready(self) -> bool:
+        return any(c.type == "Ready" and c.status == "True" for c in self.status.conditions)
+
+
+class Usage(ApiRecord):
+    usage: Labels = Field(default_factory=dict[str, str])  # quantities: {"cpu": "250m", "memory": "1200Mi"}
+
+
+class PodMetrics(ApiRecord):
+    """A pod's current usage, from metrics-server (/apis/metrics.k8s.io/v1beta1/pods)."""
+
+    metadata: ObjectMetadata
+    containers: tuple[Usage, ...] = ()
+
+
+class NodeMetrics(Usage):
+    metadata: ObjectMetadata
 
 
 class Observation(ApiRecord):

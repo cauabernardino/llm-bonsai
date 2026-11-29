@@ -1,6 +1,6 @@
 # Memory budget
 
-Measured on this stack (`kubectl top`). Every container has requests and limits. The cluster gets 14 GiB, so even at its peak the lab leaves more than half of it free.
+Measured on this stack (`kubectl top`; `llm-bonsai status` shows each piece against its limit). Every container has requests and limits. The cluster gets 14 GiB, so even at its peak the lab leaves more than half of it free.
 
 | Piece | Idle | Peak |
 |---|---|---|
@@ -15,4 +15,4 @@ Measured on this stack (`kubectl top`). Every container has requests and limits.
 
 Prometheus is the only optional piece today, and `setup all` doesn't install it. The planned optional pieces (vLLM, Argo CD) go first if memory gets tight.
 
-Adding a piece? It needs requests and limits, and its measured RAM goes in this table.
+Adding a piece? It needs requests and limits, its measured RAM goes in this table, and its pods go in `COMPONENTS` (`src/llm_bonsai/catalog.py`) so `status` reports them.

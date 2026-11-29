@@ -20,7 +20,7 @@ Use the vocabulary in [GLOSSARY.md](GLOSSARY.md) in code, output and docs. Some 
 - **Build every URL a person sees from `lab.config.access`** (the lab config, `lab_config.py`), never from a literal `localhost`. Probes' own tunnels (`tunnels.url`) are internal and stay on loopback.
 - **Pass values generated from the lab config to helm as an overlay on stdin** (`kube.helm_upgrade(chart, overlay=…)`), after the chart's values file, so the shipped values stay readable.
 - **Validate data from outside with pydantic, at the boundary.** API JSON becomes an `ApiRecord` (`models.py`, `Model.model_validate(json)`), and `bonsai.toml` becomes strict `lab_config` models. Types a probe builds from numbers it already holds stay plain dataclasses.
-- **Take model groups from the lab config** (`lab.config.default_chat`, `.default_embed`, `.models`), never a literal `"chat-small"`: a user's `bonsai.toml` can replace them all. Fixed names (namespaces, Services, probe teams, `chat-broken`) come from `catalog.py`; .env key names from `catalog.key_var`. The teams `setup teams` and `chat --as` work with are `setup.teams.planned(config)`: the probe teams, then the lab config's. Namespaces are also spelled out in `src/llm_bonsai/infra/`, so a renamed one changes both.
+- **Take model groups from the lab config** (`lab.config.default_chat`, `.default_embed`, `.models`), never a literal `"chat-small"`: a user's `bonsai.toml` can replace them all. Fixed names (namespaces, Services, components, probe teams, `chat-broken`) come from `catalog.py`; .env key names from `catalog.key_var`. The teams `setup teams` and `chat --as` work with are `setup.teams.planned(config)`: the probe teams, then the lab config's. Namespaces are also spelled out in `src/llm_bonsai/infra/`, so a renamed one changes both.
 - **Probes follow `report.py`.** It never parses rich markup, because model answers are full of brackets. The decisions behind a probe's summary live in pure functions (`takeaways`, or `assess` in chaos) tested in `tests/test_takeaways.py`, including the branch where the lab misbehaves. `probe smoke` is the pass/fail exception.
 - **Gateway clients have `max_retries=0` on purpose.** The probes show what the gateway really does, so keep retries out of gateway calls.
 - **Probes that use up a budget or a rate limit run on `gateway.temporary_key(...)`**, so the long-lived team keys survive re-runs.
@@ -33,7 +33,7 @@ When a cluster is up (`kubectl --context "${LLM_BONSAI_CONTEXT:-llm-bonsai}" get
 | You changed | Run |
 |---|---|
 | anything on the request path | `uv run llm-bonsai probe smoke` (~20 s): chat, streaming, embeddings, model access, both traces |
-| a values file or manifest under `src/llm_bonsai/infra/` | the matching `setup <step>`, then `probe smoke` |
+| a values file or manifest under `src/llm_bonsai/infra/` | the matching `setup <step>`, then `status` and `probe smoke`; a new or relabelled workload also needs its entry in `catalog.COMPONENTS` |
 | a probe | that probe, end to end, and read its summary against its own numbers |
 | a probe that redeploys (`setup litellm --set …`) | that probe, then check the lab is back to one replica: its overrides last until the next plain `setup litellm` |
 | teams or keys | `setup teams` twice (the second run must change nothing), then `probe smoke`; for `--prune`, a team and a member in `bonsai.toml`, removed again |

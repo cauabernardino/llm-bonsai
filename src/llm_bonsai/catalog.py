@@ -1,7 +1,7 @@
 """The fixed parts of the lab: namespaces, Services, the probes' model group and teams. What the user
 configures is in lab_config."""
 
-from llm_bonsai.models import Service, Team
+from llm_bonsai.models import Component, Service, Team
 
 # Also spelled out in infra/ (namespaces.yaml, the plain manifests, Service hosts in the values files).
 GATEWAY_NAMESPACE = "gateway"  # LiteLLM and the state only it uses: Postgres, Valkey
@@ -16,6 +16,45 @@ PROMETHEUS = Service(namespace=OBSERVABILITY_NAMESPACE, name="prometheus", port=
 # The project Langfuse's headless init creates.
 LANGFUSE_PROJECT_ID = "llm-bonsai"
 GATEWAY_POD_LABELS = "app.kubernetes.io/name=litellm,app.kubernetes.io/component=proxy"
+
+# What `status` reports on, in the order it lists them. The selectors are the charts' and manifests' own labels.
+COMPONENTS = (
+    Component(name="LiteLLM", namespace=GATEWAY_NAMESPACE, selector=GATEWAY_POD_LABELS, setup="litellm"),
+    Component(name="Postgres", namespace=GATEWAY_NAMESPACE, selector="app=postgres", setup="postgres"),
+    Component(name="Valkey", namespace=GATEWAY_NAMESPACE, selector="app=valkey", setup="valkey"),
+    Component(name="Ollama", namespace=MODELS_NAMESPACE, selector="app.kubernetes.io/name=ollama", setup="ollama"),
+    *(
+        Component(name=name, namespace=OBSERVABILITY_NAMESPACE, selector=selector, setup="langfuse")
+        for name, selector in (
+            ("Langfuse web", "app.kubernetes.io/instance=langfuse,app.kubernetes.io/component=web"),
+            ("Langfuse worker", "app.kubernetes.io/instance=langfuse,app.kubernetes.io/component=worker"),
+            ("Langfuse Postgres", "app.kubernetes.io/instance=langfuse,app.kubernetes.io/name=postgresql"),
+            ("Langfuse Redis", "app.kubernetes.io/instance=langfuse,app.kubernetes.io/name=redis"),
+            ("SeaweedFS (S3)", "app.kubernetes.io/instance=langfuse,app.kubernetes.io/name=s3"),
+            ("ClickHouse", "app=langfuse-clickhouse"),
+            ("ClickHouse Keeper", "app=langfuse-keeper"),
+        )
+    ),
+    Component(
+        name="Prometheus",
+        namespace=OBSERVABILITY_NAMESPACE,
+        selector="app=prometheus",
+        setup="prometheus",
+        required=False,
+    ),
+    Component(
+        name="cert-manager",
+        namespace="cert-manager",
+        selector="app.kubernetes.io/instance=cert-manager",
+        setup="cert-manager",
+    ),
+    Component(
+        name="ClickHouse operator",
+        namespace="clickhouse-operator",
+        selector="app.kubernetes.io/instance=clickhouse-operator",
+        setup="clickhouse-operator",
+    ),
+)
 
 OLLAMA_URL = "http://ollama.models.svc.cluster.local:11434"
 
