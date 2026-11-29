@@ -20,7 +20,7 @@ The lab was built in phases. Each one adds a piece of a real GenAI platform. Thi
 | 12 | Argo CD (optional) | planned |
 | — | Linux and WSL2 | preflight supports them; not yet run end to end |
 
-[From lab to production](production.md) says what each piece would change at real scale.
+[At scale](at-scale.md) says what each piece would change on a bigger platform.
 
 ## The path of one request
 
@@ -262,7 +262,7 @@ The gateway's `prometheus` callback, enabled next to `langfuse_otel` in `src/llm
 - **It scrapes each gateway pod separately,** found through the Kubernetes API with a Role that can only read pods in `gateway`. Through the Service, each scrape would land on a different replica and the counters would jump around. With 2 replicas, both showed up as `UP`.
 - **Config changes apply without a restart** (`--config.auto-reload`). The ConfigMap is mounted as a directory, because a `subPath` mount never sees updates.
 - **Every throwaway probe key leaves its own series** for the whole day of retention: ~620 series after a few probes.
-- **Not covered:** Grafana and alerting. In production that's the Prometheus Operator, with a `ServiceMonitor` and recording rules.
+- **Not covered:** Grafana and alerting. At scale that's the Prometheus Operator, with a `ServiceMonitor` and recording rules.
 
 ## Phase 7: Making it yours: namespaces and the lab config
 
