@@ -10,6 +10,7 @@ from llm_bonsai.core import teams
 from llm_bonsai.core.install import infra, preflight, prometheus
 
 app = typer.Typer(
+    rich_markup_mode="markdown",
     help="Build the lab, one step at a time or all at once. Every step is safe to re-run.",
     no_args_is_help=True,
 )
@@ -95,8 +96,15 @@ def litellm(
 
 @app.command("all")
 def all_steps(ctx: typer.Context) -> None:
-    """Run every install step, namespaces through litellm, in order (not `cluster` or `teams`)."""
-    installer_of(ctx).install_all(lab_of(ctx).config)
+    """Run every step from namespaces to teams, in order: the whole lab but its cluster. Safe to re-run."""
+    lab = lab_of(ctx)
+
+    def ensure_teams() -> None:
+        lab.gateway.after_redeploy()  # the litellm step may have just replaced the gateway's pod
+        with lab.gateway.admin() as admin:
+            teams.ensure_teams(admin, lab.env, teams.planned(lab.config), prune=False, confirm=lambda what: None)
+
+    installer_of(ctx).install_all(lab.config, then=[("teams", ensure_teams)])
 
 
 @app.command("teams")

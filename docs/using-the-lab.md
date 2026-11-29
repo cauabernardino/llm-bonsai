@@ -79,7 +79,7 @@ Not shown: 226 requests ($1.35) from the probe teams and the master key (--inclu
 - **`--include-probe`** adds the probes' traffic: the probe teams' keys, their throwaway keys, and the master key, which only `probe smoke` sends requests with. `chat` without `--as` talks as `support-bot`, a probe team, so its turns count here too.
 - **`--include-deleted`** adds deleted teams and keys, whose history the gateway keeps. A deleted team is named after its keys and marked `deleted team`.
 - **Other views:** `--by model` sums by model group. `--by end-user` sums by the request's `user`: the probes send a run id there, `chat` the team or member it talks as. Requests that name no `user` aren't in it; it says how many. End users are listed under the teams of the keys they used, as those teams are now, and `--team` picks them the same way.
-- **Narrowing it:** `--team search` (a team that still exists), `--days 1`, `--since 2026-11-01 --until 2026-11-15`, at most 401 days at once. `--json` prints the same rows, and what was left out, for a script.
+- **Narrowing it:** `--team search` (a team that still exists), `--days 1`, `--since 2026-11-01 --until 2026-11-15`, at most 401 days at once. `--format json` prints the same rows, and what was left out, for a script.
 - **Spend lags a few seconds:** the gateway writes it in batches.
 
 ## Eval suites

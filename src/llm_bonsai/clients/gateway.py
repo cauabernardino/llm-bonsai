@@ -181,9 +181,20 @@ class Gateway:
                     last_reconnect = now
                 time.sleep(1)
 
-    def reconnect(self) -> None:
-        """Move the port-forward to a live pod, e.g. after a redeploy replaced the one it was pinned to."""
+    def after_redeploy(self, wait_s: float = 90, old_pods_timeout_s: float = 120) -> None:
+        """Return once a redeployed gateway answers from a live pod.
+
+        `helm --wait` returns once the new pods are Ready, while old ones may still be shutting down,
+        and a port-forward pins one pod: it can land on a dying one that accepts connections but never
+        answers. So wait until only live pods remain, then move the port-forward and check it answers.
+        """
+        deadline = time.monotonic() + old_pods_timeout_s
+        while any(pod.terminating for pod in self.pods(include_terminating=True)):
+            if time.monotonic() > deadline:
+                raise LabError("old gateway pods still terminating")
+            time.sleep(2)
         self._tunnels.forward(GATEWAY).restart()
+        self.require(wait_s=wait_s, health="readiness")
 
     def client(self, key: str, timeout_s: float | None = None) -> openai.OpenAI:
         """OpenAI SDK pointed at the gateway. No SDK retries: the probes show raw behaviour."""

@@ -51,7 +51,7 @@ When a cluster is up (`kubectl --context "${LLM_BONSAI_CONTEXT:-llm-bonsai}" get
 ## Gotchas the code can't tell you
 
 - **Chart value keys drift between versions.** Read them from the pinned chart (`helm show values <chart> --version <pinned>`) or its templates. A guessed key is silently ignored.
-- **After redeploying the gateway,** call `wait_for_old_pods_gone`, then `gateway.reconnect()` (see `deploy` in `core/probes/replicas.py`). A port-forward pins one pod and can land on a Terminating one that never answers.
+- **After redeploying the gateway,** call `gateway.after_redeploy()` before the next request. A port-forward pins one pod and can land on a Terminating one that never answers.
 - **Select gateway pods with `GATEWAY_POD_LABELS`.** It adds `component=proxy`; `app.kubernetes.io/name=litellm` alone also matches the migrations Job.
 - **Langfuse v4 reads are eventually consistent and narrow.** Poll with `langfuse.wait_for_generations` or `wait_for_trace`. `/api/public/traces` is disabled, and the observations `tags` filter is silently ignored, which is why each run tags its requests with a unique user id (`langfuse.run_id`).
 - **Before changing gateway, limit or Langfuse behaviour,** read the lessons in [docs/how-its-built.md](docs/how-its-built.md) and [docs/troubleshooting.md](docs/troubleshooting.md). They record measured LiteLLM and Langfuse v4 behaviour: 422 for budgets vs 429 for rate limits, batched spend writes, `langfuse_otel` rather than the classic callback, and logins bound to `NEXTAUTH_URL`.

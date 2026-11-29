@@ -4,7 +4,7 @@ Every step is idempotent (`helm upgrade --install`, `kubectl apply`), so any of 
 or `install_all`, can be re-run to converge the cluster on what is in infra/ and the lab config.
 """
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from functools import partial
 from typing import Any
 
@@ -252,7 +252,8 @@ class Installer:
         self._kube.helm_upgrade(LITELLM, set_values, overlay=litellm_values(config), quiet=quiet)
         self._kube.wait_ready(GATEWAY_NAMESPACE, quiet=quiet)
 
-    def install_all(self, config: LabConfig) -> None:
+    def install_all(self, config: LabConfig, then: Sequence[tuple[str, Callable[[], None]]] = ()) -> None:
+        """Every install step in order, then the `then` steps, which need the lab running (teams)."""
         # Langfuse goes before LiteLLM so the gateway's first requests are traced.
         steps: list[tuple[str, Callable[[], None]]] = [
             ("namespaces", self.install_namespaces),
@@ -264,14 +265,13 @@ class Installer:
             ("clickhouse-operator", self.install_clickhouse_operator),
             ("langfuse", partial(self.install_langfuse, config)),
             ("litellm", partial(self.install_litellm, config)),
+            *then,
         ]
         for number, (name, step) in enumerate(steps, start=1):
             report.step(number, len(steps), name)
             step()
         report.console.print()
-        report.line(
-            ("✓ lab installed. ", "bold green"), "Next: `llm-bonsai setup teams`, then `llm-bonsai probe smoke`."
-        )
+        report.line(("✓ lab installed. ", "bold green"), "Next: `llm-bonsai probe smoke`.")
 
     def uninstall(self) -> None:
         """Remove the lab's releases and data, keeping the cluster and its cluster-wide

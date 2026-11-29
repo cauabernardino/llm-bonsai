@@ -14,7 +14,7 @@ from llm_bonsai.errors import LabError
 
 
 def command(ctx: typer.Context) -> None:
-    """Open Langfuse, the LiteLLM UI and, if installed, Prometheus in the browser, until Ctrl-C.
+    """Serve Langfuse, the LiteLLM UI and, if installed, Prometheus to your browser, until Ctrl-C.
 
     They are served on the domain and ports in the lab config (default localhost:3000, :4000 and :9090).
     """

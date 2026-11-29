@@ -14,6 +14,7 @@ import threading
 import time
 
 from llm_bonsai.clients.kube import Kube
+from llm_bonsai.clients.shell import trace
 from llm_bonsai.errors import LabError
 from llm_bonsai.models.lab import Service
 
@@ -88,6 +89,7 @@ class PortForward:
                 with self._lock:
                     if self._closed.is_set():
                         return
+                    trace(self._argv)
                     self._process = subprocess.Popen(self._argv, stdout=subprocess.DEVNULL, stderr=stderr)
                 self._process.wait()
                 stderr.seek(0)

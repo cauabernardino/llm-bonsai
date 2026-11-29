@@ -18,6 +18,7 @@ from typing import Any, cast
 from rich.text import Text
 
 from llm_bonsai import report
+from llm_bonsai.clients.shell import trace
 from llm_bonsai.core.install.infra import CLUSTER_CPUS, CLUSTER_DISK_GB, CLUSTER_MEMORY_GIB, KUBERNETES_VERSION
 
 GIB = 1024**3
@@ -107,6 +108,7 @@ def output_of(cmd: list[str]) -> str | None:
     """Stripped stdout of a command, or None if it is missing or fails."""
     if shutil.which(cmd[0]) is None:
         return None
+    trace(cmd)
     try:
         done = subprocess.run(cmd, capture_output=True, text=True, timeout=20, check=True)
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired):

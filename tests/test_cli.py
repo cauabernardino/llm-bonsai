@@ -6,7 +6,8 @@ import typer
 from typer.core import TyperGroup
 from typer.testing import CliRunner
 
-from llm_bonsai.cli import app, describe
+from llm_bonsai.cli import app, describe, unreachable
+from llm_bonsai.clients import shell
 from llm_bonsai.commands.probe import concurrency_levels
 from llm_bonsai.config.lab_config import Access, Ports
 from llm_bonsai.core import ollama, pages
@@ -68,6 +69,20 @@ def test_describe_falls_back_to_detail_or_text() -> None:
         "x", request=request, response=httpx.Response(502, text="bad\ngateway", request=request)
     )
     assert describe(error).endswith("HTTP 502: bad gateway")
+
+
+def test_an_unreachable_lab_is_a_message_naming_the_next_step() -> None:
+    timeout = httpx.ReadTimeout("")
+    assert unreachable(timeout).startswith("no answer from the lab (ReadTimeout);")
+    assert "`llm-bonsai status`" in unreachable(httpx.ConnectError("connection refused"))
+
+
+def test_verbose_echoes_each_command_to_stderr(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(shell, "verbose", True)
+    shell.run("true")
+    assert capsys.readouterr().err == "$ true\n"
 
 
 def test_ui_serves_each_page_on_the_lab_configs_domain_and_ports() -> None:

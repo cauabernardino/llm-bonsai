@@ -10,6 +10,7 @@ from llm_bonsai.core.probes import app as app_probe
 from llm_bonsai.core.probes import cache, chaos, evaluation, fallback, limits, load, replicas, smoke
 
 app = typer.Typer(
+    rich_markup_mode="markdown",
     help="Poke the running lab and explain what happened.",
     no_args_is_help=True,
 )
@@ -49,7 +50,9 @@ def chaos_command(ctx: typer.Context) -> None:
 @app.command("replicas")
 def replicas_command(
     ctx: typer.Context,
-    keep_replicas: Annotated[bool, typer.Option(help="Leave 2 gateway replicas running afterwards.")] = False,
+    keep_replicas: Annotated[
+        bool, typer.Option("--keep-replicas", help="Leave 2 gateway replicas running afterwards.")
+    ] = False,
 ) -> None:
     """Hit one rate limit through 2 gateway replicas, without and then with Valkey.
 
