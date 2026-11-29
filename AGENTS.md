@@ -1,0 +1,56 @@
+# AGENTS.md
+
+llm-bonsai is a small but real GenAI platform: a LiteLLM gateway, Ollama, Langfuse and optional Prometheus, all in a local minikube cluster, built and examined by one typed Python CLI, `llm-bonsai`. It is a home lab for learning. Output states what happened, with real numbers, and claims only what that run showed.
+
+Use the vocabulary in [GLOSSARY.md](GLOSSARY.md) in code, output and docs. Some of its terms name planned features that have no code yet: member, probe team, default model group, lab config, domain, eval suite, target, scorer. Build them only when a task asks for them. Before a hard-to-reverse change, read [docs/adr/](docs/adr/): the choice may already be deliberate.
+
+## Commands
+
+`make check` is the gate: ruff (lint and format), mypy and pyright (both strict), and pytest. It needs no cluster, and a change is done when it passes. CI also runs it with `UV_LOCKED=1`, so run `uv lock` after changing dependencies. `uv run ruff format` fixes formatting. Markdown is excluded from ruff, so wrap prose by hand.
+
+## Rules behind the layout
+
+[CONTRIBUTING.md](CONTRIBUTING.md) has the ground rules, where versions are pinned, and the recipe for adding a probe. The README's [repository layout](README.md#repository-layout) maps the modules.
+
+- **Get clients from the `Lab`**: `Lab.of(ctx)`, then `lab.kube`, `lab.gateway`, `lab.langfuse`, `lab.tunnels`, `lab.installer`. Closing the Lab when the command ends is what stops its port-forwards, even on Ctrl-C or SIGTERM.
+- **Run kubectl and helm through `Kube`.** It pins every call to the lab's kube context, so the CLI never touches another cluster.
+- **Read credentials through `lab.env` (`EnvFile`), never `os.environ`.** A key exported for another Langfuse must not reach the lab.
+- **Pass secrets on stdin** (`kube.apply_objects`, `kubectl apply -f -`): `shell.run` prints the full argv when a command fails.
+- **Raise `LabError` for expected failures,** with a message that names the fix. Let management-API `httpx.HTTPStatusError`s propagate. `cli.main` prints both, and `cli.describe` leaves out the query string, which could hold a key.
+- **Take names from `catalog.py`** (namespaces, Services, model groups, teams) rather than spelling `"llm"` or `"support-bot"` inline. Model groups are also declared in `src/llm_bonsai/infra/litellm/values.yaml`, so a new or renamed group changes both.
+- **Probes follow `report.py`.** It never parses rich markup, because model answers are full of brackets. The decisions behind a probe's summary live in pure functions (`takeaways`, or `assess` in chaos) tested in `tests/test_takeaways.py`, including the branch where the lab misbehaves. `probe smoke` is the pass/fail exception.
+- **Gateway clients have `max_retries=0` on purpose.** The probes show what the gateway really does, so keep retries out of gateway calls.
+- **Probes that use up a budget or a rate limit run on `gateway.temporary_key(...)`**, so the long-lived team keys survive re-runs.
+- **Tests use fakes**: `httpx.MockTransport` for the gateway (`tests/test_gateway.py`) and recorded argv for `Kube` (`tests/test_kube.py`). Anything that needs a cluster is checked by running it.
+
+## Verifying against a live lab
+
+When a cluster is up (`kubectl --context "${LLM_BONSAI_CONTEXT:-llm-bonsai}" get nodes`), run what your change touches. Each probe opens its own port-forwards.
+
+| You changed | Run |
+|---|---|
+| anything on the request path | `uv run llm-bonsai probe smoke` (~20 s): chat, streaming, embeddings, model access, both traces |
+| a values file or manifest under `src/llm_bonsai/infra/` | the matching `setup <step>`, then `probe smoke` |
+| a probe | that probe, end to end, and read its summary against its own numbers |
+| a probe that redeploys (`setup litellm --set …`) | that probe, then check the lab is back to one replica: its overrides last until the next plain `setup litellm` |
+| teams or keys | `setup teams` twice (the second run must change nothing), then `probe smoke` |
+
+`.env` is the lab's identity: its passwords are baked into the lab's databases, and in a checkout it lives at the repo root. Ask the user before:
+- editing or deleting `.env`;
+- `setup secrets --force`;
+- `teardown`, `setup cluster` or any `--yes`;
+- deleting volumes or Secrets;
+- installing system tools;
+- touching a kube context other than the lab's.
+
+## Gotchas the code can't tell you
+
+- **Chart value keys drift between versions.** Read them from the pinned chart (`helm show values <chart> --version <pinned>`) or its templates. A guessed key is silently ignored.
+- **After redeploying the gateway,** call `wait_for_old_pods_gone`, then `gateway.reconnect()` (see `deploy` in `probe/replicas.py`). A port-forward pins one pod and can land on a Terminating one that never answers.
+- **Select gateway pods with `GATEWAY_POD_LABELS`.** It adds `component=proxy`; `app.kubernetes.io/name=litellm` alone also matches the migrations Job.
+- **Langfuse v4 reads are eventually consistent and narrow.** Poll with `langfuse.wait_for_generations` or `wait_for_trace`. `/api/public/traces` is disabled, and the observations `tags` filter is silently ignored, which is why each run tags its requests with a unique user id (`langfuse.run_id`).
+- **Before changing gateway, limit or Langfuse behaviour,** read the lessons in [docs/how-its-built.md](docs/how-its-built.md) and [docs/troubleshooting.md](docs/troubleshooting.md). They record measured LiteLLM and Langfuse v4 behaviour: 422 for budgets vs 429 for rate limits, batched spend writes, `langfuse_otel` rather than the classic callback, and logins bound to `NEXTAUTH_URL`.
+
+## Keeping the docs true
+
+Docs change in the same PR as the behaviour they describe; CONTRIBUTING says which tables. New terms go in GLOSSARY.md, and hard-to-reverse trade-offs get an ADR. This file changes when one of its rules or gotchas does. `tests/test_docs.py` checks links and anchors.

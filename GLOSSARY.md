@@ -1,0 +1,81 @@
+# llm-bonsai
+
+A small but real GenAI platform (gateway, self-hosted models, tracing and evals) that runs in a local Kubernetes cluster, built and examined by one CLI.
+
+## The lab
+
+**Lab**:
+One running installation of the platform in its own cluster context.
+_Avoid_: environment, deployment, stack
+
+**Lab home**:
+The directory holding a lab's credentials and its lab config.
+_Avoid_: config dir, workspace
+
+**Lab config**:
+The user's hand-written description of their lab: its model groups, teams and domain. When it is absent, the built-in defaults apply.
+_Avoid_: settings, values
+
+**Component**:
+One installable piece of the lab, such as the gateway, Ollama or Langfuse, and the pods that run it. It is not a Kubernetes Service, which is one of the objects a component installs.
+_Avoid_: app, release
+
+**Domain**:
+The host name users reach the lab's web pages on. The default is `localhost`.
+_Avoid_: hostname, URL, base URL
+
+## The gateway
+
+**Gateway**:
+The single OpenAI-compatible endpoint every model request goes through.
+_Avoid_: proxy, router, LiteLLM (that is the implementation)
+
+**Model group**:
+A name clients ask the gateway for, which maps to one or more backend models.
+_Avoid_: model, deployment, alias
+
+**Default model group**:
+The model group used when none is named: the first chat one declared in the lab config, or the first embedding one for embeddings.
+_Avoid_: main model, primary model
+
+**Team**:
+A group of members that owns keys and shares limits and a budget.
+_Avoid_: tenant, org, project
+
+**Probe team**:
+A team the lab always creates, with fixed limits that the probes rely on. It is never configured or pruned by the user.
+_Avoid_: demo team (the code's current name, to be replaced), test team, default team
+
+**Member**:
+A person in a team who holds a key of their own and draws on the team's budget.
+_Avoid_: user (on its own), developer, account
+
+**Key**:
+A virtual credential issued by the gateway to a team or one of its members. It carries that identity and its own limits.
+_Avoid_: token, API key (that means a provider's key)
+
+**End user**:
+Whoever an application says a request is for, taken from the request's `user` field. The gateway records it but cannot vouch for it.
+_Avoid_: user (on its own), customer
+
+**Usage**:
+Requests, tokens and spend, attributed to teams and end users over a time window.
+_Avoid_: spend (that is only the money part), consumption
+
+## Examining the lab
+
+**Probe**:
+A command that does something to the lab and explains, from what it measured, what just happened. `probe smoke` is the pass/fail one.
+_Avoid_: demo
+
+**Eval suite**:
+A dataset, a target and the scorers that grade the target's answers to it, run as one comparable experiment.
+_Avoid_: benchmark, test suite
+
+**Target**:
+What an eval suite asks: a prompt on a model group, or the built-in support assistant.
+_Avoid_: system under test, subject
+
+**Scorer**:
+One way of grading an answer against a dataset item's expectation, such as a keyword check or an LLM judge.
+_Avoid_: evaluator, metric, grader
