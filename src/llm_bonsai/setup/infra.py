@@ -9,7 +9,7 @@ from functools import partial
 from typing import Any
 
 from llm_bonsai import report
-from llm_bonsai.catalog import LLM_NAMESPACE, OBSERVABILITY_NAMESPACE
+from llm_bonsai.catalog import GATEWAY_NAMESPACE, LAB_NAMESPACES, MODELS_NAMESPACE, OBSERVABILITY_NAMESPACE
 from llm_bonsai.clients.kube import Kube
 from llm_bonsai.clients.shell import run
 from llm_bonsai.config import EnvFile, infra_file
@@ -22,14 +22,14 @@ OLLAMA = Chart(
     chart="ollama",
     repo="https://helm.otwld.com/",
     version="1.96.0",
-    namespace=LLM_NAMESPACE,
+    namespace=MODELS_NAMESPACE,
     values="ollama/values.yaml",
 )
 LITELLM = Chart(
     release="litellm",
     chart="oci://ghcr.io/berriai/litellm/chart/litellm",
     version="1.111.0",
-    namespace=LLM_NAMESPACE,
+    namespace=GATEWAY_NAMESPACE,
     values="litellm/values.yaml",
     wait_timeout="10m",
 )
@@ -83,7 +83,7 @@ def orphaned_volumes(volumes: Iterable[dict[str, Any]]) -> tuple[list[str], list
     names: list[str] = []
     paths: list[str] = []
     for volume in volumes:
-        if volume["spec"].get("claimRef", {}).get("namespace") not in (LLM_NAMESPACE, OBSERVABILITY_NAMESPACE):
+        if volume["spec"].get("claimRef", {}).get("namespace") not in LAB_NAMESPACES:
             continue
         names.append(volume["metadata"]["name"])
         path = volume["spec"].get("hostPath", {}).get("path", "")
@@ -114,7 +114,8 @@ def foreign_namespaces(namespaces: Iterable[dict[str, Any]]) -> list[str]:
     return [
         namespace["metadata"]["name"]
         for namespace in namespaces
-        if namespace["metadata"].get("labels", {}).get(PART_OF_LABEL) != PART_OF
+        if namespace["metadata"]["name"] in LAB_NAMESPACES
+        and namespace["metadata"].get("labels", {}).get(PART_OF_LABEL) != PART_OF
     ]
 
 
@@ -153,15 +154,15 @@ class Installer:
 
     def install_ollama(self) -> None:
         self._kube.helm_upgrade(OLLAMA)
-        self._kube.wait_ready(LLM_NAMESPACE, timeout_s=900)
+        self._kube.wait_ready(MODELS_NAMESPACE, timeout_s=900)
 
     def install_postgres(self) -> None:
         self._kube.apply_file("postgres/postgres.yaml")
-        self._kube.rollout_status("statefulset/postgres", LLM_NAMESPACE, timeout_s=180)
+        self._kube.rollout_status("statefulset/postgres", GATEWAY_NAMESPACE, timeout_s=180)
 
     def install_valkey(self) -> None:
         self._kube.apply_file("valkey/valkey.yaml")
-        self._kube.rollout_status("deployment/valkey", LLM_NAMESPACE, timeout_s=120)
+        self._kube.rollout_status("deployment/valkey", GATEWAY_NAMESPACE, timeout_s=120)
 
     def install_cert_manager(self) -> None:
         self._kube.helm_upgrade(CERT_MANAGER)
@@ -190,7 +191,7 @@ class Installer:
         without them puts the gateway back to normal.
         """
         self._kube.helm_upgrade(LITELLM, set_values, quiet=quiet)
-        self._kube.wait_ready(LLM_NAMESPACE, quiet=quiet)
+        self._kube.wait_ready(GATEWAY_NAMESPACE, quiet=quiet)
 
     def install_all(self) -> None:
         # Langfuse goes before LiteLLM so the gateway's first requests are traced.
@@ -219,10 +220,8 @@ class Installer:
 
         Refuses to start if a namespace it would empty wasn't created by llm-bonsai.
         """
-        existing = self._kube.kubectl_json(
-            "get", "namespaces", LLM_NAMESPACE, OBSERVABILITY_NAMESPACE, "--ignore-not-found"
-        )
-        foreign = foreign_namespaces(existing.get("items", []))
+        # All of them: named ones with --ignore-not-found print nothing at all when none exist.
+        foreign = foreign_namespaces(self._kube.kubectl_json("get", "namespaces")["items"])
         if foreign:
             raise LabError(
                 f"namespace {', '.join(foreign)} wasn't created by llm-bonsai (no {PART_OF_LABEL}={PART_OF} label), "
@@ -236,9 +235,10 @@ class Installer:
             partial(helm, "uninstall", LANGFUSE.release, "-n", LANGFUSE.namespace, "--wait"),
             partial(kubectl, "delete", "pvc", "--all", namespace=OBSERVABILITY_NAMESPACE),
             partial(helm, "uninstall", LITELLM.release, "-n", LITELLM.namespace),
-            partial(helm, "uninstall", OLLAMA.release, "-n", OLLAMA.namespace),
             partial(kubectl, "delete", "--ignore-not-found", "-f", manifests[0], "-f", manifests[1]),
-            partial(kubectl, "delete", "pvc", "--all", namespace=LLM_NAMESPACE),
+            partial(kubectl, "delete", "pvc", "--all", namespace=GATEWAY_NAMESPACE),
+            partial(helm, "uninstall", OLLAMA.release, "-n", OLLAMA.namespace),
+            partial(kubectl, "delete", "pvc", "--all", namespace=MODELS_NAMESPACE),
             self.delete_orphaned_volumes,
         ]
         skipped = False

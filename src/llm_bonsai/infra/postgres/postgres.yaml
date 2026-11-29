@@ -4,7 +4,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: postgres
-  namespace: llm
+  namespace: gateway
 spec:
   selector:
     app: postgres
@@ -16,7 +16,7 @@ apiVersion: apps/v1
 kind: StatefulSet
 metadata:
   name: postgres
-  namespace: llm
+  namespace: gateway
 spec:
   serviceName: postgres
   replicas: 1

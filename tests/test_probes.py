@@ -10,10 +10,10 @@ from llm_bonsai.probe.replicas import ACCESS_LOG
 
 def test_describe_failure_keeps_host_and_reason() -> None:
     message = (
-        "litellm.APIConnectionError: Cannot connect to host does-not-exist.llm.svc.cluster.local:1234 "
+        "litellm.APIConnectionError: Cannot connect to host does-not-exist.models.svc.cluster.local:1234 "
         "ssl:default [Name or service not known]"
     )
-    assert describe_failure(message) == "does-not-exist.llm.svc.cluster.local:1234 [Name or service not known]"
+    assert describe_failure(message) == "does-not-exist.models.svc.cluster.local:1234 [Name or service not known]"
 
 
 def test_describe_failure_falls_back_to_the_message() -> None:

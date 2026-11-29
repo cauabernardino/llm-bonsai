@@ -16,7 +16,7 @@ masterKey:
 # proxy's entrypoint assembles DATABASE_URL from them.
 database:
   writer:
-    host: postgres.llm.svc.cluster.local
+    host: postgres.gateway.svc.cluster.local
     port: 5432
     dbname: litellm
     passwordSecret:
@@ -28,7 +28,7 @@ database:
 # for cross-pod rate limits and spend counters. Without it each pod counts on its own
 # (`llm-bonsai probe replicas` shows the difference).
 redis:
-  host: valkey.llm.svc.cluster.local
+  host: valkey.gateway.svc.cluster.local
   port: 6379
 
 migrationJob:
@@ -71,7 +71,7 @@ gateway:
         - model_name: chat-small
           litellm_params:
             model: ollama_chat/qwen2.5:1.5b
-            api_base: http://ollama.llm.svc.cluster.local:11434
+            api_base: http://ollama.models.svc.cluster.local:11434
           # Fake prices: local models cost $0, so budgets could never be hit otherwise.
           model_info:
             input_cost_per_token: 0.0001
@@ -81,14 +81,14 @@ gateway:
         - model_name: chat-broken
           litellm_params:
             model: ollama_chat/qwen2.5:1.5b
-            api_base: http://does-not-exist.llm.svc.cluster.local:1234
+            api_base: http://does-not-exist.models.svc.cluster.local:1234
             timeout: 5
             num_retries: 0
 
         - model_name: embed
           litellm_params:
             model: ollama/nomic-embed-text
-            api_base: http://ollama.llm.svc.cluster.local:11434
+            api_base: http://ollama.models.svc.cluster.local:11434
 
         # A cloud model would only ever be added like this, reading its key from env:
         # - model_name: chat-cloud
@@ -123,7 +123,7 @@ gateway:
         cache: true
         cache_params:
           type: redis
-          host: valkey.llm.svc.cluster.local
+          host: valkey.gateway.svc.cluster.local
           port: 6379
           mode: default_off
           ttl: 600

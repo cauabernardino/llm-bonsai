@@ -27,13 +27,13 @@ The lab was built in phases. Each one adds a piece of a real GenAI platform. Thi
 
 ## Phase 1: A local model with Ollama
 
-The [otwld/ollama](https://github.com/otwld/ollama-helm) chart installs Ollama in the `llm` namespace. It runs `qwen2.5:1.5b` for chat and `nomic-embed-text` for embeddings, on a 5 GiB volume, capped at 3 CPUs and 2.5 GiB. The models download in a `postStart` hook, and the pod only turns Ready once they're on disk.
+The [otwld/ollama](https://github.com/otwld/ollama-helm) chart installs Ollama in the `models` namespace. It runs `qwen2.5:1.5b` for chat and `nomic-embed-text` for embeddings, on a 5 GiB volume, capped at 3 CPUs and 2.5 GiB. The models download in a `postStart` hook, and the pod only turns Ready once they're on disk.
 
 Clients normally go through the gateway. To talk to Ollama directly:
 
 ```bash
-kubectl -n llm port-forward svc/ollama 11434:11434   # then: curl localhost:11434/api/tags
-kubectl -n llm exec -it deploy/ollama -- ollama run qwen2.5:1.5b
+kubectl -n models port-forward svc/ollama 11434:11434   # then: curl localhost:11434/api/tags
+kubectl -n models exec -it deploy/ollama -- ollama run qwen2.5:1.5b
 ```
 
 - **CPU only.** The model runs inside Docker's Linux VM, which can't see Apple's GPU. Ollama decides how much it can load from its container's memory limit, not from the node's.
@@ -99,7 +99,7 @@ Requested model chat-broken → HTTP 200 in 5.95s
  x-litellm-attempted-fallbacks   1
 Langfuse, user fallback-b617c376
   start      took   outcome   backend
-  +0 ms     10 ms   ERROR     does-not-exist.llm.svc.cluster.local:1234 [Name or service not known]
+  +0 ms     10 ms   ERROR     does-not-exist.models.svc.cluster.local:1234 [Name or service not known]
  +30 ms   5835 ms   ok        ollama_chat/qwen2.5:1.5b
 ```
 
@@ -225,7 +225,7 @@ The gateway's `prometheus` callback, enabled next to `langfuse_otel` in `src/llm
 `setup prometheus` is optional and needs the gateway running. It adds one Prometheus pod (`src/llm_bonsai/infra/prometheus/prometheus.yaml`) that scrapes every 15 seconds and keeps a day of data in an `emptyDir`, so the data is gone when the pod is replaced. It used ~36 MiB.
 
 - **Prometheus has its own key.** It belongs to a read-only admin user (`proxy_admin_viewer`) and only works on `/metrics`. It's saved as `LITELLM_KEY_PROMETHEUS` and mounted from a Secret. Tested: it scrapes fine, and gets a 403 on chat and on the management API. A viewer key without that route limit could still call models and spend budget.
-- **It scrapes each gateway pod separately,** found through the Kubernetes API with a Role that can only read pods in `llm`. Through the Service, each scrape would land on a different replica and the counters would jump around. With 2 replicas, both showed up as `UP`.
+- **It scrapes each gateway pod separately,** found through the Kubernetes API with a Role that can only read pods in `gateway`. Through the Service, each scrape would land on a different replica and the counters would jump around. With 2 replicas, both showed up as `UP`.
 - **Config changes apply without a restart** (`--config.auto-reload`). The ConfigMap is mounted as a directory, because a `subPath` mount never sees updates.
 - **Every throwaway probe key leaves its own series** for the whole day of retention: ~620 series after a few probes.
 - **Not covered:** Grafana and alerting. In production that's the Prometheus Operator, with a `ServiceMonitor` and recording rules.

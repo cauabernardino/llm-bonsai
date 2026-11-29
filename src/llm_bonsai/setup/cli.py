@@ -27,7 +27,7 @@ def cluster(ctx: typer.Context) -> None:
 
 @app.command("namespaces")
 def namespaces(ctx: typer.Context) -> None:
-    """Create the llm and observability namespaces."""
+    """Create the gateway, models and observability namespaces."""
     Lab.of(ctx).installer.install_namespaces()
 
 

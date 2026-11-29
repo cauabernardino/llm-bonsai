@@ -14,7 +14,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   name: prometheus-discovery
-  namespace: llm
+  namespace: gateway
 rules:
   - apiGroups: [""]
     resources: [pods]
@@ -24,7 +24,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
   name: prometheus-discovery
-  namespace: llm
+  namespace: gateway
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
@@ -59,7 +59,7 @@ data:
         kubernetes_sd_configs:
           - role: pod
             namespaces:
-              names: [llm]
+              names: [gateway]
         relabel_configs:
           # Only the gateway's container port, not the migrations Job's pod (it shares the name label).
           - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_component, __meta_kubernetes_pod_container_port_name]
