@@ -72,10 +72,14 @@ _Avoid_: demo
 A dataset, a target and the scorers that grade the target's answers to it, run as one comparable experiment.
 _Avoid_: benchmark, test suite
 
+**Case**:
+One input of an eval suite, with what its scorers expect of the answer. In Langfuse it is a dataset item.
+_Avoid_: test case, sample, example
+
 **Target**:
 What an eval suite asks: a prompt on a model group, or the built-in support assistant.
 _Avoid_: system under test, subject
 
 **Scorer**:
-One way of grading an answer against a dataset item's expectation, such as a keyword check or an LLM judge.
+One way of grading an answer against a case's expectation, such as a keyword check or an LLM judge.
 _Avoid_: evaluator, metric, grader

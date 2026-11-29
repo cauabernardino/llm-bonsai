@@ -4,7 +4,6 @@ Every answer is scored by a deterministic keyword check and, optionally, by the 
 model group acting as a judge. Run it once per prompt version and compare the runs in Langfuse.
 """
 
-import re
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -21,8 +20,9 @@ from rich.text import Text
 from llm_bonsai import report
 from llm_bonsai.catalog import SUPPORT_BOT, key_var
 from llm_bonsai.clients.lab import Lab
-from llm_bonsai.clients.langfuse import Langfuse
 from llm_bonsai.core.assistant import PROMPT_NAME, SupportAssistant, Variant, ensure_prompt
+from llm_bonsai.core.evals import scorers
+from llm_bonsai.core.evals.run import keyword as keyword_check
 
 if TYPE_CHECKING:  # the SDK doesn't re-export it, so it can only come from its private package
     from langfuse._client.datasets import DatasetClient  # pyright: ignore[reportMissingTypeStubs]
@@ -58,56 +58,12 @@ CASES = [
 ]  # fmt: skip
 
 
-def mentions(answer: str, options: list[str]) -> bool:
-    """Whether `answer` contains any option starting at a word boundary, ignoring case.
-
-    "30 days" doesn't match "130 days", but "until it ship" matches "until it ships".
-    """
-    text = answer.lower()
-    return any(re.search(rf"(?<!\w){re.escape(option.lower())}", text) for option in options)
-
-
-def keyword_check(*, input: Any, output: Any, expected_output: Any, metadata: Any, **kwargs: Any) -> Evaluation:
-    options: list[str] = expected_output["must_mention"]
-    hit = mentions(str(output), options)
-    return Evaluation(name="keyword", value=1.0 if hit else 0.0, comment=f"looked for: {' / '.join(options)}")
-
-
-# Small judges follow the rubric's wording as much as the answer (qwen2.5:0.5b scored everything 1 or
-# everything 5 depending on which end came first), so the probe counts parse failures instead of hiding them.
-JUDGE_PROMPT = """QUESTION: {question}
-REFERENCE ANSWER: {reference}
-CANDIDATE ANSWER: {answer}
-
-Does the candidate answer give the same facts as the reference answer? Score it: 5 = same facts, 3 = partly,
-1 = different or missing. Reply with the score only."""
-JUDGE_MAX_TOKENS = 10
-
-
-def parse_rating(reply: str) -> int | None:
-    """The rating if the reply holds exactly one number, from 1 to 5; anything else is a parse failure."""
-    numbers = re.findall(r"\d+(?:\.\d+)?", reply)
-    return int(numbers[0]) if len(numbers) == 1 and numbers[0] in {"1", "2", "3", "4", "5"} else None
-
-
 def judge_with(client: openai.OpenAI, model: str) -> Callable[..., list[Evaluation]]:
-    """An evaluator that asks `model` to rate an answer from 1 to 5.
-
-    It records `judge-parsed` (1/0, with the raw reply as comment) for every item, and
-    `judge` only when the reply parsed, so failures are counted rather than scored.
-    """
+    """An evaluator that asks `model` to rate an answer from 1 to 5 (see `scorers.judge_evaluations`)."""
 
     def judge(*, input: Any, output: Any, expected_output: Any, metadata: Any, **kwargs: Any) -> list[Evaluation]:
-        prompt = JUDGE_PROMPT.format(question=input["question"], reference=expected_output["answer"], answer=output)
-        response = client.chat.completions.create(
-            model=model, messages=[{"role": "user", "content": prompt}], temperature=0, max_tokens=JUDGE_MAX_TOKENS
-        )
-        reply = (response.choices[0].message.content or "").strip()
-        rating = parse_rating(reply)
-        evaluations = [Evaluation(name="judge-parsed", value=0.0 if rating is None else 1.0, comment=reply)]
-        if rating is not None:
-            evaluations.append(Evaluation(name="judge", value=float(rating), comment=reply))
-        return evaluations
+        prompt = scorers.judge_prompt(input["question"], str(output), expected_output["answer"], scorers.DEFAULT_RUBRIC)
+        return scorers.judge_evaluations(scorers.judge(client, model, prompt))
 
     return judge
 
@@ -155,11 +111,13 @@ def row(result: ExperimentItemResult) -> Row:
     )
 
 
-def latest_experiment(langfuse: Langfuse, variant: Variant) -> str | None:
-    """The id of the most recent experiment run with this prompt variant, read from its item spans' metadata."""
-    spans = langfuse.observations(name="experiment-item-run", limit="100")
-    matching = (s.metadata.get("experiment_id") for s in spans if s.metadata.get("variant") == variant)
-    return next((str(found) for found in matching if found), None)
+def latest_experiment(sdk: lf.Langfuse, dataset: "DatasetClient", variant: Variant) -> str | None:
+    """The id of the dataset's most recently started experiment run with this prompt variant."""
+    found = sdk.api.experiments.list(
+        from_start_time=dataset.created_at, dataset_id=dataset.id, fields="core,metadata", limit=100
+    ).data
+    matching = [e for e in found if (e.metadata or {}).get("variant") == variant]
+    return max(matching, key=lambda e: e.start_time).id if matching else None
 
 
 def plural(n: int, noun: str) -> str:
@@ -233,7 +191,7 @@ def run(lab: Lab, variant: Variant, judge: bool) -> None:
     # the run's metadata, is how the next run of the other variant finds this one to compare against.
     run_name = f"{variant} v{prompt.version} ({datetime.now():%m-%d %H:%M:%S})"
     experiment_id = lf.Langfuse.create_trace_id()
-    previous = latest_experiment(lab.langfuse, other_variant(variant))
+    previous = latest_experiment(sdk, dataset, other_variant(variant))
     report.header(
         f"{SUPPORT_BOT} (long-lived key from `llm-bonsai setup teams`), for the app and the judge",
         f"the {len(dataset.items)} questions of dataset {DATASET}, with prompt {PROMPT_NAME} v{prompt.version} "

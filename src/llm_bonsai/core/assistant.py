@@ -6,7 +6,6 @@ answer is one trace: support-assistant → retrieval → answer, with the gatewa
 generation (tokens, cost) nested under `answer` through a W3C `traceparent` header.
 """
 
-import logging
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -15,9 +14,10 @@ from typing import Any, cast
 
 import langfuse as lf
 import openai
-from langfuse.api import NotFoundError
 from langfuse.model import ChatMessageDict, ChatMessageWithPlaceholdersDict, ChatPromptClient
 from openai.types.chat import ChatCompletionMessageParam
+
+from llm_bonsai.clients.langfuse import find_prompt
 
 
 @dataclass(frozen=True)
@@ -126,26 +126,10 @@ def messages(prompt: Sequence[Mapping[str, Any]]) -> list[tuple[Any, Any]]:
     return [(m.get("role"), m.get("content")) for m in prompt]
 
 
-def find_prompt(sdk: lf.Langfuse, variant: Variant) -> ChatPromptClient | None:
-    """The version labelled `variant`, or None.
-
-    No retries and no SDK warning: a 404 is expected on the first run, not a network blip.
-    """
-    logger = logging.getLogger("langfuse")
-    level = logger.level
-    logger.setLevel(logging.ERROR)
-    try:
-        return sdk.get_prompt(PROMPT_NAME, label=variant, type="chat", cache_ttl_seconds=0, max_retries=0)
-    except NotFoundError:
-        return None
-    finally:
-        logger.setLevel(level)
-
-
 def ensure_prompt(sdk: lf.Langfuse, variant: Variant) -> ChatPromptClient:
     """The version labelled `variant`, creating a new one if it is missing or differs from PROMPTS."""
     wanted = PROMPTS[variant]
-    current = find_prompt(sdk, variant)
+    current = find_prompt(sdk, PROMPT_NAME, variant)
     if current is not None and messages(current.prompt) == messages(wanted):
         return current
     labels = [variant.value, "production"] if variant is Variant.baseline else [variant.value]

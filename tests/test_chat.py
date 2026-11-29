@@ -2,8 +2,8 @@ import pytest
 
 from llm_bonsai.commands.chat import Command, parse, split_typed, stats
 from llm_bonsai.config.lab_config import LabConfig
-from llm_bonsai.core.chat import Conversation, Reply, default_model, key_holder
-from llm_bonsai.core.teams import planned
+from llm_bonsai.core.chat import Conversation, Reply, default_model
+from llm_bonsai.core.teams import key_holder, planned
 from llm_bonsai.errors import LabError
 
 
