@@ -12,7 +12,7 @@ from datetime import UTC, datetime
 import openai
 
 from llm_bonsai import report
-from llm_bonsai.catalog import CHAT_SMALL, PAYMENTS_AI
+from llm_bonsai.catalog import PAYMENTS_AI
 from llm_bonsai.errors import LabError
 from llm_bonsai.lab import Lab
 
@@ -68,14 +68,14 @@ def wait_for_window(seconds: float) -> None:
     report.note(f"waited {seconds:.0f}s for the rate-limit window to reset")
 
 
-def rate_limit_part(client: openai.OpenAI) -> RateLimitResult:
+def rate_limit_part(client: openai.OpenAI, model: str) -> RateLimitResult:
     report.section(f"Part 1: rate limit, {QUICK_REQUESTS} requests in a row")
     allowed, retry_after, reset_in, spent = 0, None, DEFAULT_WINDOW_S, 0.0
     limited = False
     for n in range(1, QUICK_REQUESTS + 1):
         try:
             raw = client.chat.completions.with_raw_response.create(
-                model=CHAT_SMALL, max_tokens=1, messages=[{"role": "user", "content": QUICK_PROMPT}]
+                model=model, max_tokens=1, messages=[{"role": "user", "content": QUICK_PROMPT}]
             )
         except openai.RateLimitError as error:
             if not limited:
@@ -97,14 +97,14 @@ def rate_limit_part(client: openai.OpenAI) -> RateLimitResult:
     return RateLimitResult(allowed, retry_after, reset_in if limited else 0.0, spent)
 
 
-def budget_part(client: openai.OpenAI, spent: float) -> BudgetResult:
+def budget_part(client: openai.OpenAI, model: str, spent: float) -> BudgetResult:
     report.section(f"Part 2: budget, expensive requests until the gateway says no (budget ${BUDGET})")
     report.note(f"  spend so far: ${spent:.4f} (part 1)")
     crossing = None
     for n in range(1, MAX_BUDGET_REQUESTS + 1):
         try:
             raw = client.chat.completions.with_raw_response.create(
-                model=CHAT_SMALL, max_tokens=20, messages=[{"role": "user", "content": LONG_PROMPT}]
+                model=model, max_tokens=20, messages=[{"role": "user", "content": LONG_PROMPT}]
             )
         except openai.RateLimitError as error:
             wait_for_window(seconds_until_reset(str(error), datetime.now(UTC)))
@@ -163,18 +163,19 @@ def takeaways(quick: RateLimitResult, budget: BudgetResult, recorded: float) -> 
 def run(lab: Lab) -> None:
     lab.gateway.require()
     report.header(
-        f"throwaway key, team {PAYMENTS_AI.alias}: {RPM_LIMIT} requests/min, ${BUDGET} budget (deleted at the end)",
+        f"throwaway key, team {PAYMENTS_AI}: {RPM_LIMIT} requests/min, ${BUDGET} budget (deleted at the end)",
         f"part 1 {QUICK_PROMPT!r} (max_tokens=1) · part 2 a {len(LONG_PROMPT)}-char refund policy "
         f"(max_tokens=20, ~$0.04 each): {LONG_PROMPT[:90]}…",
     )
+    model = lab.config.default_chat
     with lab.gateway.temporary_key(
-        "probe-limits", team=PAYMENTS_AI.alias, models=[CHAT_SMALL], rpm_limit=RPM_LIMIT, max_budget=BUDGET
+        "probe-limits", team=PAYMENTS_AI, models=[model], rpm_limit=RPM_LIMIT, max_budget=BUDGET
     ) as key:
         client = lab.gateway.client(key)
-        quick = rate_limit_part(client)
+        quick = rate_limit_part(client, model)
         if quick.reset_in:
             wait_for_window(quick.reset_in)
-        budget = budget_part(client, quick.spent)
+        budget = budget_part(client, model, quick.spent)
         with lab.gateway.admin() as admin:
             recorded = admin.key_spend(key)
 

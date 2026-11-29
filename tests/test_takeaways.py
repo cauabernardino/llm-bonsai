@@ -4,7 +4,6 @@ from collections import Counter
 from datetime import UTC, datetime
 from typing import Any
 
-from llm_bonsai.catalog import CHAT_SMALL
 from llm_bonsai.models import Attempt, Observation
 from llm_bonsai.probe import app, cache, chaos, evaluation, fallback, limits, load, replicas
 from llm_bonsai.probe.load import Level
@@ -103,19 +102,19 @@ SWEEP = [level(1, 0.33, 3.0, 0.1), level(2, 0.47, 4.3, 0.2), level(4, 0.47, 7.5,
 
 
 def test_load_explains_queueing_in_ollama() -> None:
-    bullets = load.takeaways(SWEEP, "chat-small")
+    bullets = load.takeaways(SWEEP, ollama=True)
     assert "OLLAMA_NUM_PARALLEL=2" in bullets[0] and "not 2×" in bullets[0]
     assert "stopped growing" in bullets[1] and "Ollama's queue" in bullets[1]
 
 
 def test_load_on_another_model_does_not_mention_ollama() -> None:
-    bullets = load.takeaways(SWEEP, "chat-vllm")
+    bullets = load.takeaways(SWEEP, ollama=False)
     assert len(bullets) == 1 and "Ollama" not in bullets[0] and "the model server's queue" in bullets[0]
 
 
 def test_load_that_kept_scaling_is_not_called_flat() -> None:
     scaling = [level(1, 0.3, 3.0, 0.1), level(2, 0.6, 3.1, 0.1), level(4, 1.2, 3.2, 0.1)]
-    assert "stopped growing" not in load.takeaways(scaling, "chat-vllm")[0]
+    assert "stopped growing" not in load.takeaways(scaling, ollama=False)[0]
 
 
 def test_measure_uses_wall_time_and_counts_errors() -> None:
@@ -212,7 +211,7 @@ def eval_row(keyword: bool, rating: int | None) -> evaluation.Row:
 
 def test_eval_with_a_constant_judge_that_contradicts_the_keyword_check() -> None:
     rows = [eval_row(True, 5), eval_row(False, 5), eval_row(False, None)]
-    bullets = evaluation.takeaways(rows, total=4, judge=True)
+    bullets = evaluation.takeaways(rows, total=4, judge="chat-small")
     assert "1 of 4 items failed" in bullets[0]
     assert "1 of 3 answers" in bullets[1]
     assert "mean 5.0 over 2 answers, and 1 parse failure (replies" in bullets[2]
@@ -220,23 +219,23 @@ def test_eval_with_a_constant_judge_that_contradicts_the_keyword_check() -> None
 
 
 def test_eval_with_a_constant_judge_the_keyword_check_agrees_with() -> None:
-    bullets = evaluation.takeaways([eval_row(True, 5), eval_row(True, 5)], total=2, judge=True)
+    bullets = evaluation.takeaways([eval_row(True, 5), eval_row(True, 5)], total=2, judge="chat-small")
     assert "can't tell a correct judge" in bullets[2]
 
 
 def test_eval_judge_that_varies_and_disagrees() -> None:
-    bullets = evaluation.takeaways([eval_row(True, 1), eval_row(True, 4)], total=2, judge=True)
+    bullets = evaluation.takeaways([eval_row(True, 1), eval_row(True, 4)], total=2, judge="chat-small")
     assert "contradicted the keyword check on 1 answer " in bullets[2]
 
 
 def test_eval_without_the_judge_or_any_parsed_rating() -> None:
-    assert len(evaluation.takeaways([eval_row(True, None)], total=1, judge=False)) == 1
-    bullets = evaluation.takeaways([eval_row(True, None)], total=1, judge=True)
+    assert len(evaluation.takeaways([eval_row(True, None)], total=1, judge=None)) == 1
+    bullets = evaluation.takeaways([eval_row(True, None)], total=1, judge="chat-small")
     assert "no judge score" in bullets[1] and len(bullets) == 2
 
 
 def test_load_says_requests_slowed_down_only_when_they_did() -> None:
-    same = load.takeaways([level(1, 0.2, 4.9, 0.3), level(2, 0.4, 4.9, 0.1)], CHAT_SMALL)
+    same = load.takeaways([level(1, 0.2, 4.9, 0.3), level(2, 0.4, 4.9, 0.1)], ollama=True)
     assert "took about as long (p50 4.9s → 4.9s)" in same[0]
-    slower = load.takeaways([level(1, 0.33, 3.0, 0.1), level(2, 0.47, 4.3, 0.2)], CHAT_SMALL)
+    slower = load.takeaways([level(1, 0.33, 3.0, 0.1), level(2, 0.47, 4.3, 0.2)], ollama=True)
     assert "got slower (p50 3.0s → 4.3s)" in slower[0]

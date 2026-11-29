@@ -14,12 +14,14 @@ import socket
 import tomllib
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Annotated, Any, Self, cast, get_args
+from typing import Annotated, Any, Literal, Self, cast, get_args
 
-from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, ValidationError, model_validator
+from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, Field, ValidationError, model_validator
 
 from llm_bonsai import report
+from llm_bonsai.catalog import CHAT_BROKEN, probe_teams
 from llm_bonsai.errors import LabError
+from llm_bonsai.models import Team
 
 FILE_NAME = "bonsai.toml"
 VERSION = 1
@@ -90,10 +92,101 @@ class Access(Table):
         return self.url(self.ports.langfuse)
 
 
+# A model group name clients ask for, and an Ollama model tag such as qwen2.5:1.5b or library/llama3.2:1b.
+GROUP_NAME = re.compile(r"[a-z0-9][a-z0-9.-]*")
+OLLAMA_TAG = re.compile(r"[a-z0-9][a-z0-9._/-]*(:[a-z0-9._-]+)?")
+# A Kubernetes memory quantity in binary units, the ones the lab's limits use.
+MEMORY = re.compile(r"[1-9][0-9]*(Ki|Mi|Gi)")
+
+
+def matching(pattern: re.Pattern[str], described: str) -> AfterValidator:
+    def check(value: str) -> str:
+        if not pattern.fullmatch(value):
+            raise ValueError(f"must be {described}")
+        return value
+
+    return AfterValidator(check)
+
+
+def group_name(name: str) -> str:
+    if name == CHAT_BROKEN:
+        raise ValueError("is the probes' own model group, which the lab always adds; pick another name")
+    return name
+
+
+class Price(Table):
+    """Made-up dollars per token: local models cost $0, and budgets could never be hit otherwise."""
+
+    input: Annotated[float, Field(ge=0)]
+    output: Annotated[float, Field(ge=0)] = 0.0
+
+
+class ModelGroup(Table):
+    name: Annotated[
+        str, matching(GROUP_NAME, "lowercase letters, digits, dots and hyphens"), AfterValidator(group_name)
+    ]
+    ollama: Annotated[str, matching(OLLAMA_TAG, "an Ollama model tag such as qwen2.5:1.5b")]
+    kind: Literal["chat", "embed"]
+    price: Price | None = None
+
+
+UNITS = {"Ki": 2**10, "Mi": 2**20, "Gi": 2**30}
+
+
+def at_least_request(limit: str) -> str:
+    # Ollama's values request 1Gi, and Kubernetes refuses a limit below the request.
+    if int(limit[:-2]) * UNITS[limit[-2:]] < UNITS["Gi"]:
+        raise ValueError("must be at least 1Gi, Ollama's memory request")
+    return limit
+
+
+class Ollama(Table):
+    # The model's weights plus a KV cache per parallel request: qwen2.5:1.5b fits in the default.
+    memory_limit: Annotated[
+        str, matching(MEMORY, "a memory quantity such as 2560Mi or 4Gi"), AfterValidator(at_least_request)
+    ] = "2560Mi"
+
+
+DEFAULT_MODELS = (
+    ModelGroup(name="chat-small", ollama="qwen2.5:1.5b", kind="chat", price=Price(input=0.0001, output=0.0002)),
+    ModelGroup(name="embed", ollama="nomic-embed-text", kind="embed"),
+)
+
+
 class Settings(Table):
     """Every table of the file: a new one is added here, and nowhere else."""
 
     access: Access = Access()
+    # TOML arrays arrive as lists; the tuple keeps the frozen config immutable, and items stay strict.
+    models: Annotated[tuple[ModelGroup, ...], Field(strict=False)] = DEFAULT_MODELS
+    ollama: Ollama = Ollama()
+
+    @model_validator(mode="after")
+    def usable_models(self) -> Self:
+        names = [group.name for group in self.models]
+        repeated = sorted({name for name in names if names.count(name) > 1})
+        if repeated:
+            raise ValueError(f"models: each name must be unique, but {', '.join(repeated)} repeats")
+        kinds = {group.kind for group in self.models}
+        if kinds != {"chat", "embed"}:
+            raise ValueError('models: needs at least one kind = "chat" and one kind = "embed" model group')
+        return self
+
+    def first(self, kind: Literal["chat", "embed"]) -> ModelGroup:
+        return next(group for group in self.models if group.kind == kind)
+
+    @property
+    def default_chat(self) -> str:
+        """The model group probes, `chat` and the eval judge use unless told otherwise."""
+        return self.first("chat").name
+
+    @property
+    def default_embed(self) -> str:
+        return self.first("embed").name
+
+    @property
+    def probe_teams(self) -> tuple[Team, Team]:
+        return probe_teams(self.default_chat, self.default_embed)
 
 
 class Document(Settings):
@@ -114,13 +207,20 @@ def settings_of(model: Settings) -> dict[str, Any]:
     return {name: getattr(model, name) for name in Settings.model_fields}
 
 
-# Which setup step applies each key once it changes, for `config show`.
+# Which setup step applies a key once it changes, for `config show`; the longest matching prefix wins.
 APPLIED_BY = {
     "access.domain": "setup langfuse, then ui",
     "access.ports.langfuse": "setup langfuse, then ui",
-    "access.ports.gateway": "ui",
-    "access.ports.prometheus": "ui",
+    "access.ports": "ui",
+    # The probe teams' models follow the default model groups, so their keys change too.
+    "models": "setup ollama, setup litellm, then setup teams",
+    "ollama": "setup ollama",
 }
+
+
+def applied_by(key: str) -> str:
+    prefix = max((p for p in APPLIED_BY if key == p or key.startswith((f"{p}.", f"{p}["))), key=len)
+    return APPLIED_BY[prefix]
 
 
 def load(home: Path) -> LabConfig:
@@ -218,7 +318,7 @@ def keys_set(table: BaseModel, prefix: str = "") -> set[str]:
 
 def document(config: LabConfig) -> dict[str, Any]:
     """The effective config as a current-version document, defaults included."""
-    return Document(version=VERSION, **settings_of(config)).model_dump()
+    return Document(version=VERSION, **settings_of(config)).model_dump(exclude_none=True)  # TOML has no null
 
 
 def settings(config: LabConfig) -> list[tuple[str, str, bool]]:
@@ -232,8 +332,20 @@ def settings(config: LabConfig) -> list[tuple[str, str, bool]]:
             else:
                 rows.append((f"{prefix}{key}", str(value), f"{prefix}{key}" in config.set_in_file))
 
-    walk("", {key: value for key, value in document(config).items() if key != "version"})
+    for name, value in document(config).items():
+        if name == "models":  # an array of tables: one row per model group, set together or not at all
+            rows += [
+                (f"models[{i}]", describe(group), "models" in config.set_in_file)
+                for i, group in enumerate(config.models)
+            ]
+        elif isinstance(value, Mapping):
+            walk(f"{name}.", cast(Mapping[str, object], value))
     return rows
+
+
+def describe(group: ModelGroup) -> str:
+    price = f", ${group.price.input:g}/${group.price.output:g} per token in/out" if group.price else ""
+    return f"{group.name}: {group.kind}, Ollama {group.ollama}{price}"
 
 
 def resolves_to_port_forwards(domain: str) -> bool | None:
@@ -275,4 +387,25 @@ domain = "localhost"
 langfuse = 3000
 gateway = 4000
 prometheus = 9090
+
+# The model groups the gateway offers, all served by Ollama. The list replaces the defaults below as a
+# whole, and needs at least one "chat" and one "embed" group: the first of each is the default that
+# probes, `chat` and the eval judge use. The probes also get chat-broken, which falls back to the
+# default chat group. After a change: `setup ollama`, `setup litellm`, then `setup teams`.
+[[models]]
+name = "chat-small"
+ollama = "qwen2.5:1.5b"           # any tag from https://ollama.com/library
+kind = "chat"
+# Made-up dollars per token: local models cost nothing, and budgets could never run out otherwise.
+price = {{ input = 0.0001, output = 0.0002 }}
+
+[[models]]
+name = "embed"
+ollama = "nomic-embed-text"
+kind = "embed"
+
+[ollama]
+# Enough for every model the lab keeps loaded, plus a KV cache per parallel request. Raise it with a
+# bigger model, and keep the cluster's 14 GiB in mind: see docs/memory.md.
+memory_limit = "2560Mi"
 """

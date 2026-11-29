@@ -10,7 +10,7 @@ llm-bonsai runs the core of a GenAI platform on your laptop, in a local Kubernet
 |---|---|---|
 | [LiteLLM](https://docs.litellm.ai/) | The LLM gateway: one OpenAI-compatible endpoint, per-team keys, budgets, rate limits, fallbacks, caching | `gateway` |
 | Postgres, [Valkey](https://valkey.io/) | The gateway's system of record (keys, teams, spend), and its shared counters and cache | `gateway` |
-| [Ollama](https://ollama.com/) with `qwen2.5:1.5b` | Self-hosted model serving, on CPU (vLLM on GPUs in production) | `models` |
+| [Ollama](https://ollama.com/) with `qwen2.5:1.5b` (or [your models](docs/configuration.md#models)) | Self-hosted model serving, on CPU (vLLM on GPUs in production) | `models` |
 | [Langfuse](https://langfuse.com/) | Tracing, prompt versions, datasets and scored experiments | `observability` |
 | [Prometheus](https://prometheus.io/) (optional) | The gateway's requests, spend and latency over time | `observability` |
 
@@ -105,7 +105,7 @@ A short tour:
 
 - [How it's built](docs/how-its-built.md): phase by phase, with real output and the lessons, from why the node overstates its size to why model servers scale on queue depth.
 - [Using the lab yourself](docs/using-the-lab.md): `chat`, `curl` and the OpenAI SDK against the gateway, and PromQL for its metrics.
-- [Configuration](docs/configuration.md): the lab home, `bonsai.toml` (domain and ports), and how the lab stays in its own cluster.
+- [Configuration](docs/configuration.md): the lab home, `bonsai.toml` (domain, ports, models), and how the lab stays in its own cluster.
 - [Memory budget](docs/memory.md): what each piece uses, idle and at peak.
 - [Troubleshooting](docs/troubleshooting.md): known symptoms, causes and fixes.
 - [Pinned versions](docs/pinned-versions.md): every chart, image and tool version.

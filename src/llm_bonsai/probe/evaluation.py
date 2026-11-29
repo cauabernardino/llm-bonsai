@@ -1,7 +1,7 @@
 """Score the support assistant over a small Langfuse dataset, as one experiment run per prompt version.
 
-Every answer is scored by a deterministic keyword check and, optionally, by chat-small
-acting as a judge. Run it once per prompt version and compare the runs in Langfuse.
+Every answer is scored by a deterministic keyword check and, optionally, by the default chat
+model group acting as a judge. Run it once per prompt version and compare the runs in Langfuse.
 """
 
 import re
@@ -20,7 +20,7 @@ from rich.text import Text
 
 from llm_bonsai import report
 from llm_bonsai.assistant import PROMPT_NAME, SupportAssistant, Variant, ensure_prompt
-from llm_bonsai.catalog import CHAT_SMALL, SUPPORT_BOT
+from llm_bonsai.catalog import SUPPORT_BOT, key_var
 from llm_bonsai.clients.langfuse import Langfuse
 from llm_bonsai.lab import Lab
 
@@ -90,8 +90,8 @@ def parse_rating(reply: str) -> int | None:
     return int(numbers[0]) if len(numbers) == 1 and numbers[0] in {"1", "2", "3", "4", "5"} else None
 
 
-def judge_with(client: openai.OpenAI) -> Callable[..., list[Evaluation]]:
-    """An evaluator that asks chat-small to rate an answer from 1 to 5.
+def judge_with(client: openai.OpenAI, model: str) -> Callable[..., list[Evaluation]]:
+    """An evaluator that asks `model` to rate an answer from 1 to 5.
 
     It records `judge-parsed` (1/0, with the raw reply as comment) for every item, and
     `judge` only when the reply parsed, so failures are counted rather than scored.
@@ -100,7 +100,7 @@ def judge_with(client: openai.OpenAI) -> Callable[..., list[Evaluation]]:
     def judge(*, input: Any, output: Any, expected_output: Any, metadata: Any, **kwargs: Any) -> list[Evaluation]:
         prompt = JUDGE_PROMPT.format(question=input["question"], reference=expected_output["answer"], answer=output)
         response = client.chat.completions.create(
-            model=CHAT_SMALL, messages=[{"role": "user", "content": prompt}], temperature=0, max_tokens=JUDGE_MAX_TOKENS
+            model=model, messages=[{"role": "user", "content": prompt}], temperature=0, max_tokens=JUDGE_MAX_TOKENS
         )
         reply = (response.choices[0].message.content or "").strip()
         rating = parse_rating(reply)
@@ -170,7 +170,8 @@ def one_line(text: str) -> str:
     return " ".join(text.split())
 
 
-def takeaways(rows: list[Row], total: int, judge: bool) -> list[str]:
+def takeaways(rows: list[Row], total: int, judge: str | None) -> list[str]:
+    """`judge` is the model group that judged, or None when the judge was off."""
     bullets: list[str] = []
     if len(rows) < total:
         bullets.append(f"{total - len(rows)} of {total} items failed (error or timeout) and have no scores.")
@@ -190,7 +191,7 @@ def takeaways(rows: list[Row], total: int, judge: bool) -> list[str]:
     failures = ""
     if unparsed:
         failures = f", and {plural(unparsed, 'parse failure')} (replies that weren't a single number 1–5)"
-    bullets.append(f"Judge (chat-small rating 1–5): mean {mean:.1f} over {plural(len(rated), 'answer')}{failures}.")
+    bullets.append(f"Judge ({judge} rating 1–5): mean {mean:.1f} over {plural(len(rated), 'answer')}{failures}.")
 
     calibration = (
         "A small judge is unreliable: before trusting any LLM judge, score a sample by hand and check the judge "
@@ -221,18 +222,20 @@ def takeaways(rows: list[Row], total: int, judge: bool) -> list[str]:
 
 def run(lab: Lab, variant: Variant, judge: bool) -> None:
     lab.gateway.require()
+    model = lab.config.default_chat
+    judge_model = model if judge else None
     sdk = lab.langfuse.sdk
     prompt = ensure_prompt(sdk, variant)
     dataset = ensure_dataset(sdk)
-    client = lab.gateway.client(lab.env.get(SUPPORT_BOT.env_var), timeout_s=60)
-    assistant = SupportAssistant(sdk, client, prompt)
+    client = lab.gateway.client(lab.env.get(key_var(SUPPORT_BOT)), timeout_s=60)
+    assistant = SupportAssistant(sdk, client, prompt, model)
     # Unique per run: runs with the same name on one dataset merge into one experiment. Our own id, kept in
     # the run's metadata, is how the next run of the other variant finds this one to compare against.
     run_name = f"{variant} v{prompt.version} ({datetime.now():%m-%d %H:%M:%S})"
     experiment_id = lf.Langfuse.create_trace_id()
     previous = latest_experiment(lab.langfuse, other_variant(variant))
     report.header(
-        f"{SUPPORT_BOT.alias} (long-lived key from `llm-bonsai setup teams`), for the app and the judge",
+        f"{SUPPORT_BOT} (long-lived key from `llm-bonsai setup teams`), for the app and the judge",
         f"the {len(dataset.items)} questions of dataset {DATASET}, with prompt {PROMPT_NAME} v{prompt.version} "
         f"(label {variant})",
     )
@@ -253,9 +256,9 @@ def run(lab: Lab, variant: Variant, judge: bool) -> None:
         name=f"{DATASET} eval",
         run_name=run_name,
         description=f"Prompt {PROMPT_NAME} v{prompt.version} ({variant}); keyword check"
-        + (" and chat-small judge" if judge else ""),
+        + (f" and {judge_model} judge" if judge_model else ""),
         task=task,
-        evaluators=[keyword_check, judge_with(client)] if judge else [keyword_check],
+        evaluators=[keyword_check, judge_with(client, judge_model)] if judge_model else [keyword_check],
         max_concurrency=1,
         experiment_id=experiment_id,
         metadata={"prompt": f"{PROMPT_NAME} v{prompt.version}", "variant": variant, "experiment_id": experiment_id},
@@ -288,7 +291,7 @@ def run(lab: Lab, variant: Variant, judge: bool) -> None:
         )
 
     report.summary(
-        *takeaways(rows, len(dataset.items), judge),
+        *takeaways(rows, len(dataset.items), judge_model),
         not_shown=None
         if previous
         else f"the comparison. Run `llm-bonsai probe eval --prompt {other_variant(variant)}` to get a run of the "

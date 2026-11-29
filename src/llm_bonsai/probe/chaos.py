@@ -108,7 +108,7 @@ NOT_SHOWN = (
 def run(lab: Lab) -> None:
     lab.gateway.require()
     report.header(
-        f"{SUPPORT_BOT.alias} (long-lived key from `llm-bonsai setup teams`)",
+        f"{SUPPORT_BOT} (long-lived key from `llm-bonsai setup teams`)",
         f"{load.PROMPT!r} ({CONCURRENCY} concurrent streams for {DURATION_S}s, max_tokens=32)",
     )
     report.note(f"A gateway pod gets deleted at t={KILL_AT_S}s, under load.")

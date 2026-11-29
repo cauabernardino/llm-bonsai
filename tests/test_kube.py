@@ -8,7 +8,7 @@ from llm_bonsai.catalog import LAB_NAMESPACES
 from llm_bonsai.clients.kube import Kube
 from llm_bonsai.config import CHECKOUT, INFRA, EnvFile, LabLocation, infra_file, lab_home
 from llm_bonsai.errors import LabError
-from llm_bonsai.lab_config import Access, LabConfig, Ports
+from llm_bonsai.lab_config import Access, LabConfig, ModelGroup, Ollama, Ports, Price
 from llm_bonsai.models import Chart
 from llm_bonsai.setup import infra
 from llm_bonsai.setup.credentials import GENERATORS
@@ -241,3 +241,34 @@ def test_a_partial_teardown_keeps_the_database_secrets(monkeypatch: pytest.Monke
     cluster = FakeCluster("litellm-db", "langfuse", failing=("langfuse",))
     installer(monkeypatch, cluster, EnvFile(tmp_path / ".env")).uninstall()
     assert cluster.secrets == {"litellm-db", "langfuse"}
+
+
+def test_ollama_pulls_each_declared_model_once_within_the_configured_memory() -> None:
+    config = LabConfig(
+        models=(
+            ModelGroup(name="chat", ollama="qwen2.5:7b", kind="chat"),
+            ModelGroup(name="chat-cheap", ollama="qwen2.5:7b", kind="chat", price=Price(input=0.00001)),
+            ModelGroup(name="embed", ollama="nomic-embed-text", kind="embed"),
+        ),
+        ollama=Ollama(memory_limit="6Gi"),
+    )
+    assert infra.ollama_values(config) == {
+        "ollama": {"models": {"pull": ["qwen2.5:7b", "nomic-embed-text"]}},
+        "resources": {"limits": {"memory": "6Gi"}},
+    }
+
+
+def test_the_gateway_gets_every_model_group_plus_chat_broken_falling_back_to_the_default() -> None:
+    proxy = infra.litellm_values(LabConfig())["gateway"]["config"]["proxy_config"]
+    by_name = {entry["model_name"]: entry for entry in proxy["model_list"]}
+    assert list(by_name) == ["chat-small", "embed", "chat-broken"]
+    assert by_name["chat-small"]["litellm_params"] == {
+        "model": "ollama_chat/qwen2.5:1.5b",
+        "api_base": "http://ollama.models.svc.cluster.local:11434",
+    }
+    assert by_name["chat-small"]["model_info"] == {"input_cost_per_token": 0.0001, "output_cost_per_token": 0.0002}
+    assert by_name["embed"]["litellm_params"]["model"] == "ollama/nomic-embed-text"
+    assert "model_info" not in by_name["embed"]
+    assert by_name["chat-broken"]["litellm_params"]["model"] == "ollama_chat/qwen2.5:1.5b"
+    assert by_name["chat-broken"]["litellm_params"]["num_retries"] == 0
+    assert proxy["router_settings"] == {"fallbacks": [{"chat-broken": ["chat-small"]}]}

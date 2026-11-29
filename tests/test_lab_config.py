@@ -26,6 +26,10 @@ def refusal(tmp_path: Path, text: str) -> str:
     return message
 
 
+CHAT = '[[models]]\nname = "chat"\nollama = "llama3.2:1b"\nkind = "chat"\n'
+EMBED = '[[models]]\nname = "vectors"\nollama = "all-minilm"\nkind = "embed"\n'
+
+
 def test_no_file_means_the_defaults(tmp_path: Path) -> None:
     config = lab_config.load(tmp_path)
     assert config == LabConfig() and config.path is None
@@ -51,7 +55,30 @@ def test_the_file_overrides_only_what_it_sets(tmp_path: Path) -> None:
     ("text", "complaint"),
     [
         ('version = 1\n[access]\ndomian = "x"\n', "unknown key access.domian"),
-        ("version = 1\nmodels = []\n", "unknown key models"),
+        ("version = 1\nmodles = []\n", "unknown key modles"),
+        ("version = 1\nmodels = []\n", 'needs at least one kind = "chat" and one kind = "embed"'),
+        ('version = 1\n[[models]]\nname = "x"\nollama = "a"\nkind = "chat"\n', 'one kind = "embed"'),
+        (f"version = 1\n{CHAT}{CHAT}{EMBED}", "each name must be unique, but chat repeats"),
+        (
+            'version = 1\n[[models]]\nname = "x"\nollama = "a"\nkind = "image"\n',
+            "models[0].kind should be 'chat' or 'embed'",
+        ),
+        ('version = 1\n[[models]]\nname = "x"\nkind = "chat"\n', "models[0].ollama is required"),
+        (
+            'version = 1\n[[models]]\nname = "x"\nollama = "a"\nkind = "chat"\nprize = 1\n',
+            "unknown key models[0].prize (expected one of: name, ollama, kind, price)",
+        ),
+        (
+            f'version = 1\n{EMBED}[[models]]\nname = "chat-broken"\nollama = "a"\nkind = "chat"\n',
+            "models[1].name is the probes' own",
+        ),
+        (
+            f'version = 1\n{EMBED}[[models]]\nname = "Big Model"\nollama = "a"\nkind = "chat"\n',
+            "models[1].name must be lowercase",
+        ),
+        (f"version = 1\n{CHAT}{EMBED}[[models.price]]\n", "models[1].price must be a table"),
+        ('version = 1\n[ollama]\nmemory_limit = "512Mi"\n', "at least 1Gi"),
+        ('version = 1\n[ollama]\nmemory_limit = "3G"\n', "a memory quantity such as 2560Mi"),
         (
             'version = 1\n[access.ports]\nlangfuse = "3000"\n',
             "access.ports.langfuse should be a valid integer, not '3000'",
@@ -107,7 +134,9 @@ def test_locations_read_like_the_file() -> None:
 
 
 def test_config_show_knows_which_step_applies_every_setting() -> None:
-    assert {key for key, _, _ in lab_config.settings(LabConfig())} == set(lab_config.APPLIED_BY)
+    steps = {key: lab_config.applied_by(key) for key, _, _ in lab_config.settings(LabConfig())}
+    assert steps["access.ports.langfuse"] == "setup langfuse, then ui" and steps["access.ports.gateway"] == "ui"
+    assert steps["models[1]"].startswith("setup ollama") and steps["ollama.memory_limit"] == "setup ollama"
 
 
 def test_only_the_addresses_port_forwards_listen_on_reach_the_lab() -> None:
@@ -124,3 +153,26 @@ def test_domains_the_lab_cant_be_reached_on_get_a_warning(monkeypatch: pytest.Mo
     assert lab_config.domain_warning("bonsai.test") is None
     assert "doesn't listen on" in (lab_config.domain_warning("lan.example") or "")
     assert "doesn't resolve" in (lab_config.domain_warning("nowhere.example") or "")
+
+
+def test_declared_models_replace_the_defaults_and_the_first_of_each_kind_is_the_default(tmp_path: Path) -> None:
+    config = load(
+        tmp_path, f'version = 1\n{EMBED}{CHAT}[[models]]\nname = "chat-big"\nollama = "qwen2.5:7b"\nkind = "chat"\n'
+    )
+    assert [group.name for group in config.models] == ["vectors", "chat", "chat-big"]
+    assert (config.default_chat, config.default_embed) == ("chat", "vectors")
+    payments, support = config.probe_teams
+    assert payments.models == ("chat", "chat-broken") and support.models == ("chat", "vectors")
+    assert "models" in config.set_in_file and "ollama.memory_limit" not in config.set_in_file
+
+
+def test_without_models_the_lab_keeps_its_two_defaults() -> None:
+    config = LabConfig()
+    assert (config.default_chat, config.default_embed) == ("chat-small", "embed")
+    assert config.models[0].price == lab_config.Price(input=0.0001, output=0.0002)
+
+
+def test_config_show_lists_one_row_per_model_group() -> None:
+    rows = {key: value for key, value, _ in lab_config.settings(LabConfig())}
+    assert rows["models[0]"] == "chat-small: chat, Ollama qwen2.5:1.5b, $0.0001/$0.0002 per token in/out"
+    assert rows["models[1]"] == "embed: embed, Ollama nomic-embed-text"

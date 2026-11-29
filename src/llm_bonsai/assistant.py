@@ -19,8 +19,6 @@ from langfuse.api import NotFoundError
 from langfuse.model import ChatMessageDict, ChatMessageWithPlaceholdersDict, ChatPromptClient
 from openai.types.chat import ChatCompletionMessageParam
 
-from llm_bonsai.catalog import CHAT_SMALL
-
 
 @dataclass(frozen=True)
 class Snippet:
@@ -164,10 +162,11 @@ class Answer:
 
 
 class SupportAssistant:
-    def __init__(self, sdk: lf.Langfuse, client: openai.OpenAI, prompt: ChatPromptClient) -> None:
+    def __init__(self, sdk: lf.Langfuse, client: openai.OpenAI, prompt: ChatPromptClient, model: str) -> None:
         self._sdk = sdk
         self._client = client
         self.prompt = prompt
+        self.model = model  # a gateway model group
 
     def answer(self, question: str) -> Answer:
         with self._sdk.start_as_current_observation(
@@ -182,14 +181,14 @@ class SupportAssistant:
                 name="answer",
                 as_type="generation",
                 input=messages,
-                model=CHAT_SMALL,
+                model=self.model,
                 model_parameters={"temperature": 0, "max_tokens": ANSWER_MAX_TOKENS},
                 prompt=self.prompt,  # links the prompt version to this generation
             ) as generation:
                 # No usage here: the gateway's generation, nested under this one, carries tokens and cost.
                 traceparent = f"00-{generation.trace_id}-{generation.id}-01"
                 response = self._client.chat.completions.create(
-                    model=CHAT_SMALL,
+                    model=self.model,
                     messages=messages,
                     extra_headers={"traceparent": traceparent},
                     temperature=0,

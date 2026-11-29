@@ -1,7 +1,7 @@
 """The cluster and everything installed into it, one method per step.
 
 Every step is idempotent (`helm upgrade --install`, `kubectl apply`), so any of them,
-or `install_all`, can be re-run to converge the cluster on what is in infra/.
+or `install_all`, can be re-run to converge the cluster on what is in infra/ and the lab config.
 """
 
 from collections.abc import Callable, Iterable
@@ -9,7 +9,15 @@ from functools import partial
 from typing import Any
 
 from llm_bonsai import report
-from llm_bonsai.catalog import GATEWAY_NAMESPACE, LAB_NAMESPACES, MODELS_NAMESPACE, OBSERVABILITY_NAMESPACE
+from llm_bonsai.catalog import (
+    BROKEN_URL,
+    CHAT_BROKEN,
+    GATEWAY_NAMESPACE,
+    LAB_NAMESPACES,
+    MODELS_NAMESPACE,
+    OBSERVABILITY_NAMESPACE,
+    OLLAMA_URL,
+)
 from llm_bonsai.clients.kube import Kube
 from llm_bonsai.clients.shell import run
 from llm_bonsai.config import EnvFile, infra_file
@@ -120,6 +128,45 @@ def foreign_namespaces(namespaces: Iterable[dict[str, Any]]) -> list[str]:
     ]
 
 
+def ollama_values(config: LabConfig) -> dict[str, Any]:
+    """What the lab config sets in the Ollama chart: the models to pull, and the memory to hold them."""
+    tags = list(dict.fromkeys(group.ollama for group in config.models))  # in order, each once
+    return {"ollama": {"models": {"pull": tags}}, "resources": {"limits": {"memory": config.ollama.memory_limit}}}
+
+
+def litellm_values(config: LabConfig) -> dict[str, Any]:
+    """What the lab config sets in the gateway: its model groups, plus chat-broken falling back to the
+    default chat one. Lists replace the chart's own, so these are the gateway's whole model list."""
+    model_list: list[dict[str, Any]] = []
+    for group in config.models:
+        provider = "ollama_chat" if group.kind == "chat" else "ollama"
+        entry: dict[str, Any] = {
+            "model_name": group.name,
+            "litellm_params": {"model": f"{provider}/{group.ollama}", "api_base": OLLAMA_URL},
+        }
+        if group.price:
+            entry["model_info"] = {
+                "input_cost_per_token": group.price.input,
+                "output_cost_per_token": group.price.output,
+            }
+        model_list.append(entry)
+    default_chat = config.first("chat")
+    # Points at nothing on purpose, to demonstrate fallbacks. Fail fast, no retries.
+    model_list.append(
+        {
+            "model_name": CHAT_BROKEN,
+            "litellm_params": {
+                "model": f"ollama_chat/{default_chat.ollama}",
+                "api_base": BROKEN_URL,
+                "timeout": 5,
+                "num_retries": 0,
+            },
+        }
+    )
+    proxy_config = {"model_list": model_list, "router_settings": {"fallbacks": [{CHAT_BROKEN: [default_chat.name]}]}}
+    return {"gateway": {"config": {"proxy_config": proxy_config}}}
+
+
 def langfuse_values(config: LabConfig) -> dict[str, Any]:
     """What the lab config sets in the Langfuse chart: the one URL its login works on."""
     return {"langfuse": {"nextauth": {"url": config.access.langfuse_url}}}
@@ -158,8 +205,8 @@ class Installer:
                 "`llm-bonsai teardown` first. `llm-bonsai setup secrets --force` writes new ones anyway."
             )
 
-    def install_ollama(self) -> None:
-        self._kube.helm_upgrade(OLLAMA)
+    def install_ollama(self, config: LabConfig) -> None:
+        self._kube.helm_upgrade(OLLAMA, overlay=ollama_values(config))
         self._kube.wait_ready(MODELS_NAMESPACE, timeout_s=900)
 
     def install_postgres(self) -> None:
@@ -190,13 +237,13 @@ class Installer:
         self._kube.apply_file("prometheus/prometheus.yaml")
         self._kube.rollout_status("deployment/prometheus", OBSERVABILITY_NAMESPACE, timeout_s=180)
 
-    def install_litellm(self, set_values: Iterable[str] = (), quiet: bool = False) -> None:
+    def install_litellm(self, config: LabConfig, set_values: Iterable[str] = (), quiet: bool = False) -> None:
         """Postgres must be up first: migrations run as a pre-install hook.
 
         `set_values` are one-off `helm --set` overrides on top of values.yaml; a later run
         without them puts the gateway back to normal.
         """
-        self._kube.helm_upgrade(LITELLM, set_values, quiet=quiet)
+        self._kube.helm_upgrade(LITELLM, set_values, overlay=litellm_values(config), quiet=quiet)
         self._kube.wait_ready(GATEWAY_NAMESPACE, quiet=quiet)
 
     def install_all(self, config: LabConfig) -> None:
@@ -204,13 +251,13 @@ class Installer:
         steps: list[tuple[str, Callable[[], None]]] = [
             ("namespaces", self.install_namespaces),
             ("secrets", self.install_secrets),
-            ("ollama", self.install_ollama),
+            ("ollama", partial(self.install_ollama, config)),
             ("postgres", self.install_postgres),
             ("valkey", self.install_valkey),
             ("cert-manager", self.install_cert_manager),
             ("clickhouse-operator", self.install_clickhouse_operator),
             ("langfuse", partial(self.install_langfuse, config)),
-            ("litellm", self.install_litellm),
+            ("litellm", partial(self.install_litellm, config)),
         ]
         for number, (name, step) in enumerate(steps, start=1):
             report.step(number, len(steps), name)

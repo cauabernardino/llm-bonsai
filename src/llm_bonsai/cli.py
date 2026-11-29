@@ -19,7 +19,7 @@ import typer
 from rich.text import Text
 
 from llm_bonsai import __version__, chat, lab_config, report
-from llm_bonsai.catalog import CHAT_SMALL, GATEWAY, LANGFUSE, PROMETHEUS
+from llm_bonsai.catalog import GATEWAY, LANGFUSE, MODELS_NAMESPACE, PROMETHEUS
 from llm_bonsai.clients.tunnels import PortForward, port_in_use
 from llm_bonsai.config import LabLocation
 from llm_bonsai.errors import LabError
@@ -152,7 +152,7 @@ def ui(ctx: typer.Context) -> None:
 
 
 config_app = typer.Typer(
-    help="The lab config, bonsai.toml in the lab home: its domain and ports.", no_args_is_help=True
+    help="The lab config, bonsai.toml in the lab home: domain, ports and models.", no_args_is_help=True
 )
 app.add_typer(config_app, name="config")
 
@@ -166,6 +166,25 @@ def config_init(ctx: typer.Context) -> None:
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     path.write_text(lab_config.STARTER)
     report.line(("wrote ", "bold green"), str(path), " — edit it, then `llm-bonsai config show`")
+
+
+def ollama_tags(ollama_list: str) -> set[str]:
+    """The model tags in `ollama list` output: its first column, after the header."""
+    return {line.split()[0] for line in ollama_list.splitlines()[1:] if line.strip()}
+
+
+def same_model(tag: str) -> str:
+    return tag if ":" in tag else f"{tag}:latest"  # `ollama list` always shows the tag
+
+
+def undeclared_downloads(lab: Lab) -> list[str]:
+    """Models Ollama keeps on disk that no model group uses any more; nothing if the lab can't be asked."""
+    try:
+        listed = lab.kube.kubectl("exec", "deploy/ollama", "--", "ollama", "list", namespace=MODELS_NAMESPACE)
+    except LabError:
+        return []
+    declared = {same_model(group.ollama) for group in lab.config.models}
+    return sorted(tag for tag in ollama_tags(listed) if same_model(tag) not in declared)
 
 
 @config_app.command("show")
@@ -196,8 +215,14 @@ def config_show(
     report.line(("Lab config ", "bold"), source)
     table = report.table("setting", "value", "from", "applied by")
     for key, value, set_in_file in lab_config.settings(config):
-        table.add_row(key, value, "file" if set_in_file else Text("default", style="dim"), lab_config.APPLIED_BY[key])
+        table.add_row(key, value, "file" if set_in_file else Text("default", style="dim"), lab_config.applied_by(key))
     report.show(table)
+    undeclared = undeclared_downloads(lab)
+    if undeclared:
+        report.note(
+            f"Ollama also has {', '.join(undeclared)} on disk, from model groups no longer declared. "
+            "They stay until `llm-bonsai teardown`."
+        )
     warning = lab_config.domain_warning(config.access.domain)
     if warning:
         report.line(("warning: ", "bold yellow"), warning)
@@ -206,7 +231,9 @@ def config_show(
 @app.command("chat")
 def chat_command(
     ctx: typer.Context,
-    model: Annotated[str, typer.Option(help="Gateway model group to talk to.")] = CHAT_SMALL,
+    model: Annotated[
+        str | None, typer.Option(help="Gateway model group to talk to; default: the lab config's default chat one.")
+    ] = None,
     system: Annotated[str | None, typer.Option(help="A system prompt for the whole conversation.")] = None,
 ) -> None:
     """Chat with a model through the gateway, streamed; the conversation is one Langfuse session."""

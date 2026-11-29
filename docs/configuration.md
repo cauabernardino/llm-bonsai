@@ -1,6 +1,6 @@
 # Configuration
 
-Everything works without configuration. This page covers where the lab keeps its files, how to change its domain and ports, and how it stays out of your other clusters.
+Everything works without configuration. This page covers where the lab keeps its files, how to change its domain, ports and models, and how it stays out of your other clusters.
 
 ## Lab home
 
@@ -26,9 +26,11 @@ llm-bonsai config init    # writes bonsai.toml in the lab home; never overwrites
 llm-bonsai config show    # each setting, whether the file sets it, and which step applies a change
 ```
 
-```toml
-version = 1                 # the file's schema version
+The file starts with `version = 1`, its schema version. Then come its tables, each optional.
 
+### Access
+
+```toml
 [access]
 domain = "localhost"        # the host name the web pages are reached on
 
@@ -40,6 +42,35 @@ prometheus = 9090
 
 - **The domain must resolve to this machine.** `ui` forwards ports on loopback only, so use `localhost`, a `*.localhost` name (browsers resolve those themselves), or a name mapped to `127.0.0.1` in `/etc/hosts`. `config show` and `ui` warn when it points elsewhere. Reaching the lab from other machines is planned separately ([ADR 0001](adr/0001-local-first-network-later.md)).
 - **Langfuse only accepts logins on the URL it was installed with.** After changing the domain or Langfuse's port, run `llm-bonsai setup langfuse`. `ui` warns until you do.
+### Models
+
+The gateway's model groups, all served by the lab's Ollama. Declaring `[[models]]` replaces the defaults as a whole:
+
+```toml
+[[models]]
+name = "chat-small"               # what clients ask the gateway for
+ollama = "qwen2.5:1.5b"           # any tag from https://ollama.com/library
+kind = "chat"                     # or "embed"
+price = { input = 0.0001, output = 0.0002 }   # optional, made-up $ per token
+
+[[models]]
+name = "embed"
+ollama = "nomic-embed-text"
+kind = "embed"
+
+[ollama]
+memory_limit = "2560Mi"           # room for the loaded models plus a KV cache per parallel request
+```
+
+- **The first chat group and the first embed group are the defaults.** The probes, `chat` and the eval judge use them, and so do the probe teams' keys, so the list needs at least one of each.
+- **`chat-broken` is always there.** The probes add it: it points at a host that doesn't exist and falls back to the default chat group. It's not a name you can use.
+- **Prices are made up on purpose.** Local models cost nothing, and without a price per token no budget could ever run out.
+- **A bigger model needs more memory.** Raise `memory_limit` with it, and keep the cluster's 14 GiB in mind ([memory budget](memory.md)).
+- **After a change,** run `setup ollama` (pulls new models), `setup litellm` (the gateway's list), then `setup teams` (the probe teams' keys follow the defaults). A model you remove stays on Ollama's disk until `teardown`; `config show` lists those.
+- **Pulling takes Ollama offline.** The chart replaces the pod and pulls every model before the new one turns Ready, so no model group answers until the download finishes. `setup ollama` gives up after Kubernetes' 10-minute progress deadline; a big model on a slow link may need a second run, which picks up where the download stopped.
+
+### Strict, and versioned
+
 - **Reading is strict.** An unknown key or a wrong type is an error naming the file and the key, so a typo never silently falls back to a default.
 - **Files keep working across versions.** A file written for an older llm-bonsai is upgraded in memory, and `config show --format toml` prints it in the current version for you to save. A file from a newer llm-bonsai is refused.
 

@@ -67,38 +67,17 @@ gateway:
 
   config:
     proxy_config:
-      model_list:
-        - model_name: chat-small
-          litellm_params:
-            model: ollama_chat/qwen2.5:1.5b
-            api_base: http://ollama.models.svc.cluster.local:11434
-          # Fake prices: local models cost $0, so budgets could never be hit otherwise.
-          model_info:
-            input_cost_per_token: 0.0001
-            output_cost_per_token: 0.0002
-
-        # Points at nothing on purpose, to demonstrate fallbacks. Fail fast, no retries.
-        - model_name: chat-broken
-          litellm_params:
-            model: ollama_chat/qwen2.5:1.5b
-            api_base: http://does-not-exist.models.svc.cluster.local:1234
-            timeout: 5
-            num_retries: 0
-
-        - model_name: embed
-          litellm_params:
-            model: ollama/nomic-embed-text
-            api_base: http://ollama.models.svc.cluster.local:11434
-
-        # A cloud model would only ever be added like this, reading its key from env:
-        # - model_name: chat-cloud
-        #   litellm_params:
-        #     model: bedrock/anthropic.claude-sonnet-...
-        #     aws_region_name: os.environ/AWS_REGION
+      # model_list and router_settings.fallbacks are generated from the lab config's [[models]] by
+      # `llm-bonsai setup litellm` (setup/infra.py litellm_values): each model group, plus chat-broken,
+      # which points at nothing and falls back to the default chat group.
+      #
+      # A cloud model would only ever be added like this, reading its key from env:
+      # - model_name: chat-cloud
+      #   litellm_params:
+      #     model: bedrock/anthropic.claude-sonnet-...
+      #     aws_region_name: os.environ/AWS_REGION
 
       router_settings:
-        fallbacks:
-          - chat-broken: [chat-small]
         # Upper bound per LLM call. A 1.5B model on CPU answers well within this,
         # but queued requests under load can take a while.
         timeout: 120

@@ -117,3 +117,13 @@ def test_a_broken_config_doesnt_block_commands_that_dont_need_it(
     again = CliRunner().invoke(app, ["config", "init"])
     assert isinstance(again.exception, LabError) and "already exists" in str(again.exception)
     assert CliRunner().invoke(app, ["teardown"], input="n\n").output.startswith("Delete the lab")
+
+
+def test_config_show_finds_downloads_no_model_group_uses() -> None:
+    listed = """NAME                       ID              SIZE      MODIFIED
+qwen2.5:1.5b               65ec06548149    986 MB    2 days ago
+nomic-embed-text:latest    0a109f422b47    274 MB    2 days ago
+qwen2.5:0.5b               a8b0c5157701    397 MB    3 days ago
+"""
+    assert cli.ollama_tags(listed) == {"qwen2.5:1.5b", "nomic-embed-text:latest", "qwen2.5:0.5b"}
+    assert cli.same_model("nomic-embed-text") == cli.same_model("nomic-embed-text:latest")

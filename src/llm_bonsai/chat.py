@@ -23,7 +23,7 @@ from openai.types.chat import (
 from rich.text import Text
 
 from llm_bonsai import report
-from llm_bonsai.catalog import SUPPORT_BOT
+from llm_bonsai.catalog import SUPPORT_BOT, key_var
 from llm_bonsai.clients.langfuse import run_id
 from llm_bonsai.lab import Lab
 
@@ -199,14 +199,15 @@ def stats(reply: Reply) -> str:
     return " · ".join(details)
 
 
-def run(lab: Lab, model: str, system: str | None) -> None:
+def run(lab: Lab, model: str | None, system: str | None) -> None:
     lab.gateway.require()
-    client = lab.gateway.client(lab.env.get(SUPPORT_BOT.env_var), timeout_s=120)
+    model = model or lab.config.default_chat
+    client = lab.gateway.client(lab.env.get(key_var(SUPPORT_BOT)), timeout_s=120)
     conversation = Conversation(system)
     keyboard = Keyboard()
     session = run_id("chat")
     report.pairs(
-        ("Model", f"{model}, through the gateway as {SUPPORT_BOT.alias}"),
+        ("Model", f"{model}, through the gateway as {SUPPORT_BOT}"),
         ("Session", f"{lab.langfuse.session_url(session)} (`llm-bonsai ui` first)"),
         ("Commands", "/reset, /exit, /help"),
         label_style="bold cyan",

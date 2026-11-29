@@ -8,13 +8,15 @@ import httpx
 import pytest
 from pydantic import ValidationError
 
-from llm_bonsai.catalog import TEAMS
 from llm_bonsai.clients.gateway import GatewayAdmin
 from llm_bonsai.config import EnvFile
 from llm_bonsai.errors import LabError
+from llm_bonsai.lab_config import LabConfig
 from llm_bonsai.models import GatewayPod, Observation
 from llm_bonsai.setup.prometheus import SCRAPE_KEY_ENV, SCRAPE_LIMITS, ensure_scrape_key
 from llm_bonsai.setup.teams import ensure_teams
+
+TEAMS = LabConfig().probe_teams
 
 
 class FakeLiteLLM:
@@ -90,7 +92,7 @@ def test_keys_never_go_in_the_url() -> None:
 def test_ensure_teams_creates_teams_and_saves_new_keys(tmp_path: Path) -> None:
     fake, env = FakeLiteLLM({}), EnvFile(tmp_path / ".env")
 
-    ensure_teams(fake.admin(), env)
+    ensure_teams(fake.admin(), env, TEAMS)
 
     assert set(fake.teams) == {team.alias for team in TEAMS}
     for team in TEAMS:
@@ -104,11 +106,13 @@ def test_ensure_teams_keeps_a_valid_key_and_updates_its_limits(tmp_path: Path) -
     env.set(team.env_var, "sk-existing")
     fake = FakeLiteLLM({t.alias: f"id-{t.alias}" for t in TEAMS}, valid_keys=("sk-existing",))
 
-    ensure_teams(fake.admin(), env)
+    ensure_teams(fake.admin(), env, TEAMS)
 
     assert env.get(team.env_var) == "sk-existing"
     assert ("/key/update", {"key": "sk-existing", **team.key_limits()}) in fake.calls
     assert "/team/new" not in fake.paths()
+    # The team's own model list too: the gateway refuses a model the team lacks, whatever the key allows.
+    assert ("/team/update", {"team_id": f"id-{team.alias}", "models": list(team.models)}) in fake.calls
 
 
 def test_scrape_key_belongs_to_a_read_only_admin_and_only_reaches_metrics(tmp_path: Path) -> None:

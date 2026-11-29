@@ -18,7 +18,7 @@ from typing import Any
 import httpx
 
 from llm_bonsai import report
-from llm_bonsai.catalog import CHAT_SMALL, SUPPORT_BOT
+from llm_bonsai.catalog import SUPPORT_BOT, key_var
 from llm_bonsai.lab import Lab
 from llm_bonsai.models import Attempt
 
@@ -30,7 +30,7 @@ ERROR_BACKOFF_S = 0.25
 class LoadGenerator:
     """Closed-loop streaming traffic to one model with one key."""
 
-    def __init__(self, base_url: str, key: str, model: str = CHAT_SMALL, max_tokens: int = 64) -> None:
+    def __init__(self, base_url: str, key: str, model: str, max_tokens: int = 64) -> None:
         self.base_url = base_url
         self.model = model
         self.max_tokens = max_tokens
@@ -85,8 +85,10 @@ class LoadGenerator:
         return ttft, None
 
 
-def support_bot_load(lab: Lab, model: str = CHAT_SMALL, max_tokens: int = 64) -> LoadGenerator:
-    return LoadGenerator(lab.gateway.base_url, lab.env.get(SUPPORT_BOT.env_var), model, max_tokens)
+def support_bot_load(lab: Lab, model: str | None = None, max_tokens: int = 64) -> LoadGenerator:
+    """Traffic as support-bot, to `model` or the default chat model group."""
+    key = lab.env.get(key_var(SUPPORT_BOT))
+    return LoadGenerator(lab.gateway.base_url, key, model or lab.config.default_chat, max_tokens)
 
 
 def percentile(values: Sequence[float], pct: int) -> float | None:
@@ -152,15 +154,17 @@ def row(level: Level) -> list[str]:
 
 
 LEGEND = "lat = time to the full answer, ttft = time to first token; p50 = median, p95 = 95th percentile"
-SERVER_NAME = {CHAT_SMALL: "Ollama"}  # anything else is described generically
 
 
-def takeaways(levels: list[Level], model: str) -> list[str]:
-    """What the sweep showed. Assumes every level has successful requests, so its percentiles are set."""
-    server = SERVER_NAME.get(model, "the model server")
+def takeaways(levels: list[Level], ollama: bool) -> list[str]:
+    """What the sweep showed. Assumes every level has successful requests, so its percentiles are set.
+
+    `ollama` says whether the model group is served by the lab's Ollama, whose parallelism is known.
+    """
+    server = "Ollama" if ollama else "the model server"
     by_concurrency = {level.concurrency: level for level in levels}
     bullets: list[str] = []
-    if model == CHAT_SMALL and 1 in by_concurrency and 2 in by_concurrency:
+    if ollama and 1 in by_concurrency and 2 in by_concurrency:
         one, two = by_concurrency[1], by_concurrency[2]
         assert one.ttft50 is not None and two.ttft50 is not None and one.p50 is not None and two.p50 is not None
         if two.ttft50 <= max(2 * one.ttft50, 0.5):
@@ -198,11 +202,12 @@ def takeaways(levels: list[Level], model: str) -> list[str]:
     return bullets
 
 
-def run(lab: Lab, levels: list[int], duration: float, model: str, max_tokens: int) -> None:
+def run(lab: Lab, levels: list[int], duration: float, model: str | None, max_tokens: int) -> None:
     lab.gateway.require()
+    model = model or lab.config.default_chat
     generator = support_bot_load(lab, model, max_tokens)
     report.header(
-        f"{SUPPORT_BOT.alias} (long-lived key from `llm-bonsai setup teams`)",
+        f"{SUPPORT_BOT} (long-lived key from `llm-bonsai setup teams`)",
         f"{PROMPT!r} (every request, streamed, max_tokens={max_tokens})",
     )
     results_table = report.table(
@@ -224,7 +229,7 @@ def run(lab: Lab, levels: list[int], duration: float, model: str, max_tokens: in
     if any(level.ok < 20 for level in measured):
         report.note("p95 over fewer than 20 requests is close to the slowest one; use --duration for more.")
     report.summary(
-        *takeaways(measured, model),
+        *takeaways(measured, ollama=model in {group.name for group in lab.config.models}),
         not_shown="how CPU-based autoscaling misreads this. Once the server is saturated, its CPU looks "
         "the same at 2 or 8 requests, which is why serving stacks scale on queue depth instead "
         "(e.g. vLLM's num_requests_waiting). Also, this is closed-loop load (each worker waits for "

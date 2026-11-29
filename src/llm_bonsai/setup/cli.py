@@ -44,8 +44,9 @@ def secrets(
 
 @app.command("ollama")
 def ollama(ctx: typer.Context) -> None:
-    """Install Ollama and pull qwen2.5:1.5b and nomic-embed-text (first run: a few minutes)."""
-    Lab.of(ctx).installer.install_ollama()
+    """Install Ollama and pull the lab config's models (first run: a few minutes)."""
+    lab = Lab.of(ctx)
+    lab.installer.install_ollama(lab.config)
 
 
 @app.command("postgres")
@@ -88,7 +89,8 @@ def litellm(
     ] = None,
 ) -> None:
     """Install the LiteLLM gateway (needs Postgres and Valkey). Re-run without --set to undo overrides."""
-    Lab.of(ctx).installer.install_litellm(set_values or [])
+    lab = Lab.of(ctx)
+    lab.installer.install_litellm(lab.config, set_values or [])
 
 
 @app.command("all")
@@ -100,10 +102,10 @@ def all_steps(ctx: typer.Context) -> None:
 
 @app.command("teams")
 def teams_command(ctx: typer.Context) -> None:
-    """Create the demo teams and one virtual key each; saves the keys to .env. Safe to re-run."""
+    """Create the probe teams and one virtual key each; saves the keys to .env. Safe to re-run."""
     lab = Lab.of(ctx)
     with lab.gateway.admin() as admin:
-        teams.ensure_teams(admin, lab.env)
+        teams.ensure_teams(admin, lab.env, lab.config.probe_teams)
 
 
 @app.command("prometheus")
