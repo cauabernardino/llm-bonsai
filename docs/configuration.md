@@ -1,13 +1,14 @@
 # Configuration
 
-Everything works without configuration. This page covers where the lab keeps its files, how to change its domain, ports, models and teams, and how it stays out of your other clusters.
+Everything works without configuration. This page covers where the lab keeps its files, how to change its domain, ports, models and teams, and how it stays out of your other clusters. Eval suites live in the lab home too, and have [their own page](using-the-lab.md#eval-suites).
 
 ## Lab home
 
 The CLI ships its Helm values and manifests inside the package, so an installed `llm-bonsai` needs no checkout. Two files live outside it, in the **lab home**:
 
 - `.env`: the lab's credentials, random dev values written once by `setup secrets` and kept on re-runs (`.env.example` lists them);
-- `bonsai.toml`: your [lab config](#the-lab-config), if you write one.
+- `bonsai.toml`: your [lab config](#the-lab-config), if you write one;
+- `evals/`: your [eval suites](using-the-lab.md#eval-suites), one `.toml` file each, once `eval init` writes the first.
 
 The lab home is the first of:
 
@@ -42,6 +43,7 @@ prometheus = 9090
 
 - **The domain must resolve to this machine.** `ui` forwards ports on loopback only, so use `localhost`, a `*.localhost` name (browsers resolve those themselves), or a name mapped to `127.0.0.1` in `/etc/hosts`. `config show` and `ui` warn when it points elsewhere. Reaching the lab from other machines is planned separately ([ADR 0001](adr/0001-local-first-network-later.md)).
 - **Langfuse only accepts logins on the URL it was installed with.** After changing the domain or Langfuse's port, run `llm-bonsai setup langfuse`. `ui` warns until you do.
+
 ### Models
 
 The gateway's model groups, all served by the lab's Ollama. Declaring `[[models]]` replaces the defaults as a whole:
