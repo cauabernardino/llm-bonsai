@@ -3,6 +3,7 @@ from typing import Annotated
 import typer
 
 from llm_bonsai import report
+from llm_bonsai.catalog import probe_teams
 from llm_bonsai.lab import Lab
 from llm_bonsai.setup import infra, preflight, prometheus, teams
 
@@ -105,7 +106,7 @@ def teams_command(ctx: typer.Context) -> None:
     """Create the probe teams and one virtual key each; saves the keys to .env. Safe to re-run."""
     lab = Lab.of(ctx)
     with lab.gateway.admin() as admin:
-        teams.ensure_teams(admin, lab.env, lab.config.probe_teams)
+        teams.ensure_teams(admin, lab.env, probe_teams(lab.config.default_chat, lab.config.default_embed))
 
 
 @app.command("prometheus")

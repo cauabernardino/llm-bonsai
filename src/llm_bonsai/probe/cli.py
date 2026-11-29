@@ -28,7 +28,7 @@ def fallback_command(ctx: typer.Context) -> None:
 
 @app.command("limits")
 def limits_command(ctx: typer.Context) -> None:
-    """Hit a 3 requests/minute limit, then spend through a $0.05 budget (~1.5 min: waits out the window)."""
+    """Hit a 3 requests/minute limit, then spend through a small budget (~1.5 min: waits out the window)."""
     limits.run(Lab.of(ctx))
 
 
@@ -75,7 +75,7 @@ def load_command(
     duration: Annotated[float, typer.Option(min=1, help="Seconds per concurrency level.")] = 20,
     model: Annotated[
         str | None,
-        typer.Option(help="Gateway model group to send traffic to; default: the lab config's default chat one."),
+        typer.Option(help="Gateway model group to send traffic to (default: the default chat model group)."),
     ] = None,
     max_tokens: Annotated[int, typer.Option(min=1, help="Cap on generated tokens per request.")] = 64,
 ) -> None:

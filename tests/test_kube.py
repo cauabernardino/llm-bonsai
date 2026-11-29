@@ -272,3 +272,17 @@ def test_the_gateway_gets_every_model_group_plus_chat_broken_falling_back_to_the
     assert by_name["chat-broken"]["litellm_params"]["model"] == "ollama_chat/qwen2.5:1.5b"
     assert by_name["chat-broken"]["litellm_params"]["num_retries"] == 0
     assert proxy["router_settings"] == {"fallbacks": [{"chat-broken": ["chat-small"]}]}
+
+
+def test_the_gateway_follows_a_config_without_prices_and_with_embeddings_first() -> None:
+    config = LabConfig(
+        models=(
+            ModelGroup(name="vectors", ollama="all-minilm", kind="embed"),
+            ModelGroup(name="chat", ollama="llama3.2:1b", kind="chat"),
+        )
+    )
+    proxy = infra.litellm_values(config)["gateway"]["config"]["proxy_config"]
+    assert [entry["model_name"] for entry in proxy["model_list"]] == ["vectors", "chat", "chat-broken"]
+    assert all("model_info" not in entry for entry in proxy["model_list"])
+    assert proxy["model_list"][2]["litellm_params"]["model"] == "ollama_chat/llama3.2:1b"
+    assert proxy["router_settings"] == {"fallbacks": [{"chat-broken": ["chat"]}]}

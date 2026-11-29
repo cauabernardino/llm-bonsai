@@ -19,9 +19,8 @@ from typing import Annotated, Any, Literal, Self, cast, get_args
 from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, Field, ValidationError, model_validator
 
 from llm_bonsai import report
-from llm_bonsai.catalog import CHAT_BROKEN, probe_teams
+from llm_bonsai.catalog import CHAT_BROKEN
 from llm_bonsai.errors import LabError
-from llm_bonsai.models import Team
 
 FILE_NAME = "bonsai.toml"
 VERSION = 1
@@ -92,9 +91,10 @@ class Access(Table):
         return self.url(self.ports.langfuse)
 
 
-# A model group name clients ask for, and an Ollama model tag such as qwen2.5:1.5b or library/llama3.2:1b.
-GROUP_NAME = re.compile(r"[a-z0-9][a-z0-9.-]*")
-OLLAMA_TAG = re.compile(r"[a-z0-9][a-z0-9._/-]*(:[a-z0-9._-]+)?")
+# A model group name clients ask for, and an Ollama model tag such as qwen2.5:1.5b-instruct-q4_K_M
+# or hf.co/user/repo:Q4_K_M.
+GROUP_NAME = re.compile(r"[a-z0-9]([a-z0-9.-]{0,61}[a-z0-9])?")
+OLLAMA_TAG = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]*(:[A-Za-z0-9._-]+)?")
 # A Kubernetes memory quantity in binary units, the ones the lab's limits use.
 MEMORY = re.compile(r"[1-9][0-9]*(Ki|Mi|Gi)")
 
@@ -106,6 +106,13 @@ def matching(pattern: re.Pattern[str], described: str) -> AfterValidator:
         return value
 
     return AfterValidator(check)
+
+
+def without_library(tag: str) -> str:
+    # `ollama list` drops the default namespace, so a declared library/x would never match its download.
+    if tag.startswith("library/"):
+        raise ValueError(f"should leave out the default namespace: {tag.removeprefix('library/')!r}")
+    return tag
 
 
 def group_name(name: str) -> str:
@@ -123,9 +130,13 @@ class Price(Table):
 
 class ModelGroup(Table):
     name: Annotated[
-        str, matching(GROUP_NAME, "lowercase letters, digits, dots and hyphens"), AfterValidator(group_name)
+        str,
+        matching(GROUP_NAME, "up to 63 lowercase letters, digits, dots and inner hyphens"),
+        AfterValidator(group_name),
     ]
-    ollama: Annotated[str, matching(OLLAMA_TAG, "an Ollama model tag such as qwen2.5:1.5b")]
+    ollama: Annotated[
+        str, matching(OLLAMA_TAG, "an Ollama model tag such as qwen2.5:1.5b"), AfterValidator(without_library)
+    ]
     kind: Literal["chat", "embed"]
     price: Price | None = None
 
@@ -184,10 +195,6 @@ class Settings(Table):
     def default_embed(self) -> str:
         return self.first("embed").name
 
-    @property
-    def probe_teams(self) -> tuple[Team, Team]:
-        return probe_teams(self.default_chat, self.default_embed)
-
 
 class Document(Settings):
     """What bonsai.toml holds, in the current schema version."""
@@ -219,7 +226,9 @@ APPLIED_BY = {
 
 
 def applied_by(key: str) -> str:
-    prefix = max((p for p in APPLIED_BY if key == p or key.startswith((f"{p}.", f"{p}["))), key=len)
+    prefix = max((p for p in APPLIED_BY if key == p or key.startswith((f"{p}.", f"{p}["))), key=len, default=None)
+    if prefix is None:
+        raise LookupError(f"no setup step for {key}; add it to APPLIED_BY")
     return APPLIED_BY[prefix]
 
 
@@ -275,6 +284,8 @@ def problem(path: Path, error: ValidationError) -> LabError:
         return LabError(f"{path}: unknown key {key} (expected one of: {expected})")
     if first["type"] == "model_type":
         return LabError(f"{path}: {key} must be a table, not {first['input']!r}")
+    if first["type"] == "tuple_type":
+        return LabError(f"{path}: {key} must be an array of tables, written [[{key}]]")
     if first["type"] == "missing":
         return LabError(f"{path}: {key} is required")
     # "Value error, must be …" from our own validators, "Input should be a valid integer" from pydantic's.

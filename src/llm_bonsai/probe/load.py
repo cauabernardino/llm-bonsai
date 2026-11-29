@@ -85,10 +85,8 @@ class LoadGenerator:
         return ttft, None
 
 
-def support_bot_load(lab: Lab, model: str | None = None, max_tokens: int = 64) -> LoadGenerator:
-    """Traffic as support-bot, to `model` or the default chat model group."""
-    key = lab.env.get(key_var(SUPPORT_BOT))
-    return LoadGenerator(lab.gateway.base_url, key, model or lab.config.default_chat, max_tokens)
+def support_bot_load(lab: Lab, model: str, max_tokens: int = 64) -> LoadGenerator:
+    return LoadGenerator(lab.gateway.base_url, lab.env.get(key_var(SUPPORT_BOT)), model, max_tokens)
 
 
 def percentile(values: Sequence[float], pct: int) -> float | None:

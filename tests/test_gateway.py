@@ -8,6 +8,7 @@ import httpx
 import pytest
 from pydantic import ValidationError
 
+from llm_bonsai.catalog import probe_teams
 from llm_bonsai.clients.gateway import GatewayAdmin
 from llm_bonsai.config import EnvFile
 from llm_bonsai.errors import LabError
@@ -16,7 +17,7 @@ from llm_bonsai.models import GatewayPod, Observation
 from llm_bonsai.setup.prometheus import SCRAPE_KEY_ENV, SCRAPE_LIMITS, ensure_scrape_key
 from llm_bonsai.setup.teams import ensure_teams
 
-TEAMS = LabConfig().probe_teams
+TEAMS = probe_teams(LabConfig().default_chat, LabConfig().default_embed)
 
 
 class FakeLiteLLM:

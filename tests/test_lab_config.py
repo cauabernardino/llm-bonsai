@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 from typing import Any
 
@@ -5,6 +6,7 @@ import pytest
 import tomli_w
 
 from llm_bonsai import lab_config
+from llm_bonsai.config import infra_file
 from llm_bonsai.errors import LabError
 from llm_bonsai.lab_config import Access, LabConfig, Ports
 
@@ -74,10 +76,19 @@ def test_the_file_overrides_only_what_it_sets(tmp_path: Path) -> None:
         ),
         (
             f'version = 1\n{EMBED}[[models]]\nname = "Big Model"\nollama = "a"\nkind = "chat"\n',
-            "models[1].name must be lowercase",
+            "models[1].name must be up to 63 lowercase",
         ),
         (f"version = 1\n{CHAT}{EMBED}[[models.price]]\n", "models[1].price must be a table"),
         ('version = 1\n[ollama]\nmemory_limit = "512Mi"\n', "at least 1Gi"),
+        (
+            'version = 1\n[[models]]\nname = "x"\nollama = "library/llama3.2:1b"\nkind = "chat"\n',
+            "leave out the default namespace: 'llama3.2:1b'",
+        ),
+        ('version = 1\n[models]\nname = "x"\n', "models must be an array of tables, written [[models]]"),
+        (
+            f'version = 1\n{EMBED}[[models]]\nname = "chat-"\nollama = "a"\nkind = "chat"\n',
+            "models[1].name must be up to 63",
+        ),
         ('version = 1\n[ollama]\nmemory_limit = "3G"\n', "a memory quantity such as 2560Mi"),
         (
             'version = 1\n[access.ports]\nlangfuse = "3000"\n',
@@ -161,8 +172,6 @@ def test_declared_models_replace_the_defaults_and_the_first_of_each_kind_is_the_
     )
     assert [group.name for group in config.models] == ["vectors", "chat", "chat-big"]
     assert (config.default_chat, config.default_embed) == ("chat", "vectors")
-    payments, support = config.probe_teams
-    assert payments.models == ("chat", "chat-broken") and support.models == ("chat", "vectors")
     assert "models" in config.set_in_file and "ollama.memory_limit" not in config.set_in_file
 
 
@@ -176,3 +185,22 @@ def test_config_show_lists_one_row_per_model_group() -> None:
     rows = {key: value for key, value, _ in lab_config.settings(LabConfig())}
     assert rows["models[0]"] == "chat-small: chat, Ollama qwen2.5:1.5b, $0.0001/$0.0002 per token in/out"
     assert rows["models[1]"] == "embed: embed, Ollama nomic-embed-text"
+
+
+@pytest.mark.parametrize(
+    "tag",
+    ["qwen2.5:1.5b", "llama3.2", "qwen2.5:1.5b-instruct-q4_K_M", "hf.co/bartowski/Llama-3.2-1B-Instruct-GGUF:Q4_K_M"],
+)
+def test_real_ollama_tags_are_accepted(tmp_path: Path, tag: str) -> None:
+    config = load(tmp_path, f'version = 1\n{EMBED}[[models]]\nname = "chat"\nollama = "{tag}"\nkind = "chat"\n')
+    assert config.first("chat").ollama == tag
+
+
+def test_the_memory_floor_is_ollamas_request() -> None:
+    values = infra_file("ollama/values.yaml").read_text()
+    assert re.search(r"^  requests:\n    cpu: \S+\n    memory: 1Gi$", values, re.MULTILINE)
+
+
+def test_every_setting_needs_a_setup_step() -> None:
+    with pytest.raises(LookupError, match="add it to APPLIED_BY"):
+        lab_config.applied_by("teams[0]")

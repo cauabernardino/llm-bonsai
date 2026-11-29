@@ -180,7 +180,10 @@ def same_model(tag: str) -> str:
 def undeclared_downloads(lab: Lab) -> list[str]:
     """Models Ollama keeps on disk that no model group uses any more; nothing if the lab can't be asked."""
     try:
-        listed = lab.kube.kubectl("exec", "deploy/ollama", "--", "ollama", "list", namespace=MODELS_NAMESPACE)
+        # A short timeout: `config show` is mostly about the file, and the cluster may be stopped.
+        listed = lab.kube.kubectl(
+            "--request-timeout=5s", "exec", "deploy/ollama", "--", "ollama", "list", namespace=MODELS_NAMESPACE
+        )
     except LabError:
         return []
     declared = {same_model(group.ollama) for group in lab.config.models}
@@ -232,7 +235,7 @@ def config_show(
 def chat_command(
     ctx: typer.Context,
     model: Annotated[
-        str | None, typer.Option(help="Gateway model group to talk to; default: the lab config's default chat one.")
+        str | None, typer.Option(help="Gateway model group to talk to (default: the default chat model group).")
     ] = None,
     system: Annotated[str | None, typer.Option(help="A system prompt for the whole conversation.")] = None,
 ) -> None:

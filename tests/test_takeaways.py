@@ -4,6 +4,7 @@ from collections import Counter
 from datetime import UTC, datetime
 from typing import Any
 
+from llm_bonsai.lab_config import Price
 from llm_bonsai.models import Attempt, Observation
 from llm_bonsai.probe import app, cache, chaos, evaluation, fallback, limits, load, replicas
 from llm_bonsai.probe.load import Level
@@ -239,3 +240,9 @@ def test_load_says_requests_slowed_down_only_when_they_did() -> None:
     assert "took about as long (p50 4.9s → 4.9s)" in same[0]
     slower = load.takeaways([level(1, 0.33, 3.0, 0.1), level(2, 0.47, 4.3, 0.2)], ollama=True)
     assert "got slower (p50 3.0s → 4.3s)" in slower[0]
+
+
+def test_the_limits_budget_follows_the_default_chat_price() -> None:
+    assert limits.budget_for(Price(input=0.0001, output=0.0002)) == 0.05  # the default price
+    cheap = Price(input=0.000001)
+    assert limits.budget_for(cheap) == 0.0004 and limits.budget_for(cheap) <= 2 * limits.long_request_cost(cheap)

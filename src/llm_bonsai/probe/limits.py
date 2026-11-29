@@ -1,7 +1,7 @@
 """Hit a key's rate limit, then spend through its budget.
 
-Runs on a throwaway key with the payments-ai limits (3 requests/minute, $0.05 budget),
-so it can be re-run any time without exhausting the long-lived payments-ai key.
+Runs on a throwaway key in the payments-ai team (3 requests/minute, and a budget of about one long
+request: $0.05 at the default price), so it can be re-run without exhausting payments-ai's own key.
 """
 
 import re
@@ -15,15 +15,16 @@ from llm_bonsai import report
 from llm_bonsai.catalog import PAYMENTS_AI
 from llm_bonsai.errors import LabError
 from llm_bonsai.lab import Lab
+from llm_bonsai.lab_config import Price
 
 RPM_LIMIT = 3
-BUDGET = 0.05
 QUICK_REQUESTS = 10
 QUICK_PROMPT = "hi"
-# ~425 prompt tokens: at the fake $0.0001/token, each request costs ~$0.04.
 LONG_PROMPT = "Summarise this refund policy in one sentence. " + (
     "Customers may return items within thirty days for a full refund. " * 30
 )
+LONG_PROMPT_TOKENS = 425  # about; enough to price a request before sending it
+LONG_MAX_TOKENS = 20
 DEFAULT_WINDOW_S = 60.0
 MAX_BUDGET_REQUESTS = 9
 
@@ -97,14 +98,24 @@ def rate_limit_part(client: openai.OpenAI, model: str) -> RateLimitResult:
     return RateLimitResult(allowed, retry_after, reset_in if limited else 0.0, spent)
 
 
-def budget_part(client: openai.OpenAI, model: str, spent: float) -> BudgetResult:
-    report.section(f"Part 2: budget, expensive requests until the gateway says no (budget ${BUDGET})")
+def long_request_cost(price: Price) -> float:
+    return LONG_PROMPT_TOKENS * price.input + LONG_MAX_TOKENS * price.output
+
+
+def budget_for(price: Price) -> float:
+    """About one long request's worth, rounded ($0.05 at the default price): whatever the model group's
+    made-up price, the first or second long request crosses it."""
+    return float(f"{long_request_cost(price):.1g}")
+
+
+def budget_part(client: openai.OpenAI, model: str, spent: float, budget: float) -> BudgetResult:
+    report.section(f"Part 2: budget, expensive requests until the gateway says no (budget ${budget:g})")
     report.note(f"  spend so far: ${spent:.4f} (part 1)")
     crossing = None
     for n in range(1, MAX_BUDGET_REQUESTS + 1):
         try:
             raw = client.chat.completions.with_raw_response.create(
-                model=model, max_tokens=20, messages=[{"role": "user", "content": LONG_PROMPT}]
+                model=model, max_tokens=LONG_MAX_TOKENS, messages=[{"role": "user", "content": LONG_PROMPT}]
             )
         except openai.RateLimitError as error:
             wait_for_window(seconds_until_reset(str(error), datetime.now(UTC)))
@@ -115,13 +126,13 @@ def budget_part(client: openai.OpenAI, model: str, spent: float) -> BudgetResult
             report.line(f"  #{n}  ", report.http(error.status_code), "  Budget has been exceeded")
             return BudgetResult(crossing, n, error.status_code, spent)
         cost = float(raw.headers["x-litellm-response-cost"])
-        crossed = spent < BUDGET <= spent + cost
+        crossed = spent < budget <= spent + cost
         if crossed:
             crossing = Crossing(n, spent, spent + cost)
-        note = (f"  ← crossed ${BUDGET}, still allowed", "yellow") if crossed else ""
+        note = (f"  ← crossed ${budget:g}, still allowed", "yellow") if crossed else ""
         report.line(f"  #{n}  ", report.http(200), f"  ${spent:.4f} → ${spent + cost:.4f}", note)
         spent += cost
-    raise LabError(f"the gateway never enforced the ${BUDGET} budget in {MAX_BUDGET_REQUESTS} requests")
+    raise LabError(f"the gateway never enforced the ${budget:g} budget in {MAX_BUDGET_REQUESTS} requests")
 
 
 def takeaways(quick: RateLimitResult, budget: BudgetResult, recorded: float) -> list[str]:
@@ -161,26 +172,32 @@ def takeaways(quick: RateLimitResult, budget: BudgetResult, recorded: float) -> 
 
 
 def run(lab: Lab) -> None:
+    group = lab.config.first("chat")
+    if group.price is None or long_request_cost(group.price) == 0:
+        raise LabError(
+            f"probe limits needs a price on the default chat model group, {group.name}: without one no "
+            "request costs anything, so no budget can run out. Add `price` to it in the lab config."
+        )
+    model, budget = group.name, budget_for(group.price)
     lab.gateway.require()
     report.header(
-        f"throwaway key, team {PAYMENTS_AI}: {RPM_LIMIT} requests/min, ${BUDGET} budget (deleted at the end)",
+        f"throwaway key, team {PAYMENTS_AI}: {RPM_LIMIT} requests/min, ${budget:g} budget (deleted at the end)",
         f"part 1 {QUICK_PROMPT!r} (max_tokens=1) · part 2 a {len(LONG_PROMPT)}-char refund policy "
-        f"(max_tokens=20, ~$0.04 each): {LONG_PROMPT[:90]}…",
+        f"(max_tokens={LONG_MAX_TOKENS}, ~${long_request_cost(group.price):.2g} each): {LONG_PROMPT[:90]}…",
     )
-    model = lab.config.default_chat
     with lab.gateway.temporary_key(
-        "probe-limits", team=PAYMENTS_AI, models=[model], rpm_limit=RPM_LIMIT, max_budget=BUDGET
+        "probe-limits", team=PAYMENTS_AI, models=[model], rpm_limit=RPM_LIMIT, max_budget=budget
     ) as key:
         client = lab.gateway.client(key)
         quick = rate_limit_part(client, model)
         if quick.reset_in:
             wait_for_window(quick.reset_in)
-        budget = budget_part(client, model, quick.spent)
+        budget_result = budget_part(client, model, quick.spent, budget)
         with lab.gateway.admin() as admin:
             recorded = admin.key_spend(key)
 
     spend = report.table("spend, according to", report.right("$"))
-    spend.add_row("x-litellm-response-cost headers, summed", f"{budget.spent:.4f}")
+    spend.add_row("x-litellm-response-cost headers, summed", f"{budget_result.spent:.4f}")
     spend.add_row("Postgres (/v2/key/info), right now", f"{recorded:.4f}")
     report.show(spend)
-    report.summary(*takeaways(quick, budget, recorded))
+    report.summary(*takeaways(quick, budget_result, recorded))
