@@ -6,7 +6,7 @@ import typer
 from typer.core import TyperGroup
 from typer.testing import CliRunner
 
-from llm_bonsai.commands.main import app, describe
+from llm_bonsai.cli import app, describe
 from llm_bonsai.commands.probe import concurrency_levels
 from llm_bonsai.config.lab_config import Access, Ports
 from llm_bonsai.core import ollama, pages

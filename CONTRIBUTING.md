@@ -45,6 +45,7 @@ The default model groups and the lab config's schema are in `src/llm_bonsai/conf
 Makefile                  shortcuts for the CLI, plus `make check`
 src/llm_bonsai/           the package behind the `llm-bonsai` command
   infra/                  what the CLI installs (Helm values, plain manifests); ships in the wheel
+  cli.py                  the root app: registers every command, turns failures into messages
   lab.py                  Lab: the clients one command uses, closed (with its port-forwards) when it ends
   catalog.py              namespaces, Services, components, the probe teams and chat-broken
   report.py               output conventions every probe follows
@@ -55,7 +56,7 @@ src/llm_bonsai/           the package behind the `llm-bonsai` command
   core/                   the domains, free of the CLI: chat, status, usage, teams, pages, ollama, assistant
     install/              host checks, cluster, secrets, Helm releases, the Prometheus scrape key
     probes/               one module per probe
-  commands/               the CLI layer: one module per command or group, `main` is the root app
+  commands/               the CLI layer: one module per command or group
 tests/                    unit tests for the pure logic; no cluster needed
 docs/                     the guides linked from the README; adr/ for decisions
 AGENTS.md                 context for coding agents

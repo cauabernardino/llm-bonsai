@@ -1,3 +1,3 @@
-from llm_bonsai.commands.main import main
+from llm_bonsai.cli import main
 
 main()

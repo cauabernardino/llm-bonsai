@@ -45,7 +45,7 @@ Issues = "https://github.com/cauabernardino/llm-bonsai/issues"
 Changelog = "https://github.com/cauabernardino/llm-bonsai/releases"
 
 [project.scripts]
-llm-bonsai = "llm_bonsai.commands.main:main"
+llm-bonsai = "llm_bonsai.cli:main"
 
 [tool.uv.build-backend]
 # The source archive also carries what's needed to run the tests and set up a lab from it.
