@@ -160,17 +160,21 @@ def stream_reply(
     client: openai.OpenAI,
     model: str,
     messages: list[ChatCompletionMessageParam],
+    user: str,
     session: str,
     on_text: Callable[[str], None],
 ) -> Reply:
-    """Stream one answer, handing each piece of text to `on_text`; Ctrl-C stops it early."""
+    """Stream one answer, handing each piece of text to `on_text`; Ctrl-C stops it early.
+
+    `user` is who's chatting: the gateway's end user and Langfuse's user id.
+    """
     start = time.perf_counter()
     stream = client.chat.completions.create(
         model=model,
         messages=messages,
         stream=True,
         stream_options={"include_usage": True},
-        user=session,
+        user=user,
         extra_body={"metadata": {"session_id": session, "tags": ["chat"]}},
     )
     parts: list[str] = []
@@ -268,7 +272,7 @@ def run(lab: Lab, model: str | None, system: str | None, as_: str) -> None:
         try:
             with keyboard.quiet():
                 reply = stream_reply(
-                    client, model, conversation.messages(entered), session,
+                    client, model, conversation.messages(entered), as_, session,
                     lambda text: report.console.print(text, end="", soft_wrap=True),
                 )  # fmt: skip
         except openai.APIStatusError as error:
