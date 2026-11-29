@@ -23,7 +23,7 @@ def subcommands(*path: str) -> set[str]:
 
 
 def test_command_tree() -> None:
-    assert subcommands() == {"setup", "status", "probe", "ui", "chat", "config", "teardown"}
+    assert subcommands() == {"setup", "status", "usage", "probe", "ui", "chat", "config", "teardown"}
     assert subcommands("config") == {"init", "show"}
     assert subcommands("setup") == {
         "preflight", "cluster", "namespaces", "secrets", "ollama", "postgres", "valkey",
