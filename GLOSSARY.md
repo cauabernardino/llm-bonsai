@@ -44,7 +44,7 @@ _Avoid_: tenant, org, project
 
 **Probe team**:
 A team the lab always creates, with fixed limits that the probes rely on. It is never configured or pruned by the user.
-_Avoid_: demo team (the code's current name, to be replaced), test team, default team
+_Avoid_: demo team, test team, default team
 
 **Member**:
 A person in a team who holds a key of their own and draws on the team's budget.

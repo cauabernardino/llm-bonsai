@@ -18,7 +18,7 @@ from llm_bonsai.clients.kube import Kube
 from llm_bonsai.clients.tunnels import Tunnels
 from llm_bonsai.config import EnvFile
 from llm_bonsai.errors import LabError
-from llm_bonsai.models import GatewayPod
+from llm_bonsai.models import GatewayPod, GatewayTeam, KeyInfo
 
 # A port-forward pinned to a pod that is shutting down accepts connections but never
 # answers; after this long without an answer, reconnect to pick a live pod.
@@ -31,53 +31,73 @@ class GatewayAdmin:
     def __init__(self, http: httpx.Client) -> None:
         self._http = http
 
-    def find_team(self, alias: str) -> str | None:
-        teams: list[dict[str, Any]] = self._http.get("/team/list").raise_for_status().json()
-        return next((str(team["team_id"]) for team in teams if team["team_alias"] == alias), None)
+    def teams(self) -> list[GatewayTeam]:
+        found: list[Any] = self._http.get("/team/list").raise_for_status().json()
+        return [GatewayTeam.model_validate(team) for team in found]
+
+    def find_team(self, alias: str) -> GatewayTeam | None:
+        return next((team for team in self.teams() if team.team_alias == alias), None)
 
     def team_id(self, alias: str) -> str:
         found = self.find_team(alias)
         if found is None:
             raise LabError(f"team {alias!r} not found; run `llm-bonsai setup teams`")
-        return found
+        return found.team_id
 
-    def ensure_team(self, alias: str, models: list[str]) -> str:
-        """The team's id, creating the team if it doesn't exist yet, and allowing exactly `models`.
+    def ensure_team(self, alias: str, models: list[str], **limits: Any) -> GatewayTeam:
+        """The team, created if it doesn't exist yet, allowing exactly `models` within `limits`.
 
         The gateway checks a request's model against the team's list as well as the key's, so an
         existing team's list is brought up to date too.
         """
         found = self.find_team(alias)
         if found is not None:
-            self._http.post("/team/update", json={"team_id": found, "models": models}).raise_for_status()
+            body = {"team_id": found.team_id, "models": models, **limits}
+            self._http.post("/team/update", json=body).raise_for_status()
             return found
-        created = self._http.post("/team/new", json={"team_alias": alias, "models": models}).raise_for_status()
-        return str(created.json()["team_id"])
+        created = self._http.post("/team/new", json={"team_alias": alias, "models": models, **limits})
+        return GatewayTeam.model_validate(created.raise_for_status().json())
 
-    def _key_row(self, key: str) -> dict[str, Any] | None:
-        """The key's row, or None if the gateway has no live key by that value.
+    def delete_team(self, team_id: str) -> None:
+        """The team and every key in it."""
+        self._http.post("/team/delete", json={"team_ids": [team_id]}).raise_for_status()
+
+    def add_member(self, team_id: str, user_id: str) -> None:
+        """Creates the user too, if the gateway doesn't have it yet. Refused for a user already in the team."""
+        body = {"team_id": team_id, "member": {"role": "user", "user_id": user_id}}
+        self._http.post("/team/member_add", json=body).raise_for_status()
+
+    def remove_member(self, team_id: str, user_id: str) -> None:
+        """The member's keys in the team go with it; the user stays."""
+        self._http.post("/team/member_delete", json={"team_id": team_id, "user_id": user_id}).raise_for_status()
+
+    def delete_user(self, user_id: str) -> None:
+        self._http.post("/user/delete", json={"user_ids": [user_id]}).raise_for_status()
+
+    def _key_info(self, key: str) -> KeyInfo | None:
+        """The key's record, or None if the gateway has no live key by that value.
 
         v2 takes the key in the body, which keeps it out of access logs; v1's GET /key/info
         also answers for deleted keys, from their archive.
         """
-        rows: list[dict[str, Any]] = (
-            self._http.post("/v2/key/info", json={"keys": [key]}).raise_for_status().json()["info"]
-        )
-        return rows[0] if rows else None
+        rows: list[Any] = self._http.post("/v2/key/info", json={"keys": [key]}).raise_for_status().json()["info"]
+        return KeyInfo.model_validate(rows[0]) if rows else None
 
     def key_is_valid(self, key: str) -> bool:
-        row = self._key_row(key)
-        return row is not None and not row.get("blocked")
+        info = self._key_info(key)
+        return info is not None and not info.blocked
 
     def key_spend(self, key: str) -> float:
         """The spend Postgres has recorded for a key so far."""
-        row = self._key_row(key)
-        if row is None:
+        info = self._key_info(key)
+        if info is None:
             raise LabError("the gateway has no live key by that value")
-        return float(row["spend"])
+        return info.spend
 
-    def generate_key(self, team_id: str, alias: str, **limits: Any) -> str:
-        response = self._http.post("/key/generate", json={"team_id": team_id, "key_alias": alias, **limits})
+    def generate_key(self, team_id: str, alias: str, user_id: str | None = None, **limits: Any) -> str:
+        """A key in the team; with `user_id`, a member's key, which must be in the team already."""
+        owner = {"team_id": team_id} if user_id is None else {"team_id": team_id, "user_id": user_id}
+        response = self._http.post("/key/generate", json={**owner, "key_alias": alias, **limits})
         return str(response.raise_for_status().json()["key"])
 
     def ensure_user(self, user_id: str, role: str) -> None:

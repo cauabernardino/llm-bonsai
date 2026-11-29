@@ -27,11 +27,22 @@ BROKEN_URL = "http://does-not-exist.models.svc.cluster.local:1234"
 # The probe teams, always created with the limits the probes rely on.
 PAYMENTS_AI = "payments-ai"
 SUPPORT_BOT = "support-bot"
+PROBE_TEAMS = (PAYMENTS_AI, SUPPORT_BOT)
+# The key Prometheus scrapes the gateway with (`setup prometheus`).
+SCRAPE_KEY_ENV = "LITELLM_KEY_PROMETHEUS"
 
 
-def key_var(alias: str) -> str:
-    """The .env variable holding a team's key: support-bot → LITELLM_KEY_SUPPORT_BOT."""
-    return f"LITELLM_KEY_{alias.upper().replace('-', '_')}"
+def key_var(team: str, member: str | None = None) -> str:
+    """The .env variable holding a key: support-bot → LITELLM_KEY_SUPPORT_BOT, and for member alice of
+    search → LITELLM_KEY_SEARCH_ALICE."""
+    name = team if member is None else f"{team}_{member}"
+    return f"LITELLM_KEY_{name.upper().replace('-', '_')}"
+
+
+def member_id(team: str, member: str) -> str:
+    """The member's user id on the gateway, as `chat --as` spells it: search/alice. A member belongs to one
+    team, so the team is part of its identity."""
+    return f"{team}/{member}"
 
 
 def probe_teams(default_chat: str, default_embed: str) -> tuple[Team, Team]:
@@ -44,6 +55,7 @@ def probe_teams(default_chat: str, default_embed: str) -> tuple[Team, Team]:
             models=(default_chat, CHAT_BROKEN),
             rpm_limit=3,
             max_budget=1000.0,
+            limits_on_key=True,
         ),
         Team(
             alias=SUPPORT_BOT,
@@ -51,5 +63,6 @@ def probe_teams(default_chat: str, default_embed: str) -> tuple[Team, Team]:
             models=(default_chat, default_embed),
             rpm_limit=600,
             max_budget=1000.0,
+            limits_on_key=True,
         ),
     )

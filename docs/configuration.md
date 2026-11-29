@@ -1,6 +1,6 @@
 # Configuration
 
-Everything works without configuration. This page covers where the lab keeps its files, how to change its domain, ports and models, and how it stays out of your other clusters.
+Everything works without configuration. This page covers where the lab keeps its files, how to change its domain, ports, models and teams, and how it stays out of your other clusters.
 
 ## Lab home
 
@@ -68,6 +68,27 @@ memory_limit = "2560Mi"           # room for the loaded models plus a KV cache p
 - **A bigger model needs more memory.** Raise `memory_limit` with it, and keep the cluster's 14 GiB in mind ([memory budget](memory.md)).
 - **After a change,** run `setup ollama` (pulls new models), `setup litellm` (the gateway's list), then `setup teams` (the probe teams' keys follow the defaults). A model you remove stays on Ollama's disk until `teardown`; `config show` lists those.
 - **Pulling takes Ollama offline.** The chart replaces the pod and pulls every model before the new one turns Ready, so no model group answers until the download finishes. `setup ollama` gives up after Kubernetes' 10-minute progress deadline; a big model on a slow link may need a second run, which picks up where the download stopped.
+
+### Teams
+
+Teams of your own, next to the probe teams (`payments-ai` and `support-bot`), which always exist and can't be configured:
+
+```toml
+[[teams]]
+alias = "search"
+models = ["chat-small", "embed"]  # declared model groups
+rpm_limit = 60                    # optional: requests per minute, for the whole team
+max_budget = 10.0                 # optional: made-up dollars, priced by the model groups
+
+[[teams.members]]
+name = "alice"
+models = ["chat-small"]           # optional: a subset of the team's; all of them when left out
+rpm_limit = 20                    # optional, and within the team's, like max_budget
+```
+
+- **Every team and member gets a key.** `setup teams` saves the team key to `.env` as `LITELLM_KEY_SEARCH`, and alice's as `LITELLM_KEY_SEARCH_ALICE`. On the gateway, alice is the user `search/alice`, a member of that team only; `chat --as search/alice` talks through her key.
+- **A team's limits are shared.** Its team key and its members' keys draw on the same requests per minute and the same budget. A member's own limits narrow their key further.
+- **`setup teams` adds and updates, and only reports what it would remove.** Teams and members the gateway has but the file doesn't (dropped from it, or made in the LiteLLM UI) are listed; `setup teams --prune` asks, then deletes them and their keys, along with the users and `.env` entries it made for them (`--yes` skips the question).
 
 ### Strict, and versioned
 

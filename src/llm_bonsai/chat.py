@@ -1,15 +1,15 @@
 """`llm-bonsai chat`: talk to a model through the gateway, the way any client would.
 
-Every turn is an ordinary gateway request with the support-bot key: it counts against the
-team's rate limit and budget, and LiteLLM traces it to Langfuse. The whole conversation is
-one Langfuse session, so its turns read in order under Sessions.
+Every turn is an ordinary gateway request with a team's or member's key (support-bot's unless
+`--as` names another): it counts against their rate limit and budget, and LiteLLM traces it to
+Langfuse. The whole conversation is one Langfuse session, so its turns read in order under Sessions.
 """
 
 import os
 import re
 import sys
 import time
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from enum import Enum
@@ -23,9 +23,12 @@ from openai.types.chat import (
 from rich.text import Text
 
 from llm_bonsai import report
-from llm_bonsai.catalog import SUPPORT_BOT, key_var
 from llm_bonsai.clients.langfuse import run_id
+from llm_bonsai.errors import LabError
 from llm_bonsai.lab import Lab
+from llm_bonsai.lab_config import LabConfig
+from llm_bonsai.models import Member, Team
+from llm_bonsai.setup.teams import planned
 
 # POSIX only. On Windows the chat still works; it just echoes keys typed during a reply.
 if sys.platform != "win32":
@@ -157,17 +160,21 @@ def stream_reply(
     client: openai.OpenAI,
     model: str,
     messages: list[ChatCompletionMessageParam],
+    user: str,
     session: str,
     on_text: Callable[[str], None],
 ) -> Reply:
-    """Stream one answer, handing each piece of text to `on_text`; Ctrl-C stops it early."""
+    """Stream one answer, handing each piece of text to `on_text`; Ctrl-C stops it early.
+
+    `user` is who's chatting: the gateway's end user and Langfuse's user id.
+    """
     start = time.perf_counter()
     stream = client.chat.completions.create(
         model=model,
         messages=messages,
         stream=True,
         stream_options={"include_usage": True},
-        user=session,
+        user=user,
         extra_body={"metadata": {"session_id": session, "tags": ["chat"]}},
     )
     parts: list[str] = []
@@ -199,15 +206,43 @@ def stats(reply: Reply) -> str:
     return " · ".join(details)
 
 
-def run(lab: Lab, model: str | None, system: str | None) -> None:
+def key_holder(teams: Sequence[Team], name: str) -> Team | Member:
+    """The team or member `--as` names: a team alias, or team/member."""
+    alias, slash, member = name.partition("/")
+    team = next((team for team in teams if team.alias == alias), None)
+    if team is None:
+        raise LabError(f"no team {alias!r}; the lab has {', '.join(team.alias for team in teams)}")
+    if not slash:
+        return team
+    found = next((m for m in team.members if m.user_id == name), None)
+    if found is None:
+        members = ", ".join(m.user_id for m in team.members) or "none"
+        raise LabError(f"team {alias} has no member {member!r} in the lab config (its members: {members})")
+    return found
+
+
+def default_model(holder: Team | Member, as_: str, config: LabConfig) -> str:
+    """The first chat model group the key may use: the default one, for the probe teams."""
+    chat_groups = {group.name for group in config.models if group.kind == "chat"}
+    found = next((model for model in holder.models if model in chat_groups), None)
+    if found is None:
+        raise LabError(
+            f"{as_}'s key may use no chat model group, only {', '.join(holder.models)}; "
+            f"add one to its models in {config.path or 'bonsai.toml'}"
+        )
+    return found
+
+
+def run(lab: Lab, model: str | None, system: str | None, as_: str) -> None:
+    holder = key_holder(planned(lab.config), as_)
+    model = model or default_model(holder, as_, lab.config)
     lab.gateway.require()
-    model = model or lab.config.default_chat
-    client = lab.gateway.client(lab.env.get(key_var(SUPPORT_BOT)), timeout_s=120)
+    client = lab.gateway.client(lab.env.get(holder.env_var), timeout_s=120)
     conversation = Conversation(system)
     keyboard = Keyboard()
     session = run_id("chat")
     report.pairs(
-        ("Model", f"{model}, through the gateway as {SUPPORT_BOT}"),
+        ("Model", f"{model}, through the gateway as {as_}"),
         ("Session", f"{lab.langfuse.session_url(session)} (`llm-bonsai ui` first)"),
         ("Commands", "/reset, /exit, /help"),
         label_style="bold cyan",
@@ -237,7 +272,7 @@ def run(lab: Lab, model: str | None, system: str | None) -> None:
         try:
             with keyboard.quiet():
                 reply = stream_reply(
-                    client, model, conversation.messages(entered), session,
+                    client, model, conversation.messages(entered), as_, session,
                     lambda text: report.console.print(text, end="", soft_wrap=True),
                 )  # fmt: skip
         except openai.APIStatusError as error:

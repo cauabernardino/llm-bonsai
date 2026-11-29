@@ -1,6 +1,9 @@
 import pytest
 
-from llm_bonsai.chat import Command, Conversation, Reply, parse, split_typed, stats
+from llm_bonsai.chat import Command, Conversation, Reply, default_model, key_holder, parse, split_typed, stats
+from llm_bonsai.errors import LabError
+from llm_bonsai.lab_config import LabConfig
+from llm_bonsai.setup.teams import planned
 
 
 def test_each_turn_sends_the_system_prompt_the_history_and_the_new_message() -> None:
@@ -41,3 +44,37 @@ def test_typing_during_a_reply_becomes_lines_and_a_partial_line() -> None:
     assert split_typed("", "what about\x7f\x7f\x7f\x7f\x7fwho") == ([], "what who")
     assert split_typed("hel", "lo\nnext") == (["hello"], "next")
     assert split_typed("", "ab\x1b[Dc\x1bOH\x1b[1;5C") == ([], "abc")  # arrow, Home, Ctrl-arrow dropped
+
+
+CONFIG = LabConfig.model_validate(
+    {
+        "models": [
+            {"name": "vectors", "ollama": "all-minilm", "kind": "embed"},
+            {"name": "small", "ollama": "qwen2.5:0.5b", "kind": "chat"},
+            {"name": "large", "ollama": "qwen2.5:3b", "kind": "chat"},
+        ],
+        "teams": [
+            {"alias": "search", "models": ["vectors", "large"], "members": [{"name": "alice", "models": ["vectors"]}]}
+        ],
+    }
+)
+
+
+def test_as_names_a_team_or_one_of_its_members() -> None:
+    teams = planned(CONFIG)
+    assert key_holder(teams, "support-bot").env_var == "LITELLM_KEY_SUPPORT_BOT"
+    assert key_holder(teams, "search/alice").env_var == "LITELLM_KEY_SEARCH_ALICE"
+    with pytest.raises(LabError, match="no team 'serch'; the lab has payments-ai, support-bot, search"):
+        key_holder(teams, "serch")
+    with pytest.raises(LabError, match=r"no member 'bob' in the lab config \(its members: search/alice\)"):
+        key_holder(teams, "search/bob")
+    with pytest.raises(LabError, match="no member ''"):
+        key_holder(teams, "search/")
+
+
+def test_the_default_model_is_the_first_chat_group_the_key_may_use() -> None:
+    teams = planned(CONFIG)
+    assert default_model(key_holder(teams, "payments-ai"), "payments-ai", CONFIG) == "small"  # the default chat group
+    assert default_model(key_holder(teams, "search"), "search", CONFIG) == "large"
+    with pytest.raises(LabError, match="search/alice's key may use no chat model group, only vectors"):
+        default_model(key_holder(teams, "search/alice"), "search/alice", CONFIG)

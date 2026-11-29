@@ -7,8 +7,9 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from dotenv import dotenv_values, set_key
+from dotenv import dotenv_values, set_key, unset_key
 
+from llm_bonsai.catalog import SCRAPE_KEY_ENV
 from llm_bonsai.errors import LabError
 
 # A profile of its own, so the lab never touches another minikube cluster on the machine.
@@ -50,13 +51,20 @@ class EnvFile:
     def get(self, name: str) -> str:
         value = self.find(name)
         if value is None:
-            step = "setup teams" if name.startswith("LITELLM_KEY_") else "setup secrets"
+            if name == SCRAPE_KEY_ENV:
+                step = "setup prometheus"
+            else:
+                step = "setup teams" if name.startswith("LITELLM_KEY_") else "setup secrets"
             raise LabError(f"{name} missing from {self.path}; run `llm-bonsai {step}`")
         return value
 
     def set(self, name: str, value: str) -> None:
         self._create()
         set_key(self.path, name, value)
+
+    def remove(self, name: str) -> None:
+        if self.find(name) is not None:
+            unset_key(self.path, name)
 
     def missing(self, names: Iterable[str]) -> list[str]:
         existing = dotenv_values(self.path) if self.path.exists() else {}

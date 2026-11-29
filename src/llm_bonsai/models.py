@@ -52,17 +52,71 @@ class Chart(Record):
     wait_timeout: str | None = None  # helm --wait --timeout; None = don't wait
 
 
+class Member(Record):
+    """A team member as the gateway knows it: a user in the team, with a key of its own saved to .env as
+    `env_var`. Its limits apply to its key, within the team's."""
+
+    user_id: str
+    env_var: str
+    models: tuple[str, ...]
+    rpm_limit: int | None = None
+    max_budget: float | None = None
+
+    def key_limits(self) -> dict[str, Any]:
+        # None too: it clears a limit the key had.
+        return {"models": list(self.models), "rpm_limit": self.rpm_limit, "max_budget": self.max_budget}
+
+
 class Team(Record):
-    """A gateway team with one long-lived virtual key, saved to .env as `env_var`."""
+    """A gateway team with one long-lived team key, saved to .env as `env_var`, and its members.
+
+    A team's limits are the team's own, shared by all its keys. A probe team keeps them on its team key
+    instead (`limits_on_key`), so the throwaway keys the probes make under it aren't held to them.
+    """
 
     alias: str
     env_var: str
     models: tuple[str, ...]
-    rpm_limit: int
-    max_budget: float
+    rpm_limit: int | None = None
+    max_budget: float | None = None
+    members: tuple[Member, ...] = ()
+    limits_on_key: bool = False
+
+    def team_limits(self) -> dict[str, Any]:
+        """For the team's own record; None clears a limit."""
+        limits = {"rpm_limit": self.rpm_limit, "max_budget": self.max_budget}
+        return dict.fromkeys(limits) if self.limits_on_key else limits
 
     def key_limits(self) -> dict[str, Any]:
-        return {"models": list(self.models), "rpm_limit": self.rpm_limit, "max_budget": self.max_budget}
+        limits = {"rpm_limit": self.rpm_limit, "max_budget": self.max_budget}
+        return {"models": list(self.models), **(limits if self.limits_on_key else dict.fromkeys(limits))}
+
+
+# The user the gateway's master key acts as.
+MASTER_KEY_USER = "default_user_id"
+
+
+class TeamMembership(ApiRecord):
+    user_id: str | None = None
+
+
+class GatewayTeam(ApiRecord):
+    """A team as /team/list returns it. Teams made in the LiteLLM UI may have no alias."""
+
+    team_id: str
+    team_alias: str | None = None
+    members_with_roles: Annotated[tuple[TeamMembership, ...], null_as(())] = ()
+
+    @property
+    def member_ids(self) -> set[str]:
+        """Its members' user ids, admins included; not the master key's user, which the gateway adds to
+        every team it creates."""
+        return {m.user_id for m in self.members_with_roles if m.user_id and m.user_id != MASTER_KEY_USER}
+
+
+class KeyInfo(ApiRecord):
+    spend: Annotated[float, null_as(0.0)] = 0.0
+    blocked: Annotated[bool, null_as(False)] = False
 
 
 class PodCondition(ApiRecord):

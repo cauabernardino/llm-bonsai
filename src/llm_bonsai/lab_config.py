@@ -19,7 +19,7 @@ from typing import Annotated, Any, Literal, Self, cast, get_args
 from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, Field, ValidationError, model_validator
 
 from llm_bonsai import report
-from llm_bonsai.catalog import CHAT_BROKEN
+from llm_bonsai.catalog import CHAT_BROKEN, PROBE_TEAMS, SCRAPE_KEY_ENV, key_var
 from llm_bonsai.errors import LabError
 
 FILE_NAME = "bonsai.toml"
@@ -164,6 +164,60 @@ DEFAULT_MODELS = (
 )
 
 
+# Team aliases and member names end up in .env variable names, so no dots.
+TEAM_NAME = re.compile(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")
+TeamName = Annotated[str, matching(TEAM_NAME, "up to 63 lowercase letters, digits and inner hyphens")]
+RpmLimit = Annotated[int | None, Field(gt=0)]
+Budget = Annotated[float | None, Field(ge=0)]  # made-up dollars, priced by the model groups
+
+
+def not_a_probe_team(alias: str) -> str:
+    if alias in PROBE_TEAMS:
+        raise ValueError("is a probe team, which the lab always creates with the limits the probes need")
+    return alias
+
+
+def some_models[T: tuple[str, ...] | None](models: T) -> T:
+    if models is not None and not models:
+        raise ValueError("must name at least one model group")
+    return models
+
+
+class Member(Table):
+    """A person in a team, with a key of their own drawing on the team's limits and budget."""
+
+    name: TeamName
+    # None: the team's model groups.
+    models: Annotated[tuple[str, ...] | None, Field(strict=False), AfterValidator(some_models)] = None
+    rpm_limit: RpmLimit = None
+    max_budget: Budget = None
+
+
+class Team(Table):
+    alias: Annotated[TeamName, AfterValidator(not_a_probe_team)]
+    models: Annotated[tuple[str, ...], Field(strict=False), AfterValidator(some_models)]
+    rpm_limit: RpmLimit = None  # shared by the team key and its members' keys
+    max_budget: Budget = None
+    members: Annotated[tuple[Member, ...], Field(strict=False)] = ()
+
+    @model_validator(mode="after")
+    def members_within_team(self) -> Self:
+        names = [member.name for member in self.members]
+        repeated = sorted({name for name in names if names.count(name) > 1})
+        if repeated:
+            raise ValueError(f"members: each name must be unique, but {', '.join(repeated)} repeats")
+        for i, member in enumerate(self.members):
+            # The gateway would refuse these requests anyway, but only once they're made.
+            outside = sorted(set(member.models or ()) - set(self.models))
+            if outside:
+                raise ValueError(f"members[{i}].models: {', '.join(outside)} isn't in the team's models")
+            for limit in ("rpm_limit", "max_budget"):
+                own, team = getattr(member, limit), getattr(self, limit)
+                if own is not None and team is not None and own > team:
+                    raise ValueError(f"members[{i}].{limit}: {own:g} is more than the team's {team:g}")
+        return self
+
+
 class Settings(Table):
     """Every table of the file: a new one is added here, and nowhere else."""
 
@@ -171,6 +225,7 @@ class Settings(Table):
     # TOML arrays arrive as lists; the tuple keeps the frozen config immutable, and items stay strict.
     models: Annotated[tuple[ModelGroup, ...], Field(strict=False)] = DEFAULT_MODELS
     ollama: Ollama = Ollama()
+    teams: Annotated[tuple[Team, ...], Field(strict=False)] = ()
 
     @model_validator(mode="after")
     def usable_models(self) -> Self:
@@ -181,6 +236,31 @@ class Settings(Table):
         kinds = {group.kind for group in self.models}
         if kinds != {"chat", "embed"}:
             raise ValueError('models: needs at least one kind = "chat" and one kind = "embed" model group')
+        return self
+
+    @model_validator(mode="after")
+    def usable_teams(self) -> Self:
+        declared = {group.name for group in self.models}
+        # Every key's .env variable, against what holds it, so two can't overwrite each other.
+        holders = {key_var(alias): f"probe team {alias}" for alias in PROBE_TEAMS}
+        holders[SCRAPE_KEY_ENV] = "the Prometheus scrape key"
+        aliases = [team.alias for team in self.teams]
+        repeated = sorted({alias for alias in aliases if aliases.count(alias) > 1})
+        if repeated:
+            raise ValueError(f"teams: each alias must be unique, but {', '.join(repeated)} repeats")
+        for i, team in enumerate(self.teams):
+            unknown = sorted(set(team.models) - declared)
+            if unknown:
+                raise ValueError(
+                    f"teams[{i}].models: {', '.join(unknown)} isn't a declared model group "
+                    f"(declared: {', '.join(sorted(declared))})"
+                )
+            keys = [(key_var(team.alias), f"teams[{i}]")]
+            keys += [(key_var(team.alias, m.name), f"teams[{i}].members[{j}]") for j, m in enumerate(team.members)]
+            for var, holder in keys:
+                if var in holders:
+                    raise ValueError(f"{holder}: its key would be saved as {var}, like {holders[var]}'s; rename one")
+                holders[var] = holder
         return self
 
     def first(self, kind: Literal["chat", "embed"]) -> ModelGroup:
@@ -222,6 +302,7 @@ APPLIED_BY = {
     # The probe teams' models follow the default model groups, so their keys change too.
     "models": "setup ollama, setup litellm, then setup teams",
     "ollama": "setup ollama",
+    "teams": "setup teams",
 }
 
 
@@ -275,6 +356,10 @@ def upgrade(path: Path, document: dict[str, Any]) -> dict[str, Any]:
     return document
 
 
+# How a check across a table's keys starts a message about one of them: "members[0].models: …".
+INNER_KEY = re.compile(r"[a-z_]+(\[\d+\])?(\.[a-z_]+)*: ")
+
+
 def problem(path: Path, error: ValidationError) -> LabError:
     """The first thing wrong with the file, in its own terms: the key, and what was there."""
     first = error.errors()[0]
@@ -292,9 +377,10 @@ def problem(path: Path, error: ValidationError) -> LabError:
     message = first["msg"].removeprefix("Value error, ").replace("Input should be", "should be")
     if not key:  # a check across tables: its message names the keys itself
         return LabError(f"{path}: {message}")
-    # A model validator's message already says what it found in its table.
-    found = "" if first["type"] == "value_error" and isinstance(first["input"], dict) else f", not {first['input']!r}"
-    return LabError(f"{path}: {key} {message}{found}")
+    if first["type"] == "value_error" and isinstance(first["input"], dict):
+        # A check across a table's keys: its message says what it found, and may start with the key inside.
+        return LabError(f"{path}: {key}.{message}" if INNER_KEY.match(message) else f"{path}: {key} {message}")
+    return LabError(f"{path}: {key} {message}, not {first['input']!r}")
 
 
 def dotted(loc: tuple[int | str, ...]) -> str:
@@ -329,7 +415,10 @@ def keys_set(table: BaseModel, prefix: str = "") -> set[str]:
 
 def document(config: LabConfig) -> dict[str, Any]:
     """The effective config as a current-version document, defaults included."""
-    return Document(version=VERSION, **settings_of(config)).model_dump(exclude_none=True)  # TOML has no null
+    found = Document(version=VERSION, **settings_of(config)).model_dump(exclude_none=True)  # TOML has no null
+    if not found["teams"]:
+        del found["teams"]  # tomli-w would write `teams = []` above everything else
+    return found
 
 
 def settings(config: LabConfig) -> list[tuple[str, str, bool]]:
@@ -343,12 +432,19 @@ def settings(config: LabConfig) -> list[tuple[str, str, bool]]:
             else:
                 rows.append((f"{prefix}{key}", str(value), f"{prefix}{key}" in config.set_in_file))
 
-    for name, value in document(config).items():
+    dumped = document(config)
+    for name in Settings.model_fields:
+        value = dumped.get(name)
         if name == "models":  # an array of tables: one row per model group, set together or not at all
             rows += [
                 (f"models[{i}]", describe(group), "models" in config.set_in_file)
                 for i, group in enumerate(config.models)
             ]
+        elif name == "teams":
+            set_in_file = "teams" in config.set_in_file
+            rows += [(f"teams[{i}]", describe_team(team), set_in_file) for i, team in enumerate(config.teams)]
+            if not config.teams:
+                rows.append(("teams", f"none besides the probe teams, {' and '.join(PROBE_TEAMS)}", set_in_file))
         elif isinstance(value, Mapping):
             walk(f"{name}.", cast(Mapping[str, object], value))
     return rows
@@ -357,6 +453,28 @@ def settings(config: LabConfig) -> list[tuple[str, str, bool]]:
 def describe(group: ModelGroup) -> str:
     price = f", ${group.price.input:g}/${group.price.output:g} per token in/out" if group.price else ""
     return f"{group.name}: {group.kind}, Ollama {group.ollama}{price}"
+
+
+def limits(rpm_limit: int | None, max_budget: float | None, none: str = "no limits") -> str:
+    """For people: 60 requests/min, $10 budget."""
+    found = [
+        f"{rpm_limit} requests/min" if rpm_limit is not None else "",
+        f"${max_budget:g} budget" if max_budget is not None else "",
+    ]
+    return ", ".join(part for part in found if part) or none
+
+
+def describe_team(team: Team) -> str:
+    described = f"{team.alias}: {', '.join(team.models)}; {limits(team.rpm_limit, team.max_budget)}"
+    members = [describe_member(member) for member in team.members]
+    return f"{described}; members {', '.join(members)}" if members else described
+
+
+def describe_member(member: Member) -> str:
+    own = [", ".join(member.models)] if member.models else []
+    if member.rpm_limit is not None or member.max_budget is not None:
+        own.append(limits(member.rpm_limit, member.max_budget))
+    return f"{member.name} ({'; '.join(own)})" if own else member.name
 
 
 def resolves_to_port_forwards(domain: str) -> bool | None:
@@ -419,4 +537,21 @@ kind = "embed"
 # Enough for every model the lab keeps loaded, plus a KV cache per parallel request. Raise it with a
 # bigger model, and keep the cluster's 14 GiB in mind: see docs/memory.md.
 memory_limit = "2560Mi"
+
+# Teams of your own, next to the probe teams (payments-ai and support-bot), which always exist. Each
+# team gets a team key, saved to .env as LITELLM_KEY_<ALIAS>, and each member a key of their own,
+# LITELLM_KEY_<ALIAS>_<NAME>. The team's limits are shared by all its keys; a member's, all optional,
+# narrow theirs further. After a change: `setup teams` (with --prune to delete teams and members you
+# removed). For example:
+#
+# [[teams]]
+# alias = "search"
+# models = ["chat-small", "embed"]  # declared model groups
+# rpm_limit = 60                    # requests per minute, for the whole team
+# max_budget = 10.0                 # made-up dollars, priced by the model groups
+#
+# [[teams.members]]
+# name = "alice"
+# models = ["chat-small"]           # a subset of the team's; all of them when left out
+# rpm_limit = 20
 """
