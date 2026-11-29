@@ -42,9 +42,14 @@ class GatewayAdmin:
         return found
 
     def ensure_team(self, alias: str, models: list[str]) -> str:
-        """The team's id, creating the team if it doesn't exist yet."""
+        """The team's id, creating the team if it doesn't exist yet, and allowing exactly `models`.
+
+        The gateway checks a request's model against the team's list as well as the key's, so an
+        existing team's list is brought up to date too.
+        """
         found = self.find_team(alias)
         if found is not None:
+            self._http.post("/team/update", json={"team_id": found, "models": models}).raise_for_status()
             return found
         created = self._http.post("/team/new", json={"team_alias": alias, "models": models}).raise_for_status()
         return str(created.json()["team_id"])

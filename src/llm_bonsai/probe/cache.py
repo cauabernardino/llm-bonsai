@@ -14,7 +14,7 @@ import openai
 from rich.text import Text
 
 from llm_bonsai import report
-from llm_bonsai.catalog import CHAT_SMALL, SUPPORT_BOT
+from llm_bonsai.catalog import SUPPORT_BOT, key_var
 from llm_bonsai.lab import Lab
 
 
@@ -48,10 +48,10 @@ REQUESTS = [
 ]
 
 
-def send(client: openai.OpenAI, prompt: str, request: Request) -> Reply:
+def send(client: openai.OpenAI, model: str, prompt: str, request: Request) -> Reply:
     start = time.perf_counter()
     raw = client.chat.completions.with_raw_response.create(
-        model=CHAT_SMALL,
+        model=model,
         messages=[{"role": "user", "content": prompt}],
         extra_body={"cache": {"use-cache": request.use_cache}},
         temperature=openai.omit if request.temperature is None else request.temperature,
@@ -87,7 +87,7 @@ def takeaways(first: Reply, repeat: Reply, changed: Reply, skipped: Reply) -> li
 
 def run(lab: Lab) -> None:
     lab.gateway.require()
-    client = lab.gateway.client(lab.env.get(SUPPORT_BOT.env_var))
+    client = lab.gateway.client(lab.env.get(key_var(SUPPORT_BOT)))
     prompt = f"Write a haiku about a bonsai tree. (run {uuid.uuid4().hex[:6]})"
     report.header(
         "support-bot (long-lived key from `llm-bonsai setup teams`)",
@@ -95,7 +95,7 @@ def run(lab: Lab) -> None:
     )
 
     with report.console.status("sending 4 requests…"):
-        replies = [send(client, prompt, request) for request in REQUESTS]
+        replies = [send(client, lab.config.default_chat, prompt, request) for request in REQUESTS]
     requests = report.table(report.right("#"), "request", report.right("took"), "cache", report.right("cost"))
     for n, (request, reply) in enumerate(zip(REQUESTS, replies, strict=True), start=1):
         if not request.use_cache:

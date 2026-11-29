@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from rich.text import Text
 
 from llm_bonsai import report
-from llm_bonsai.catalog import CHAT_SMALL, GATEWAY, PAYMENTS_AI
+from llm_bonsai.catalog import GATEWAY, PAYMENTS_AI
 from llm_bonsai.errors import LabError
 from llm_bonsai.lab import Lab
 
@@ -57,7 +57,7 @@ def wait_for_old_pods_gone(lab: Lab, timeout_s: float = 120) -> None:
 
 def deploy(lab: Lab, description: str, set_values: list[str]) -> None:
     with report.console.status(f"redeploying the gateway: {description} (helm upgrade, ~1 min)…"):
-        lab.installer.install_litellm(set_values, quiet=True)
+        lab.installer.install_litellm(lab.config, set_values, quiet=True)
         wait_for_old_pods_gone(lab)
         # The CLI's own port-forward was pinned to a pod that is now gone; reconnect to a live one.
         lab.gateway.reconnect()
@@ -75,7 +75,9 @@ def burst_from_inside(lab: Lab, key: str) -> list[str]:
 
     The key goes in on stdin (`kubectl run -i`), never into the pod spec or argv.
     """
-    body = json.dumps({"model": CHAT_SMALL, "max_tokens": 1, "messages": [{"role": "user", "content": PROMPT}]})
+    body = json.dumps(
+        {"model": lab.config.default_chat, "max_tokens": 1, "messages": [{"role": "user", "content": PROMPT}]}
+    )
     script = (
         f"read -r KEY; for i in $(seq 1 {BURST}); do curl -s -o /dev/null -w '%{{http_code}}\\n' "
         "-H 'Connection: close' -H \"Authorization: Bearer $KEY\" -H 'Content-Type: application/json' "
@@ -111,8 +113,8 @@ def per_pod_split(lab: Lab, since_s: int) -> dict[str, Counter[str]]:
 def scenario(lab: Lab, title: str, description: str, set_values: list[str]) -> Outcome:
     report.section(title)
     deploy(lab, description, set_values)
-    limits = {"models": [CHAT_SMALL], "rpm_limit": RPM_LIMIT}
-    with lab.gateway.temporary_key("probe-replicas", team=PAYMENTS_AI.alias, **limits) as key:
+    limits = {"models": [lab.config.default_chat], "rpm_limit": RPM_LIMIT}
+    with lab.gateway.temporary_key("probe-replicas", team=PAYMENTS_AI, **limits) as key:
         start = time.monotonic()
         codes = burst_from_inside(lab, key)
         split = per_pod_split(lab, int(time.monotonic() - start) + 5)
@@ -159,7 +161,7 @@ def takeaways(without: Outcome, with_valkey: Outcome) -> list[str]:
 def run(lab: Lab, keep_replicas: bool) -> None:
     lab.gateway.require()
     report.header(
-        f"throwaway key per scenario, team {PAYMENTS_AI.alias}: {RPM_LIMIT} requests/min (deleted at the end)",
+        f"throwaway key per scenario, team {PAYMENTS_AI}: {RPM_LIMIT} requests/min (deleted at the end)",
         f"{PROMPT!r} × {BURST} (max_tokens=1), sent from a pod inside the cluster",
     )
     try:

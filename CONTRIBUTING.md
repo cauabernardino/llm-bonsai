@@ -37,7 +37,7 @@ A PR that breaks one of these needs to say why.
 
 When you bump a version, update the [Pinned versions](docs/pinned-versions.md) table, the version comment at the top of the values file, and, for Kubernetes or a tool floor, the requirements in the README's quick start.
 
-Model groups, teams and their limits are in `src/llm_bonsai/catalog.py`. The gateway's model list is in `src/llm_bonsai/infra/litellm/values.yaml`.
+The default model groups and the lab config's schema are in `src/llm_bonsai/lab_config.py`; the gateway's model list and Ollama's pull list are generated from them (`setup/infra.py`). The probe teams, their limits and `chat-broken` are in `src/llm_bonsai/catalog.py`.
 
 ## Repository layout
 
@@ -49,7 +49,7 @@ src/llm_bonsai/           the package behind the `llm-bonsai` command
   lab.py                  Lab: the clients one command uses, closed (with its port-forwards) when it ends
   config.py               where the lab is: lab home, .env (the only source of credentials), kube context, infra files
   lab_config.py           bonsai.toml: the user's lab config, strict pydantic models, versioned
-  catalog.py              namespaces, Services, model groups, teams
+  catalog.py              namespaces, Services, the probe teams and chat-broken
   models.py               shared records, including the ones parsed from API JSON
   assistant.py            the demo support assistant
   chat.py                 `llm-bonsai chat`: a streamed conversation through the gateway

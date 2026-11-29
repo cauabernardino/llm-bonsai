@@ -1,7 +1,7 @@
 """Call a model that is down and watch the gateway fall back to a healthy one.
 
 `chat-broken` points at a host that doesn't exist; router_settings.fallbacks sends
-its traffic to `chat-small` instead. The client asked for one model and got an
+its traffic to the default chat model group instead. The client asked for one model and got an
 answer anyway; the response headers and Langfuse show what really happened.
 """
 
@@ -13,7 +13,7 @@ import httpx
 from rich.text import Text
 
 from llm_bonsai import report
-from llm_bonsai.catalog import CHAT_BROKEN, CHAT_SMALL, PAYMENTS_AI
+from llm_bonsai.catalog import CHAT_BROKEN, PAYMENTS_AI
 from llm_bonsai.clients.langfuse import Langfuse, run_id
 from llm_bonsai.lab import Lab
 from llm_bonsai.models import Observation
@@ -85,10 +85,10 @@ def takeaways(headers: Mapping[str, str], generations: list[Observation]) -> lis
 
 def run(lab: Lab) -> None:
     lab.gateway.require()
-    report.header(f"throwaway key, team {PAYMENTS_AI.alias} (deleted at the end)", repr(PROMPT))
+    report.header(f"throwaway key, team {PAYMENTS_AI} (deleted at the end)", repr(PROMPT))
     user_id = run_id("fallback")
-    models = [CHAT_BROKEN, CHAT_SMALL]
-    with lab.gateway.temporary_key("probe-fallback", team=PAYMENTS_AI.alias, models=models) as key:
+    models = [CHAT_BROKEN, lab.config.default_chat]
+    with lab.gateway.temporary_key("probe-fallback", team=PAYMENTS_AI, models=models) as key:
         start = time.perf_counter()
         raw = lab.gateway.client(key).chat.completions.with_raw_response.create(
             model=CHAT_BROKEN, messages=[{"role": "user", "content": PROMPT}], user=user_id

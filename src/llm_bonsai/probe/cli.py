@@ -3,7 +3,6 @@ from typing import Annotated
 import typer
 
 from llm_bonsai.assistant import Variant
-from llm_bonsai.catalog import CHAT_SMALL
 from llm_bonsai.lab import Lab
 from llm_bonsai.probe import app as app_probe
 from llm_bonsai.probe import cache, chaos, evaluation, fallback, limits, load, replicas, smoke
@@ -23,13 +22,13 @@ def smoke_command(ctx: typer.Context) -> None:
 
 @app.command("fallback")
 def fallback_command(ctx: typer.Context) -> None:
-    """Call chat-broken and show the gateway's fallback to chat-small."""
+    """Call chat-broken and show the gateway's fallback to the default chat model group."""
     fallback.run(Lab.of(ctx))
 
 
 @app.command("limits")
 def limits_command(ctx: typer.Context) -> None:
-    """Hit a 3 requests/minute limit, then spend through a $0.05 budget (~1.5 min: waits out the window)."""
+    """Hit a 3 requests/minute limit, then spend through a small budget (~1.5 min: waits out the window)."""
     limits.run(Lab.of(ctx))
 
 
@@ -74,7 +73,10 @@ def load_command(
         str, typer.Option(help="Comma-separated concurrency levels, run one after another.")
     ] = "1,2,4,8",
     duration: Annotated[float, typer.Option(min=1, help="Seconds per concurrency level.")] = 20,
-    model: Annotated[str, typer.Option(help="Gateway model group to send traffic to.")] = CHAT_SMALL,
+    model: Annotated[
+        str | None,
+        typer.Option(help="Gateway model group to send traffic to (default: the default chat model group)."),
+    ] = None,
     max_tokens: Annotated[int, typer.Option(min=1, help="Cap on generated tokens per request.")] = 64,
 ) -> None:
     """Sweep concurrency levels and report latency, TTFT (time to first token) and errors, to watch requests queue."""
@@ -98,7 +100,9 @@ def app_command(
 def eval_command(
     ctx: typer.Context,
     prompt: PromptOption = Variant.baseline,
-    judge: Annotated[bool, typer.Option(help="Also score answers with chat-small as an LLM judge.")] = True,
+    judge: Annotated[
+        bool, typer.Option(help="Also score answers with the default chat model group as an LLM judge.")
+    ] = True,
 ) -> None:
     """Score the support assistant over a Langfuse dataset, as one experiment run (~40 s)."""
     evaluation.run(Lab.of(ctx), prompt, judge)

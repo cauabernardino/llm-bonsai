@@ -64,7 +64,9 @@ async def wait_for_replacement(gateway: Gateway, killed: str, t0: float) -> floa
 
 async def kill_during_load(lab: Lab) -> ChaosRun:
     t0 = time.perf_counter()
-    traffic = asyncio.create_task(load.support_bot_load(lab, max_tokens=32).run(CONCURRENCY, DURATION_S))
+    traffic = asyncio.create_task(
+        load.support_bot_load(lab, lab.config.default_chat, max_tokens=32).run(CONCURRENCY, DURATION_S)
+    )
     await asyncio.sleep(KILL_AT_S)
     pods = await asyncio.to_thread(lab.gateway.pods)
     pod = pods[0].name
@@ -108,7 +110,7 @@ NOT_SHOWN = (
 def run(lab: Lab) -> None:
     lab.gateway.require()
     report.header(
-        f"{SUPPORT_BOT.alias} (long-lived key from `llm-bonsai setup teams`)",
+        f"{SUPPORT_BOT} (long-lived key from `llm-bonsai setup teams`)",
         f"{load.PROMPT!r} ({CONCURRENCY} concurrent streams for {DURATION_S}s, max_tokens=32)",
     )
     report.note(f"A gateway pod gets deleted at t={KILL_AT_S}s, under load.")

@@ -11,7 +11,7 @@ from langfuse import propagate_attributes
 
 from llm_bonsai import report
 from llm_bonsai.assistant import PROMPT_NAME, SupportAssistant, Variant, ensure_prompt
-from llm_bonsai.catalog import SUPPORT_BOT
+from llm_bonsai.catalog import SUPPORT_BOT, key_var
 from llm_bonsai.clients.langfuse import run_id
 from llm_bonsai.lab import Lab
 from llm_bonsai.models import Observation
@@ -103,8 +103,9 @@ def run(lab: Lab, variant: Variant, question: str) -> None:
     lab.gateway.require()
     sdk = lab.langfuse.sdk
     prompt = ensure_prompt(sdk, variant)
-    report.header(f"{SUPPORT_BOT.alias} (long-lived key from `llm-bonsai setup teams`)", repr(question))
-    assistant = SupportAssistant(sdk, lab.gateway.client(lab.env.get(SUPPORT_BOT.env_var), timeout_s=60), prompt)
+    report.header(f"{SUPPORT_BOT} (long-lived key from `llm-bonsai setup teams`)", repr(question))
+    client = lab.gateway.client(lab.env.get(key_var(SUPPORT_BOT)), timeout_s=60)
+    assistant = SupportAssistant(sdk, client, prompt, lab.config.default_chat)
     user_id = run_id("app")
     with report.console.status("asking the assistant…"), propagate_attributes(user_id=user_id, tags=["probe-app"]):
         answer = assistant.answer(question)

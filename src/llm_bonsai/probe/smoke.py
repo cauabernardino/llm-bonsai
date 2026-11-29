@@ -14,11 +14,11 @@ import openai
 from openai.types.chat import ChatCompletionMessageParam
 
 from llm_bonsai import report
-from llm_bonsai.catalog import CHAT_BROKEN, CHAT_SMALL, EMBED, SUPPORT_BOT
+from llm_bonsai.catalog import CHAT_BROKEN, SUPPORT_BOT, key_var
 from llm_bonsai.clients.langfuse import run_id
 from llm_bonsai.lab import Lab
 
-# support-bot may use chat-small and embed, but not chat-broken.
+# support-bot may use the default chat and embedding model groups, but not chat-broken.
 FORBIDDEN_MODEL = CHAT_BROKEN
 MESSAGES: list[ChatCompletionMessageParam] = [{"role": "user", "content": "Name one colour of the rainbow. One word."}]
 
@@ -43,14 +43,15 @@ def check(name: str, probe: Callable[[], str]) -> bool:
 def run(lab: Lab) -> bool:
     """Run every check, printing PASS/FAIL for each; True if all passed."""
     lab.gateway.require()
-    client = lab.gateway.client(lab.env.get(SUPPORT_BOT.env_var))
+    client = lab.gateway.client(lab.env.get(key_var(SUPPORT_BOT)))
+    chat_model, embed_model = lab.config.default_chat, lab.config.default_embed
     user_id = run_id("smoke")
     # `user` is the OpenAI field LiteLLM maps to the Langfuse user id; tags are free-form.
     metadata: dict[str, Any] = {"metadata": {"tags": ["smoke-test"]}}
 
     def chat() -> str:
         response = client.chat.completions.create(
-            model=CHAT_SMALL, messages=MESSAGES, user=user_id, extra_body=metadata
+            model=chat_model, messages=MESSAGES, user=user_id, extra_body=metadata
         )
         text = response.choices[0].message.content
         expect(text, "empty completion")
@@ -59,7 +60,7 @@ def run(lab: Lab) -> bool:
 
     def stream() -> str:
         chunks = client.chat.completions.create(
-            model=CHAT_SMALL, messages=MESSAGES, stream=True, user=user_id, extra_body=metadata
+            model=chat_model, messages=MESSAGES, stream=True, user=user_id, extra_body=metadata
         )
         parts = [chunk.choices[0].delta.content or "" for chunk in chunks if chunk.choices]
         text = "".join(parts)
@@ -67,7 +68,7 @@ def run(lab: Lab) -> bool:
         return f"{len(parts)} chunks → {text.strip()!r}"
 
     def embed() -> str:
-        response = client.embeddings.create(model=EMBED, input="refund policy", user=user_id, extra_body=metadata)
+        response = client.embeddings.create(model=embed_model, input="refund policy", user=user_id, extra_body=metadata)
         vector = response.data[0].embedding
         expect(vector, "empty embedding")
         return f"{len(vector)}-dim vector"
@@ -80,15 +81,13 @@ def run(lab: Lab) -> bool:
         raise AssertionError(f"{FORBIDDEN_MODEL} was allowed for the support-bot key")
 
     def traced() -> str:
-        # chat + stream are both chat-small generations; wait for both so neither is missed.
+        # chat + stream are both generations of the chat model group; wait for both so neither is missed.
         generations = lab.langfuse.wait_for_generations(user_id, at_least=2)
-        chat_gen = next(g for g in generations if g.model == CHAT_SMALL)
-        expect(
-            f"user_api_key_team_alias:{SUPPORT_BOT.alias}" in chat_gen.tags, f"team tag missing from {chat_gen.tags}"
-        )
+        chat_gen = next(g for g in generations if g.model == chat_model)
+        expect(f"user_api_key_team_alias:{SUPPORT_BOT}" in chat_gen.tags, f"team tag missing from {chat_gen.tags}")
         expect(chat_gen.total_tokens > 0, "no token usage")
         return (
-            f"{len(generations)} generations for {user_id}; chat-small: "
+            f"{len(generations)} generations for {user_id}; {chat_model}: "
             f"{chat_gen.total_tokens} tokens, {chat_gen.latency:.2f}s, "
             f"${chat_gen.total_cost}, team tag present"
         )

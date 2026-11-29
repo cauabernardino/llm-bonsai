@@ -27,7 +27,7 @@ The lab was built in phases. Each one adds a piece of a real GenAI platform. Thi
 
 ## Phase 1: A local model with Ollama
 
-The [otwld/ollama](https://github.com/otwld/ollama-helm) chart installs Ollama in the `models` namespace. It runs `qwen2.5:1.5b` for chat and `nomic-embed-text` for embeddings, on a 5 GiB volume, capped at 3 CPUs and 2.5 GiB. The models download in a `postStart` hook, and the pod only turns Ready once they're on disk.
+The [otwld/ollama](https://github.com/otwld/ollama-helm) chart installs Ollama in the `models` namespace. By default it runs `qwen2.5:1.5b` for chat and `nomic-embed-text` for embeddings, on a 5 GiB volume, capped at 3 CPUs and 2.5 GiB; [the lab config](configuration.md#models) changes the models and the memory. The models download in a `postStart` hook, and the pod only turns Ready once they're on disk.
 
 Clients normally go through the gateway. To talk to Ollama directly:
 
@@ -45,18 +45,22 @@ kubectl -n models exec -it deploy/ollama -- ollama run qwen2.5:1.5b
 
 The gateway is the single front door: one OpenAI-compatible endpoint, with keys, budgets and limits per team. It needs Postgres for its records (keys, teams, spend) and Valkey for counters shared between replicas. Both run from official images with plain manifests. LiteLLM uses its official chart in **monolith mode**: one pod serves the API, the management API and the UI. The chart's default, three Deployments at 4 GiB each, wouldn't fit.
 
+The default model groups ([yours can differ](configuration.md#models)):
+
 | Model name | Backed by | What it's for |
 |---|---|---|
 | `chat-small` | `qwen2.5:1.5b` | the working chat model, with **fake prices** so budgets can run out |
-| `chat-broken` | a host that doesn't exist (5 s timeout, no retries) | shows the fallback to `chat-small` |
+| `chat-broken` | a host that doesn't exist (5 s timeout, no retries) | always there: shows the fallback to the default chat group |
 | `embed` | `nomic-embed-text` | embeddings |
+
+The probe teams, whose models follow the default chat and embedding groups:
 
 | Team (`setup teams`) | Allowed models | Limits |
 |---|---|---|
 | `payments-ai` | `chat-small`, `chat-broken` | 3 requests/min, $1000 budget |
 | `support-bot` | `chat-small`, `embed` | 600 requests/min, $1000 budget |
 
-`setup teams` saves the team keys to `.env` as `LITELLM_KEY_PAYMENTS_AI` and `LITELLM_KEY_SUPPORT_BOT`. Running it again keeps keys that still work, and applies any limit you changed in `TEAMS` (`src/llm_bonsai/catalog.py`). The budgets are generous on purpose: probes that need to run out of budget make throwaway keys.
+`setup teams` saves the team keys to `.env` as `LITELLM_KEY_PAYMENTS_AI` and `LITELLM_KEY_SUPPORT_BOT`. Running it again keeps keys that still work, and applies any limit you changed in `probe_teams` (`src/llm_bonsai/catalog.py`). The budgets are generous on purpose: probes that need to run out of budget make throwaway keys.
 
 - **Local models cost $0**, so `chat-small` carries made-up prices (about $0.005 per short chat). Otherwise no budget could ever run out.
 - **Spend shows up a few seconds late.** It's written to Postgres in batches.
@@ -171,7 +175,7 @@ With one replica, losing the pod means a full outage. Streams already in flight 
 - **From 2 to 8,** throughput stays flat while time to first token climbs. The extra requests are waiting, not computing.
 - **So scale model servers on queue depth, not CPU.** The CPU looks equally busy at 2 and at 8. vLLM exposes `num_requests_waiting` for exactly this.
 
-The defaults are `--concurrency 1,2,4,8 --duration 20 --max-tokens 64 --model chat-small`. Each worker waits for its answer before sending the next request, which is gentler than real traffic.
+The defaults are `--concurrency 1,2,4,8 --duration 20 --max-tokens 64`, against the default chat model group (`--model` picks another). Each worker waits for its answer before sending the next request, which is gentler than real traffic.
 
 ## Phase 5: App tracing and a mini eval
 

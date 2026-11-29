@@ -1,4 +1,5 @@
-"""What the lab consists of, as declared under infra/: namespaces, Services, model groups and teams."""
+"""The fixed parts of the lab: namespaces, Services, the probes' model group and teams. What the user
+configures is in lab_config."""
 
 from llm_bonsai.models import Service, Team
 
@@ -16,25 +17,39 @@ PROMETHEUS = Service(namespace=OBSERVABILITY_NAMESPACE, name="prometheus", port=
 LANGFUSE_PROJECT_ID = "llm-bonsai"
 GATEWAY_POD_LABELS = "app.kubernetes.io/name=litellm,app.kubernetes.io/component=proxy"
 
-# Model groups from infra/litellm/values.yaml. chat-broken points at a host that doesn't exist.
-CHAT_SMALL = "chat-small"
-CHAT_BROKEN = "chat-broken"
-EMBED = "embed"
+OLLAMA_URL = "http://ollama.models.svc.cluster.local:11434"
 
-# Budgets are generous on purpose: the probes that need to run out of budget create
-# their own throwaway keys, and load/chaos runs spend a few fake dollars each.
-PAYMENTS_AI = Team(
-    alias="payments-ai",
-    env_var="LITELLM_KEY_PAYMENTS_AI",
-    models=(CHAT_SMALL, CHAT_BROKEN),
-    rpm_limit=3,
-    max_budget=1000.0,
-)
-SUPPORT_BOT = Team(
-    alias="support-bot",
-    env_var="LITELLM_KEY_SUPPORT_BOT",
-    models=(CHAT_SMALL, EMBED),
-    rpm_limit=600,
-    max_budget=1000.0,
-)
-TEAMS = [PAYMENTS_AI, SUPPORT_BOT]
+# The probes' own model group, added next to the lab config's: it points at a host that doesn't exist,
+# and falls back to the default chat model group.
+CHAT_BROKEN = "chat-broken"
+BROKEN_URL = "http://does-not-exist.models.svc.cluster.local:1234"
+
+# The probe teams, always created with the limits the probes rely on.
+PAYMENTS_AI = "payments-ai"
+SUPPORT_BOT = "support-bot"
+
+
+def key_var(alias: str) -> str:
+    """The .env variable holding a team's key: support-bot → LITELLM_KEY_SUPPORT_BOT."""
+    return f"LITELLM_KEY_{alias.upper().replace('-', '_')}"
+
+
+def probe_teams(default_chat: str, default_embed: str) -> tuple[Team, Team]:
+    """Their models follow the lab config's default model groups. Budgets are generous on purpose: the
+    probes that need to run out of budget make throwaway keys, and load/chaos runs spend a few fake dollars."""
+    return (
+        Team(
+            alias=PAYMENTS_AI,
+            env_var=key_var(PAYMENTS_AI),
+            models=(default_chat, CHAT_BROKEN),
+            rpm_limit=3,
+            max_budget=1000.0,
+        ),
+        Team(
+            alias=SUPPORT_BOT,
+            env_var=key_var(SUPPORT_BOT),
+            models=(default_chat, default_embed),
+            rpm_limit=600,
+            max_budget=1000.0,
+        ),
+    )
