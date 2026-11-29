@@ -52,8 +52,11 @@ def test_the_file_overrides_only_what_it_sets(tmp_path: Path) -> None:
     [
         ('version = 1\n[access]\ndomian = "x"\n', "unknown key access.domian"),
         ("version = 1\nmodels = []\n", "unknown key models"),
-        ('version = 1\n[access.ports]\nlangfuse = "3000"\n', "access.ports.langfuse must be an integer, not '3000'"),
-        ("version = 1\n[access.ports]\nlangfuse = true\n", "access.ports.langfuse must be an integer, not True"),
+        (
+            'version = 1\n[access.ports]\nlangfuse = "3000"\n',
+            "access.ports.langfuse should be a valid integer, not '3000'",
+        ),
+        ("version = 1\n[access.ports]\nlangfuse = true\n", "access.ports.langfuse should be a valid integer, not True"),
         ('version = 1\naccess = "localhost"\n', "access must be a table"),
         ('version = 1\n[access]\ndomain = "http://localhost"\n', "access.domain must be a host name"),
         ("version = 1\n[access.ports]\ngateway = 70000\n", "access.ports.gateway must be between 1024 and 65535"),

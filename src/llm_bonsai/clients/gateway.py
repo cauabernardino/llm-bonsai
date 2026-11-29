@@ -170,5 +170,5 @@ class Gateway:
 
     def pods(self, include_terminating: bool = False) -> list[GatewayPod]:
         found = self._kube.kubectl_json("get", "pods", "-l", GATEWAY_POD_LABELS, namespace=GATEWAY.namespace)
-        pods = [GatewayPod.from_api(pod) for pod in found["items"]]
+        pods = [GatewayPod.model_validate(pod) for pod in found["items"]]
         return pods if include_terminating else [pod for pod in pods if not pod.terminating]
