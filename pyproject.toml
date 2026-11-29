@@ -1,6 +1,6 @@
 [project]
 name = "llm-bonsai"
-version = "0.1.1"
+version = "0.2.0"
 description = "A real GenAI platform, deliberately kept tiny: an LLM gateway, local models, tracing, evals and metrics on a small Kubernetes cluster, built and probed by one CLI."
 readme = "README.md"
 authors = [{ name = "Cauã Bernardino" }]
