@@ -8,8 +8,17 @@ import pytest
 
 from llm_bonsai.clients.gateway import GatewayAdmin
 from llm_bonsai.errors import LabError
-from llm_bonsai.models import DailyActivity, KeyMetadata, Metrics
-from llm_bonsai.usage import alias_from_keys, as_json, by_end_user, by_model, by_team, dollars, key_label, window
+from llm_bonsai.models import DailyActivity, KeyMetadata, SpendMetrics
+from llm_bonsai.usage import (
+    alias_from_keys,
+    as_json,
+    by_end_user,
+    by_model,
+    by_team,
+    dollars,
+    key_label,
+    window,
+)
 
 TODAY = date(2026, 11, 29)
 
@@ -18,8 +27,8 @@ def metrics(requests: int, spend: float = 0.0, failed: int = 0) -> dict[str, Any
     return {"api_requests": requests, "failed_requests": failed, "prompt_tokens": 10 * requests, "spend": spend}
 
 
-def key(requests: int, spend: float = 0.0, **metadata: Any) -> dict[str, Any]:
-    return {"metrics": metrics(requests, spend), "metadata": {"key_exists": True, **metadata}}
+def key(requests: int, spend: float = 0.0, failed: int = 0, **metadata: Any) -> dict[str, Any]:
+    return {"metrics": metrics(requests, spend, failed), "metadata": {"key_exists": True, **metadata}}
 
 
 def day(when: str, entities: dict[str, Any], model_groups: dict[str, Any] | None = None) -> DailyActivity:
@@ -60,7 +69,7 @@ TEAM_DAYS = [
                 "metrics": metrics(4, 0.04, failed=1),
                 "metadata": {"team_alias": "search"},
                 "api_key_breakdown": {
-                    "h4": key(2, 0.02, key_alias="search/alice-key", user_id="search/alice"),
+                    "h4": key(2, 0.02, failed=1, key_alias="search/alice-key", user_id="search/alice"),
                     "h5": key(2, 0.02, key_alias="hand-made"),
                 },
             },
@@ -121,7 +130,8 @@ def test_a_deleted_teams_alias_comes_back_from_its_keys() -> None:
 
 
 def test_teams_add_up_over_days_with_their_keys_under_them() -> None:
-    found = by_team(TEAM_DAYS, configured={"search"})
+    live = {"id-support", "id-search", "id-ui"}  # id-gone was deleted
+    found = by_team(TEAM_DAYS, live_teams=live, configured={"search"})
     rows = {(row.label, row.note): row for row in found}
     support = rows[("support-bot", "probe team")]
     assert support.metrics.api_requests == 4 and support.metrics.spend == pytest.approx(0.4)
@@ -149,7 +159,7 @@ def test_end_users_name_the_teams_their_keys_belong_to() -> None:
         )
     ]
     rows = by_end_user(days, {"id-search": "search"})
-    assert [(row.label, row.note) for row in rows] == [("alice", "deleted team, search"), ("chat-1234", "no team")]
+    assert [(row.label, row.note) for row in rows] == [("alice", "a deleted team, search"), ("chat-1234", "no team")]
 
 
 def test_model_groups_add_up_over_days() -> None:
@@ -181,5 +191,45 @@ def test_daily_activity_asks_for_the_whole_range_at_once() -> None:
     found = admin.daily_activity("customer", date(2026, 11, 23), TODAY, team_ids=["id-search"])
     assert [d.date for d in found] == ["2026-11-29"]
     assert seen[0].path == "/customer/daily/activity/aggregated"
-    assert dict(seen[0].params) == {"start_date": "2026-11-23", "end_date": "2026-11-29", "team_ids": "id-search"}
-    assert Metrics() + Metrics(spend=1.0) == Metrics(spend=1.0)
+    assert dict(seen[0].params) == {
+        "start_date": "2026-11-23",
+        "end_date": "2026-11-29",
+        "api_key_limit": "1000",
+        "team_ids": "id-search",
+    }
+
+
+def test_a_live_team_without_an_alias_isnt_called_deleted() -> None:
+    days = [day("2026-11-29", {"id-anonymous-team": {"metrics": metrics(1), "metadata": {"team_alias": None}}})]
+    [row] = by_team(days, live_teams={"id-anonymous-team"}, configured=set())
+    assert (row.label, row.note) == ("id-anony", "no alias")
+
+
+def test_keys_the_gateway_didnt_itemise_still_add_up_to_the_team() -> None:
+    days = [
+        day(
+            "2026-11-29",
+            {
+                "id-search": {
+                    "metrics": metrics(5, 0.5),
+                    "metadata": {"team_alias": "search"},
+                    "api_key_breakdown": {"h": key(3, 0.3, key_alias="search-key")},
+                }
+            },
+        )
+    ]
+    [row] = by_team(days, live_teams={"id-search"}, configured={"search"})
+    assert [(k.label, k.metrics.api_requests) for k in row.keys] == [("team key", 3), ("other keys", 2)]
+
+
+def test_ranges_past_the_gateways_cap_are_refused_before_asking() -> None:
+    assert window(401, None, None, TODAY)[0] == date(2025, 10, 25)
+    with pytest.raises(LabError, match="at most 401 days"):
+        window(402, None, None, TODAY)
+    with pytest.raises(LabError, match="is after today"):
+        window(None, date(2026, 12, 1), None, TODAY)
+
+
+def test_spend_metrics_add_and_subtract_without_float_crumbs() -> None:
+    three = SpendMetrics(spend=0.1) + SpendMetrics(spend=0.2)
+    assert not three - SpendMetrics(spend=0.3) and SpendMetrics(api_requests=1)

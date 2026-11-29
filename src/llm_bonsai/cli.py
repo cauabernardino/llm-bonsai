@@ -130,7 +130,13 @@ def usage_command(
         usage.By,
         typer.Option(help="member: each team with its keys. end-user: the request's `user`. model: model groups."),
     ] = usage.By.member,
-    team: Annotated[str | None, typer.Option(help="Only this team (its alias).")] = None,
+    team: Annotated[
+        str | None,
+        typer.Option(
+            help="Only this team (its alias; teams that still exist). With --by end-user: the end users of the "
+            "keys now in that team."
+        ),
+    ] = None,
     days: Annotated[int | None, typer.Option(help="The last N UTC days, today included (default 7).")] = None,
     since: Annotated[datetime | None, typer.Option(formats=["%Y-%m-%d"], help="First UTC day.")] = None,
     until: Annotated[datetime | None, typer.Option(formats=["%Y-%m-%d"], help="Last UTC day (default today).")] = None,
@@ -143,17 +149,9 @@ def usage_command(
     """
     lab = Lab.of(ctx)
     configured = {team.alias for team in lab.config.teams}
+    start, end = usage.window(days, since.date() if since else None, until.date() if until else None, usage.today_utc())
     with lab.gateway.admin() as admin:
-        usage.run(
-            admin,
-            configured,
-            by,
-            team,
-            days,
-            since.date() if since else None,
-            until.date() if until else None,
-            as_json,
-        )
+        usage.run(admin, configured=configured, by=by, team=team, start=start, end=end, as_json_output=as_json)
 
 
 @app.command("ui")

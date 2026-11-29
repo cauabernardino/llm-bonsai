@@ -21,6 +21,8 @@ from llm_bonsai.config import EnvFile
 from llm_bonsai.errors import LabError
 from llm_bonsai.models import DailyActivity, GatewayTeam, KeyInfo, Pod
 
+# The most keys LiteLLM's daily activity itemises (its default is 100).
+KEY_LIMIT = 1000
 # A port-forward pinned to a pod that is shutting down accepts connections but never
 # answers; after this long without an answer, reconnect to pick a live pod.
 RECONNECT_AFTER_S = 5
@@ -117,8 +119,12 @@ class GatewayAdmin:
         self, of: Literal["team", "customer"], start: date, end: date, team_ids: Sequence[str] = ()
     ) -> list[DailyActivity]:
         """Requests, tokens and spend per UTC day from start to end (inclusive), by team or by end user
-        ("customer" in LiteLLM's terms), with each one's keys. One call covers the whole range."""
-        params = {"start_date": start.isoformat(), "end_date": end.isoformat()}
+        ("customer" in LiteLLM's terms), with each one's keys. One call covers the whole range.
+
+        The keys are only the range's top ones by spend, KEY_LIMIT of them, so they may not add up to
+        their team's or end user's total.
+        """
+        params = {"start_date": start.isoformat(), "end_date": end.isoformat(), "api_key_limit": str(KEY_LIMIT)}
         if team_ids:
             params["team_ids"] = ",".join(team_ids)
         found = self._http.get(f"/{of}/daily/activity/aggregated", params=params).raise_for_status().json()
