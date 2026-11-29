@@ -12,7 +12,7 @@ from langfuse import propagate_attributes
 from llm_bonsai import report
 from llm_bonsai.assistant import PROMPT_NAME, SupportAssistant, Variant, ensure_prompt
 from llm_bonsai.catalog import SUPPORT_BOT
-from llm_bonsai.clients.langfuse import run_id, trace_url
+from llm_bonsai.clients.langfuse import run_id
 from llm_bonsai.lab import Lab
 from llm_bonsai.models import Observation
 
@@ -121,7 +121,7 @@ def run(lab: Lab, variant: Variant, question: str) -> None:
     report.section(f"Langfuse trace {answer.trace_id}")
     for tree_line in tree(observations):
         report.console.print(tree_line)
-    report.note(f"UI: `llm-bonsai ui`, then {trace_url(answer.trace_id)}")
+    report.note(f"UI: `llm-bonsai ui`, then {lab.langfuse.trace_url(answer.trace_id)}")
 
     report.summary(
         *takeaways(shape(observations)),

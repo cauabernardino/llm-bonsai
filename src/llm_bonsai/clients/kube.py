@@ -2,12 +2,12 @@
 
 import json
 import time
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 from llm_bonsai import report
 from llm_bonsai.clients.shell import run
-from llm_bonsai.config import LabConfig, infra_file
+from llm_bonsai.config import LabLocation, infra_file
 from llm_bonsai.errors import LabError
 from llm_bonsai.models import Chart
 
@@ -21,21 +21,21 @@ def missing_context(context: str) -> str:
 
 
 class Kube:
-    def __init__(self, config: LabConfig) -> None:
-        self.config = config
+    def __init__(self, location: LabLocation) -> None:
+        self.location = location
         self._context_found = False
 
     def require_context(self) -> None:
         """Fail with a pointer to `setup cluster` instead of kubectl's own error when the lab's context is missing."""
         if self._context_found:
             return
-        if self.config.kube_context not in run("kubectl", "config", "get-contexts", "-o", "name").split():
-            raise LabError(missing_context(self.config.kube_context))
+        if self.location.kube_context not in run("kubectl", "config", "get-contexts", "-o", "name").split():
+            raise LabError(missing_context(self.location.kube_context))
         self._context_found = True
 
     def kubectl_argv(self, namespace: str | None = None) -> list[str]:
         scope = ["-n", namespace] if namespace else []
-        return ["kubectl", "--context", self.config.kube_context, *scope]
+        return ["kubectl", "--context", self.location.kube_context, *scope]
 
     def kubectl(self, *args: str, namespace: str | None = None, stdin: str | None = None) -> str:
         self.require_context()
@@ -79,17 +79,22 @@ class Kube:
     def wait_for_crds(self, *crds: str) -> None:
         self.kubectl("wait", "--for=condition=Established", "--timeout=120s", *(f"crd/{crd}" for crd in crds))
 
-    def helm(self, *args: str, capture: bool = True) -> str:
+    def helm(self, *args: str, capture: bool = True, stdin: str | None = None) -> str:
         self.require_context()
-        return run("helm", "--kube-context", self.config.kube_context, *args, capture=capture)
+        return run("helm", "--kube-context", self.location.kube_context, *args, capture=capture, stdin=stdin)
 
-    def upgrade_args(self, chart: Chart, set_values: Iterable[str] = ()) -> list[str]:
-        """The `helm upgrade --install` arguments (after `helm --kube-context …`) for a chart."""
+    def upgrade_args(self, chart: Chart, set_values: Iterable[str] = (), values_on_stdin: bool = False) -> list[str]:
+        """The `helm upgrade --install` arguments (after `helm --kube-context …`) for a chart.
+
+        `values_on_stdin` reads one more values file from stdin, after the chart's own and before `--set`.
+        """
         args = ["upgrade", "--install", chart.release, chart.chart, "--version", chart.version, "-n", chart.namespace]
         if chart.repo:
             args += ["--repo", chart.repo]
         if chart.values:
             args += ["-f", str(infra_file(chart.values))]
+        if values_on_stdin:
+            args += ["-f", "-"]
         if chart.create_namespace:
             args.append("--create-namespace")
         if chart.wait_timeout:
@@ -98,5 +103,13 @@ class Kube:
             args += ["--set", value]
         return args
 
-    def helm_upgrade(self, chart: Chart, set_values: Iterable[str] = (), quiet: bool = False) -> None:
-        self.helm(*self.upgrade_args(chart, set_values), capture=quiet)
+    def helm_upgrade(
+        self,
+        chart: Chart,
+        set_values: Iterable[str] = (),
+        overlay: Mapping[str, Any] | None = None,
+        quiet: bool = False,
+    ) -> None:
+        """Install or upgrade `chart`. `overlay` holds the values generated from the lab config; JSON is YAML."""
+        args = self.upgrade_args(chart, set_values, values_on_stdin=overlay is not None)
+        self.helm(*args, capture=quiet, stdin=json.dumps(overlay) if overlay is not None else None)

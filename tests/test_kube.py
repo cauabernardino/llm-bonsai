@@ -6,14 +6,15 @@ import pytest
 
 from llm_bonsai.catalog import LAB_NAMESPACES
 from llm_bonsai.clients.kube import Kube
-from llm_bonsai.config import CHECKOUT, INFRA, EnvFile, LabConfig, infra_file, lab_home
+from llm_bonsai.config import CHECKOUT, INFRA, EnvFile, LabLocation, infra_file, lab_home
 from llm_bonsai.errors import LabError
+from llm_bonsai.lab_config import Access, LabConfig, Ports
 from llm_bonsai.models import Chart
 from llm_bonsai.setup import infra
 from llm_bonsai.setup.credentials import GENERATORS
 
-CONFIG = LabConfig.from_environment()
-KUBE = Kube(LabConfig(home=CONFIG.home, kube_context="lab-ctx"))
+LOCATION = LabLocation.from_environment()
+KUBE = Kube(LabLocation(home=LOCATION.home, kube_context="lab-ctx"))
 
 
 def test_upgrade_args_for_a_repo_chart_with_values_and_overrides() -> None:
@@ -33,6 +34,20 @@ def test_upgrade_args_for_a_repo_chart_with_values_and_overrides() -> None:
     ]  # fmt: skip
 
 
+def test_an_overlay_from_the_lab_config_comes_between_the_values_file_and_the_overrides() -> None:
+    chart = Chart(
+        release="langfuse", chart="langfuse", version="2", namespace="observability", values="langfuse/values.yaml"
+    )
+    args = KUBE.upgrade_args(chart, ["a=1"], values_on_stdin=True)
+    assert args[args.index("-f") :] == ["-f", str(INFRA / "langfuse/values.yaml"), "-f", "-", "--set", "a=1"]
+
+
+def test_langfuse_is_installed_for_the_configured_domain_and_port() -> None:
+    config = LabConfig(access=Access(domain="bonsai.test", ports=Ports(langfuse=3100)))
+    assert infra.langfuse_values(config) == {"langfuse": {"nextauth": {"url": "http://bonsai.test:3100"}}}
+    assert infra.langfuse_values(LabConfig()) == {"langfuse": {"nextauth": {"url": "http://localhost:3000"}}}
+
+
 def test_upgrade_args_for_an_oci_chart_creating_its_namespace() -> None:
     chart = Chart(release="x", chart="oci://registry/x", version="v2", namespace="x", create_namespace=True)
     assert KUBE.upgrade_args(chart) == [
@@ -46,7 +61,7 @@ def test_kubectl_is_pinned_to_the_lab_context() -> None:
 
 def test_context_comes_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("LLM_BONSAI_CONTEXT", "other")
-    assert LabConfig.from_environment().kube_context == "other"
+    assert LabLocation.from_environment().kube_context == "other"
 
 
 def test_every_infra_file_ships_inside_the_package() -> None:
@@ -126,8 +141,8 @@ def test_manifests_only_use_the_lab_namespaces() -> None:
 
 def test_the_lab_uses_its_own_minikube_profile_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("LLM_BONSAI_CONTEXT", raising=False)
-    config = LabConfig.from_environment()
-    assert config.kube_context == config.minikube_profile == "llm-bonsai"
+    location = LabLocation.from_environment()
+    assert location.kube_context == location.minikube_profile == "llm-bonsai"
 
 
 def test_every_minikube_command_names_the_profile(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -185,7 +200,7 @@ class FakeCluster:
 def installer(monkeypatch: pytest.MonkeyPatch, cluster: FakeCluster, env: EnvFile) -> infra.Installer:
     monkeypatch.setattr("llm_bonsai.clients.kube.run", cluster.run)
     monkeypatch.setattr(infra, "run", cluster.run)
-    return infra.Installer(Kube(LabConfig(home=env.path.parent, kube_context="lab-ctx")), env)
+    return infra.Installer(Kube(LabLocation(home=env.path.parent, kube_context="lab-ctx")), env)
 
 
 def install_secrets(monkeypatch: pytest.MonkeyPatch, cluster: FakeCluster, env: EnvFile, force: bool = False) -> None:

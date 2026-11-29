@@ -55,7 +55,7 @@ def show_langfuse(langfuse: Langfuse, user_id: str) -> list[Observation]:
             describe_failure(generation.status_message) if failed else generation.model,
         )
     report.show(attempts)
-    report.note(f"UI: `llm-bonsai ui`, then http://localhost:3000 → Tracing → filter User ID = {user_id}")
+    report.note(f"UI: `llm-bonsai ui`, then {langfuse.ui_url} → Tracing → filter User ID = {user_id}")
     return generations
 
 

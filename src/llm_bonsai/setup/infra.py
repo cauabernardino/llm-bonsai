@@ -14,6 +14,7 @@ from llm_bonsai.clients.kube import Kube
 from llm_bonsai.clients.shell import run
 from llm_bonsai.config import EnvFile, infra_file
 from llm_bonsai.errors import LabError
+from llm_bonsai.lab_config import LabConfig
 from llm_bonsai.models import Chart
 from llm_bonsai.setup import credentials
 
@@ -119,6 +120,11 @@ def foreign_namespaces(namespaces: Iterable[dict[str, Any]]) -> list[str]:
     ]
 
 
+def langfuse_values(config: LabConfig) -> dict[str, Any]:
+    """What the lab config sets in the Langfuse chart: the one URL its login works on."""
+    return {"langfuse": {"nextauth": {"url": config.access.langfuse_url}}}
+
+
 class Installer:
     def __init__(self, kube: Kube, env: EnvFile) -> None:
         self._kube = kube
@@ -172,8 +178,8 @@ class Installer:
         self._kube.helm_upgrade(CLICKHOUSE_OPERATOR)
         self._kube.wait_for_crds("clickhouseclusters.clickhouse.com", "keeperclusters.clickhouse.com")
 
-    def install_langfuse(self) -> None:
-        self._kube.helm_upgrade(LANGFUSE)
+    def install_langfuse(self, config: LabConfig) -> None:
+        self._kube.helm_upgrade(LANGFUSE, overlay=langfuse_values(config))
         self._kube.wait_ready(OBSERVABILITY_NAMESPACE, timeout_s=900)
 
     def install_prometheus(self, scrape_key: str) -> None:
@@ -193,7 +199,7 @@ class Installer:
         self._kube.helm_upgrade(LITELLM, set_values, quiet=quiet)
         self._kube.wait_ready(GATEWAY_NAMESPACE, quiet=quiet)
 
-    def install_all(self) -> None:
+    def install_all(self, config: LabConfig) -> None:
         # Langfuse goes before LiteLLM so the gateway's first requests are traced.
         steps: list[tuple[str, Callable[[], None]]] = [
             ("namespaces", self.install_namespaces),
@@ -203,7 +209,7 @@ class Installer:
             ("valkey", self.install_valkey),
             ("cert-manager", self.install_cert_manager),
             ("clickhouse-operator", self.install_clickhouse_operator),
-            ("langfuse", self.install_langfuse),
+            ("langfuse", partial(self.install_langfuse, config)),
             ("litellm", self.install_litellm),
         ]
         for number, (name, step) in enumerate(steps, start=1):
@@ -264,5 +270,5 @@ class Installer:
             return "no volumes left behind\n"
         self._kube.kubectl("delete", "pv", "--ignore-not-found", *names)
         if paths:
-            run("minikube", "ssh", "-p", self._kube.config.minikube_profile, "--", "sudo", "rm", "-rf", *paths)
+            run("minikube", "ssh", "-p", self._kube.location.minikube_profile, "--", "sudo", "rm", "-rf", *paths)
         return f"deleted {len(names)} leftover volumes and {len(paths)} data directories on the node\n"

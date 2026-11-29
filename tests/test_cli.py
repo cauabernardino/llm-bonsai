@@ -1,10 +1,15 @@
+from pathlib import Path
+
 import httpx
 import pytest
 import typer
 from typer.core import TyperGroup
 from typer.testing import CliRunner
 
+from llm_bonsai import cli
 from llm_bonsai.cli import app, describe
+from llm_bonsai.errors import LabError
+from llm_bonsai.lab_config import Access, Ports
 from llm_bonsai.probe.cli import concurrency_levels
 
 
@@ -18,7 +23,8 @@ def subcommands(*path: str) -> set[str]:
 
 
 def test_command_tree() -> None:
-    assert subcommands() == {"setup", "probe", "ui", "chat", "teardown"}
+    assert subcommands() == {"setup", "probe", "ui", "chat", "config", "teardown"}
+    assert subcommands("config") == {"init", "show"}
     assert subcommands("setup") == {
         "preflight", "cluster", "namespaces", "secrets", "ollama", "postgres", "valkey",
         "cert-manager", "clickhouse-operator", "langfuse", "litellm", "all", "teams", "prometheus",
@@ -61,3 +67,53 @@ def test_describe_falls_back_to_detail_or_text() -> None:
         "x", request=request, response=httpx.Response(502, text="bad\ngateway", request=request)
     )
     assert describe(error).endswith("HTTP 502: bad gateway")
+
+
+def test_ui_serves_each_page_on_the_lab_configs_domain_and_ports() -> None:
+    access = Access(domain="bonsai.test", ports=Ports(langfuse=3100, gateway=4100, prometheus=9100))
+    assert [(page.port, page.url) for page in cli.pages(access, prometheus=True)] == [
+        (3100, "http://bonsai.test:3100"),
+        (4100, "http://bonsai.test:4100/ui"),
+        (9100, "http://bonsai.test:9100"),
+    ]
+    assert [page.name for page in cli.pages(Access(), prometheus=False)] == ["Langfuse", "LiteLLM UI"]
+
+
+def test_ui_warns_when_langfuse_was_installed_for_another_url() -> None:
+    assert cli.login_mismatch("http://localhost:3000", "http://localhost:3000") is None
+    assert cli.login_mismatch(None, "http://localhost:3000") is None
+    warning = cli.login_mismatch("http://localhost:3000", "http://bonsai.test:3000")
+    assert warning is not None and "setup langfuse" in warning
+
+
+def test_ui_reads_the_url_langfuse_was_installed_for() -> None:
+    assert cli.nextauth_url('{"langfuse": {"nextauth": {"url": "http://localhost:3000"}}}') == "http://localhost:3000"
+    assert cli.nextauth_url("null") is None  # helm's answer for a release without values
+    assert cli.nextauth_url('{"langfuse": {"salt": {}}}') is None
+    assert cli.nextauth_url('{"langfuse": {"nextauth": {"url": 3000}}}') is None
+
+
+def test_config_init_writes_the_starter_once(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("LLM_BONSAI_HOME", str(tmp_path))
+    assert CliRunner().invoke(app, ["config", "init"]).exit_code == 0
+    assert (tmp_path / "bonsai.toml").read_text().startswith("# The lab config")
+    again = CliRunner().invoke(app, ["config", "init"])
+    assert again.exit_code == 1 and isinstance(again.exception, LabError) and "already exists" in str(again.exception)
+
+
+def test_config_show_prints_the_effective_config_as_a_file(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("LLM_BONSAI_HOME", str(tmp_path))
+    (tmp_path / "bonsai.toml").write_text('version = 1\n[access]\ndomain = "bonsai.localhost"\n')
+    assert CliRunner().invoke(app, ["config", "show"]).exit_code == 0
+    toml = CliRunner().invoke(app, ["config", "show", "--format", "toml"])
+    assert toml.output.startswith("version = 1\n") and 'domain = "bonsai.localhost"' in toml.output
+
+
+def test_a_broken_config_doesnt_block_commands_that_dont_need_it(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("LLM_BONSAI_HOME", str(tmp_path))
+    (tmp_path / "bonsai.toml").write_text("not = [valid\n")
+    again = CliRunner().invoke(app, ["config", "init"])
+    assert isinstance(again.exception, LabError) and "already exists" in str(again.exception)
+    assert CliRunner().invoke(app, ["teardown"], input="n\n").output.startswith("Delete the lab")

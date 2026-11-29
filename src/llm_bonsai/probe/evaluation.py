@@ -21,7 +21,7 @@ from rich.text import Text
 from llm_bonsai import report
 from llm_bonsai.assistant import PROMPT_NAME, SupportAssistant, Variant, ensure_prompt
 from llm_bonsai.catalog import CHAT_SMALL, SUPPORT_BOT
-from llm_bonsai.clients.langfuse import Langfuse, experiments_url
+from llm_bonsai.clients.langfuse import Langfuse
 from llm_bonsai.lab import Lab
 
 if TYPE_CHECKING:  # the SDK doesn't re-export it, so it can only come from its private package
@@ -280,11 +280,11 @@ def run(lab: Lab, variant: Variant, judge: bool) -> None:
         replies = ", ".join(f"{reply!r} ×{n}" if n > 1 else repr(reply) for reply, n in unparsed.most_common())
         report.line(("Judge replies that didn't parse (shown as ?): ", "yellow"), replies)
     report.console.print()
-    report.line(("UI ", "bold"), ("(`llm-bonsai ui` first): ", "dim"), experiments_url(experiment_id))
+    report.line(("UI ", "bold"), ("(`llm-bonsai ui` first): ", "dim"), lab.langfuse.experiments_url(experiment_id))
     if previous:
         report.line(
             (f"Side by side with the latest {other_variant(variant)} run: ", "bold"),
-            experiments_url(previous, experiment_id),
+            lab.langfuse.experiments_url(previous, experiment_id),
         )
 
     report.summary(

@@ -38,6 +38,7 @@ flowchart LR
 
 - [Quick start](#quick-start)
 - [Lab home](#lab-home)
+- [Configure your lab](#configure-your-lab)
 - [Memory budget](#memory-budget)
 - [Run it, check it, analyze it](#run-it-check-it-analyze-it)
   - [Where to look](#where-to-look)
@@ -112,13 +113,38 @@ Good to know:
 
 ## Lab home
 
-The CLI ships its Helm values and manifests inside the package (`src/llm_bonsai/infra/`), so an installed `llm-bonsai` needs no checkout. Only `.env` lives outside it, in the **lab home**:
+The CLI ships its Helm values and manifests inside the package (`src/llm_bonsai/infra/`), so an installed `llm-bonsai` needs no checkout. Only `.env` and your optional `bonsai.toml` (see [Configure your lab](#configure-your-lab)) live outside it, in the **lab home**:
 
 1. `$LLM_BONSAI_HOME`, if set;
 2. else the checkout, when running from one with `uv run`;
 3. else `~/.config/llm-bonsai/` (or `$XDG_CONFIG_HOME/llm-bonsai/`), which is where an installed CLI keeps it.
 
 **A different lab home means a different `.env`.** New passwords for a running lab wouldn't match its databases, so `setup secrets` refuses to generate them while the lab's Secrets exist (`--force` overrides). To drive a lab you built with `uv run` from the installed CLI, run `export LLM_BONSAI_HOME=/path/to/llm-bonsai`.
+
+## Configure your lab
+
+Everything works without configuration. To change it, write a commented starter with every default and edit it:
+
+```bash
+llm-bonsai config init    # writes bonsai.toml in the lab home; never overwrites one
+llm-bonsai config show    # the effective config: each setting, whether it comes from the file, and which step applies it
+```
+
+```toml
+version = 1                 # the file's schema version; a newer llm-bonsai reads older files
+
+[access]
+domain = "localhost"        # the host name the web pages are reached on
+
+[access.ports]              # the local ports `llm-bonsai ui` serves each page on
+langfuse = 3000
+gateway = 4000
+prometheus = 9090
+```
+
+- **The domain must resolve to this machine.** `ui` forwards ports on loopback only, so use `localhost`, a `*.localhost` name (browsers resolve those themselves), or a name mapped to `127.0.0.1` in `/etc/hosts`. `config show` and `ui` warn when it points elsewhere. Reaching the lab from other machines is planned separately ([ADR 0001](docs/adr/0001-local-first-network-later.md)).
+- **Langfuse only accepts logins on the URL it was installed with.** After changing the domain or its port, run `llm-bonsai setup langfuse`; `ui` warns until you do.
+- **Reading is strict.** An unknown key or a wrong type is an error naming the file and the key, so a typo never silently falls back to a default. `config show --format toml` prints the effective config as a file in the current schema version.
 
 ## Memory budget
 
@@ -155,7 +181,7 @@ Each probe opens its own port-forwards, so nothing else has to be running. Each 
 
 ### Where to look
 
-`llm-bonsai ui` forwards these to your machine until Ctrl-C. The credentials are in `.env`. The ports are fixed, unlike the probes' tunnels: Langfuse only accepts logins on the URL it was installed with (`NEXTAUTH_URL=http://localhost:3000`).
+`llm-bonsai ui` forwards these to your machine until Ctrl-C. The credentials are in `.env`. The URLs below are the defaults; the [lab config](#configure-your-lab) moves them. The ports are fixed, unlike the probes' tunnels: Langfuse only accepts logins on the URL it was installed with (its `NEXTAUTH_URL`).
 
 | What | URL | Log in with |
 |---|---|---|
@@ -199,7 +225,7 @@ Replies stream token by token. The gateway and the model are stateless, so the C
 
 ### Talk to the gateway yourself
 
-With `llm-bonsai ui` running in another terminal:
+With `llm-bonsai ui` running in another terminal (default domain and ports):
 
 ```bash
 set -a; . ~/.config/llm-bonsai/.env; set +a   # load the keys (./.env in a checkout); sourcing strips their quotes
@@ -247,9 +273,10 @@ Seven phases, each adding one piece: cluster, model, gateway, tracing, probes, a
 Makefile                  shortcuts for the CLI, plus `make check` (ruff, mypy and pyright strict, pytest)
 src/llm_bonsai/           the package behind the `llm-bonsai` command
   infra/                  what the CLI installs (Helm values, plain manifests); ships in the wheel
-  cli.py                  root command: setup / probe / ui / chat / teardown
+  cli.py                  root command: setup / probe / ui / chat / config / teardown
   lab.py                  Lab: the clients one command uses, closed (with its port-forwards) when it ends
-  config.py               lab home, .env (the only source of credentials), kube context, infra files
+  config.py               where the lab is: lab home, .env (the only source of credentials), kube context, infra files
+  lab_config.py           bonsai.toml: the user's lab config, read strictly and versioned
   catalog.py              namespaces, Services, model groups, teams
   models.py               shared records
   assistant.py            the demo support assistant

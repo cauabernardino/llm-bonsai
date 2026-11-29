@@ -13,7 +13,7 @@ The directory holding a lab's credentials and its lab config.
 _Avoid_: config dir, workspace
 
 **Lab config**:
-The user's hand-written description of their lab: its model groups, teams and domain. When it is absent, the built-in defaults apply.
+The user's hand-written description of their lab: its model groups, teams, domain and ports. When it is absent, the built-in defaults apply.
 _Avoid_: settings, values
 
 **Component**:

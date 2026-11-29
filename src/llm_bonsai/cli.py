@@ -1,29 +1,35 @@
 """The `llm-bonsai` command.
 
-`setup` builds the lab, `probe` pokes it, `ui` opens it in a browser, `teardown` removes it.
+`setup` builds the lab, `probe` pokes it, `ui` opens it in a browser, `config` shows how it's
+configured, `teardown` removes it.
 """
 
+import json
 import signal
 import sys
 import threading
 from dataclasses import dataclass
+from enum import StrEnum
 from types import FrameType
 from typing import Annotated, TypeGuard
 
 import httpx
+import tomli_w
 import typer
 from rich.text import Text
 
-from llm_bonsai import __version__, chat, report
+from llm_bonsai import __version__, chat, lab_config, report
 from llm_bonsai.catalog import CHAT_SMALL, GATEWAY, LANGFUSE, PROMETHEUS
 from llm_bonsai.clients.tunnels import PortForward, port_in_use
-from llm_bonsai.config import LabConfig
+from llm_bonsai.config import LabLocation
 from llm_bonsai.errors import LabError
 from llm_bonsai.lab import Lab
+from llm_bonsai.lab_config import Access
 from llm_bonsai.models import Service
 from llm_bonsai.probe.cli import app as probe_app
 from llm_bonsai.setup import infra
 from llm_bonsai.setup.cli import app as setup_app
+from llm_bonsai.setup.infra import LANGFUSE as LANGFUSE_CHART
 
 app = typer.Typer(
     help="A real GenAI platform, deliberately kept tiny: LiteLLM, Ollama, Langfuse and Prometheus on Kubernetes.",
@@ -35,47 +41,105 @@ app.add_typer(setup_app, name="setup")
 app.add_typer(probe_app, name="probe")
 
 
+class ShowFormat(StrEnum):
+    table = "table"
+    toml = "toml"
+
+
 @dataclass(frozen=True)
 class Page:
     service: Service
     port: int
     name: str
-    path: str
+    url: str
     login: str
 
-    @property
-    def url(self) -> str:
-        return f"http://localhost:{self.port}{self.path}"
+
+def pages(access: Access, prometheus: bool) -> list[Page]:
+    """What `ui` forwards, on the lab config's ports: fixed ones, unlike the commands' own tunnels,
+    because Langfuse's login only works on the URL it was installed with."""
+    ports = access.ports
+    found = [
+        Page(
+            LANGFUSE, ports.langfuse, "Langfuse", access.langfuse_url, "LANGFUSE_INIT_USER_EMAIL / _PASSWORD from .env"
+        ),
+        Page(
+            GATEWAY,
+            ports.gateway,
+            "LiteLLM UI",
+            access.url(ports.gateway, "/ui"),
+            "user admin, password LITELLM_MASTER_KEY from .env",
+        ),
+    ]
+    if prometheus:
+        found.append(
+            Page(
+                PROMETHEUS,
+                ports.prometheus,
+                "Prometheus",
+                access.url(ports.prometheus),
+                "no login; Status → Targets lists the gateway pods",
+            )
+        )
+    return found
 
 
-# Fixed ports, unlike the commands' own tunnels: Langfuse's login only works on the
-# URL it was configured with (NEXTAUTH_URL=http://localhost:3000).
-PAGES = [
-    Page(LANGFUSE, 3000, "Langfuse", "", "LANGFUSE_INIT_USER_EMAIL / _PASSWORD from .env"),
-    Page(GATEWAY, 4000, "LiteLLM UI", "/ui", "user admin, password LITELLM_MASTER_KEY from .env"),
-]
-PROMETHEUS_PAGE = Page(PROMETHEUS, 9090, "Prometheus", "", "no login; Status → Targets lists the gateway pods")
+def login_mismatch(installed: str | None, configured: str) -> str | None:
+    """Why logging in to Langfuse would fail, if the lab config moved it since `setup langfuse`."""
+    if installed is None or installed == configured:
+        return None
+    return (
+        f"Langfuse was installed for {installed}, but the lab config says {configured}: its login only works on "
+        "the first. Run `llm-bonsai setup langfuse` to move it."
+    )
+
+
+def nextauth_url(helm_values: str) -> str | None:
+    """The URL Langfuse was installed for, from `helm get values -o json` (`null` when there are none)."""
+    try:
+        url: object = json.loads(helm_values)["langfuse"]["nextauth"]["url"]
+    except (KeyError, TypeError):
+        return None
+    return url if isinstance(url, str) else None
+
+
+def installed_langfuse_url(lab: Lab) -> str | None:
+    try:
+        values = lab.kube.helm("get", "values", LANGFUSE_CHART.release, "-n", LANGFUSE.namespace, "-o", "json")
+    except LabError:
+        return None  # not installed: the port-forward will say so
+    return nextauth_url(values)
 
 
 @app.command("ui")
 def ui(ctx: typer.Context) -> None:
-    """Open Langfuse on localhost:3000, the LiteLLM UI on localhost:4000 and, if installed, Prometheus on
-    localhost:9090, until Ctrl-C."""
-    kube = Lab.of(ctx).kube
-    pages = list(PAGES)
-    if kube.kubectl(
-        "get", "service", PROMETHEUS.name, "--ignore-not-found", "-o", "name", namespace=PROMETHEUS.namespace
-    ):
-        pages.append(PROMETHEUS_PAGE)
-    busy = [page.port for page in pages if port_in_use(page.port)]
+    """Open Langfuse, the LiteLLM UI and, if installed, Prometheus in the browser, until Ctrl-C.
+
+    They are served on the domain and ports in the lab config (default localhost:3000, :4000 and :9090).
+    """
+    lab = Lab.of(ctx)
+    kube, access = lab.kube, lab.config.access
+    prometheus = bool(
+        kube.kubectl(
+            "get", "service", PROMETHEUS.name, "--ignore-not-found", "-o", "name", namespace=PROMETHEUS.namespace
+        )
+    )
+    selected = pages(access, prometheus)
+    busy = [page.port for page in selected if port_in_use(page.port)]
     if busy:
         raise LabError(f"port {' and '.join(map(str, busy))} already in use (an old `kubectl port-forward`?)")
-    forwards = [PortForward(kube, page.service, page.port) for page in pages]
+    for warning in (
+        lab_config.domain_warning(access.domain),
+        login_mismatch(installed_langfuse_url(lab), access.langfuse_url),
+    ):
+        if warning:
+            report.line(("warning: ", "bold yellow"), warning)
+    forwards = [PortForward(kube, page.service, page.port) for page in selected]
     try:
         for forward in forwards:
             forward.open()
         open_pages = report.table("", "URL", "log in", title="Forwarded to this machine")
-        for page in pages:
+        for page in selected:
             open_pages.add_row(Text(page.name, style="bold"), page.url, page.login)
         report.console.print(open_pages)
         report.note("Ctrl-C closes them.")
@@ -85,6 +149,58 @@ def ui(ctx: typer.Context) -> None:
     finally:
         for forward in forwards:
             forward.close()
+
+
+config_app = typer.Typer(
+    help="The lab config, bonsai.toml in the lab home: its domain and ports.", no_args_is_help=True
+)
+app.add_typer(config_app, name="config")
+
+
+@config_app.command("init")
+def config_init(ctx: typer.Context) -> None:
+    """Write a commented bonsai.toml with every default, to edit. Never overwrites one."""
+    path = Lab.of(ctx).location.home / lab_config.FILE_NAME
+    if path.exists():
+        raise LabError(f"{path} already exists; edit it, or delete it to start over")
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path.write_text(lab_config.STARTER)
+    report.line(("wrote ", "bold green"), str(path), " — edit it, then `llm-bonsai config show`")
+
+
+@config_app.command("show")
+def config_show(
+    ctx: typer.Context,
+    fmt: Annotated[
+        ShowFormat,
+        typer.Option(
+            "--format",
+            help="table: each setting, where it comes from and what applies it. "
+            "toml: the effective config as a current-version file.",
+        ),
+    ] = ShowFormat.table,
+) -> None:
+    """Print the effective lab config: the file's values, and the defaults for what it leaves out."""
+    lab = Lab.of(ctx)
+    config = lab.config
+    if fmt is ShowFormat.toml:
+        # Not through rich, which would wrap long lines: this output is meant to be saved as a file.
+        sys.stdout.write(tomli_w.dumps(lab_config.document(config)))
+        return
+    if config.path is None:
+        source = (
+            f"no {lab_config.FILE_NAME} in {lab.location.home}: built-in defaults (`llm-bonsai config init` writes one)"
+        )
+    else:
+        source = str(config.path)
+    report.line(("Lab config ", "bold"), source)
+    table = report.table("setting", "value", "from", "applied by")
+    for key, value, set_in_file in lab_config.settings(config):
+        table.add_row(key, value, "file" if set_in_file else Text("default", style="dim"), lab_config.APPLIED_BY[key])
+    report.show(table)
+    warning = lab_config.domain_warning(config.access.domain)
+    if warning:
+        report.line(("warning: ", "bold yellow"), warning)
 
 
 @app.command("chat")
@@ -106,7 +222,7 @@ def teardown(
     yes: Annotated[bool, typer.Option("--yes", "-y", help="Don't ask for confirmation.")] = False,
 ) -> None:
     """Uninstall the lab and all its data (model downloads, traces), keeping the cluster and its operators."""
-    profile = Lab.of(ctx).config.minikube_profile
+    profile = Lab.of(ctx).location.minikube_profile
     if not yes:
         what = f"the whole minikube profile {profile!r}" if cluster else "the lab's releases and all their data"
         typer.confirm(f"Delete {what}?", abort=True)
@@ -130,7 +246,7 @@ def root(
     ] = False,
 ) -> None:
     # Closed when the command finishes, fails or is interrupted: that is what closes its port-forwards.
-    ctx.obj = ctx.with_resource(Lab(LabConfig.from_environment()))
+    ctx.obj = ctx.with_resource(Lab(LabLocation.from_environment()))
 
 
 def exit_on_sigterm(signum: int, frame: FrameType | None) -> None:
