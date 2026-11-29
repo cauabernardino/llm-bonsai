@@ -1,11 +1,13 @@
+"""`llm-bonsai probe`: poke the running lab and explain what happened."""
+
 from typing import Annotated
 
 import typer
 
-from llm_bonsai.assistant import Variant
-from llm_bonsai.commands.probe import app as app_probe
-from llm_bonsai.commands.probe import cache, chaos, evaluation, fallback, limits, load, replicas, smoke
-from llm_bonsai.lab import Lab
+from llm_bonsai.commands.context import lab_of
+from llm_bonsai.core.assistant import Variant
+from llm_bonsai.core.probes import app as app_probe
+from llm_bonsai.core.probes import cache, chaos, evaluation, fallback, limits, load, replicas, smoke
 
 app = typer.Typer(
     help="Poke the running lab and explain what happened.",
@@ -16,32 +18,32 @@ app = typer.Typer(
 @app.command("smoke")
 def smoke_command(ctx: typer.Context) -> None:
     """Check chat, streaming, embeddings, model access and Langfuse tracing end to end."""
-    if not smoke.run(Lab.of(ctx)):
+    if not smoke.run(lab_of(ctx)):
         raise typer.Exit(code=1)
 
 
 @app.command("fallback")
 def fallback_command(ctx: typer.Context) -> None:
     """Call chat-broken and show the gateway's fallback to the default chat model group."""
-    fallback.run(Lab.of(ctx))
+    fallback.run(lab_of(ctx))
 
 
 @app.command("limits")
 def limits_command(ctx: typer.Context) -> None:
     """Hit a 3 requests/minute limit, then spend through a small budget (~1.5 min: waits out the window)."""
-    limits.run(Lab.of(ctx))
+    limits.run(lab_of(ctx))
 
 
 @app.command("cache")
 def cache_command(ctx: typer.Context) -> None:
     """Show a cache hit, an exact-match miss and a request that skips the cache."""
-    cache.run(Lab.of(ctx))
+    cache.run(lab_of(ctx))
 
 
 @app.command("chaos")
 def chaos_command(ctx: typer.Context) -> None:
     """Delete the gateway pod under load and measure the outage (~2 min)."""
-    chaos.run(Lab.of(ctx))
+    chaos.run(lab_of(ctx))
 
 
 @app.command("replicas")
@@ -53,7 +55,7 @@ def replicas_command(
 
     Takes ~2.5 min: redeploys the gateway 3 times, ending at 1 replica.
     """
-    replicas.run(Lab.of(ctx), keep_replicas)
+    replicas.run(lab_of(ctx), keep_replicas)
 
 
 def concurrency_levels(value: str) -> list[int]:
@@ -80,7 +82,7 @@ def load_command(
     max_tokens: Annotated[int, typer.Option(min=1, help="Cap on generated tokens per request.")] = 64,
 ) -> None:
     """Sweep concurrency levels and report latency, TTFT (time to first token) and errors, to watch requests queue."""
-    load.run(Lab.of(ctx), concurrency_levels(concurrency), duration, model, max_tokens)
+    load.run(lab_of(ctx), concurrency_levels(concurrency), duration, model, max_tokens)
 
 
 PromptOption = Annotated[Variant, typer.Option("--prompt", help="Which version of the support-answer prompt to use.")]
@@ -93,7 +95,7 @@ def app_command(
     question: Annotated[str, typer.Option(help="What the customer asks.")] = "How long does a refund take?",
 ) -> None:
     """Ask the support assistant one question and show its nested trace in Langfuse."""
-    app_probe.run(Lab.of(ctx), prompt, question)
+    app_probe.run(lab_of(ctx), prompt, question)
 
 
 @app.command("eval")
@@ -105,4 +107,4 @@ def eval_command(
     ] = True,
 ) -> None:
     """Score the support assistant over a Langfuse dataset, as one experiment run (~40 s)."""
-    evaluation.run(Lab.of(ctx), prompt, judge)
+    evaluation.run(lab_of(ctx), prompt, judge)

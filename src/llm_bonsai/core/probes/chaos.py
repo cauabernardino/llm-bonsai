@@ -14,7 +14,7 @@ from rich.text import Text
 from llm_bonsai import report
 from llm_bonsai.catalog import GATEWAY, SUPPORT_BOT
 from llm_bonsai.clients.gateway import Gateway
-from llm_bonsai.commands.probe import load
+from llm_bonsai.core.probes import load
 from llm_bonsai.lab import Lab
 
 CONCURRENCY = 2

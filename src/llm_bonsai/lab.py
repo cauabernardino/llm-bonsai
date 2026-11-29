@@ -1,15 +1,12 @@
-"""The `Lab`: everything a command talks to, built once per command and closed when it ends."""
+"""The `Lab`: the clients one command talks to, built once per command and closed when it ends."""
 
 from functools import cached_property
 from types import TracebackType
-
-import typer
 
 from llm_bonsai.clients.gateway import Gateway
 from llm_bonsai.clients.kube import Kube
 from llm_bonsai.clients.langfuse import Langfuse
 from llm_bonsai.clients.tunnels import Tunnels
-from llm_bonsai.commands.setup.infra import Installer
 from llm_bonsai.config import lab_config
 from llm_bonsai.config.location import LabLocation
 
@@ -23,7 +20,6 @@ class Lab:
         self.kube = Kube(location)
         self.tunnels = Tunnels(self.kube)
         self.gateway = Gateway(self.tunnels, self.kube, self.env)
-        self.installer = Installer(self.kube, self.env)
 
     @cached_property
     def config(self) -> lab_config.LabConfig:
@@ -33,14 +29,6 @@ class Lab:
     @cached_property
     def langfuse(self) -> Langfuse:
         return Langfuse(self.tunnels, self.env, self.config.access.langfuse_url)
-
-    @classmethod
-    def of(cls, ctx: typer.Context) -> "Lab":
-        """The Lab the root command put on the context."""
-        lab = ctx.find_object(cls)
-        if lab is None:
-            raise RuntimeError("no Lab on the context; commands must run under the root `llm-bonsai` app")
-        return lab
 
     def close(self) -> None:
         if "langfuse" in self.__dict__:  # only if a command used it

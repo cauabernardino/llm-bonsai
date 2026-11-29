@@ -18,7 +18,7 @@ from typing import Any, cast
 from rich.text import Text
 
 from llm_bonsai import report
-from llm_bonsai.commands.setup.infra import CLUSTER_CPUS, CLUSTER_DISK_GB, CLUSTER_MEMORY_GIB, KUBERNETES_VERSION
+from llm_bonsai.core.install.infra import CLUSTER_CPUS, CLUSTER_DISK_GB, CLUSTER_MEMORY_GIB, KUBERNETES_VERSION
 
 GIB = 1024**3
 SUPPORTED_SYSTEMS = {"Darwin": "macOS", "Linux": "Linux"}

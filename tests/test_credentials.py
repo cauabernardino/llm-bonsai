@@ -6,8 +6,8 @@ from pathlib import Path
 import pytest
 from dotenv import dotenv_values
 
-from llm_bonsai.commands.setup import credentials
 from llm_bonsai.config.env import EnvFile
+from llm_bonsai.core.install import credentials
 from llm_bonsai.errors import LabError
 
 

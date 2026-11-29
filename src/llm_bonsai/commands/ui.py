@@ -1,101 +1,32 @@
-"""`llm-bonsai ui`: Langfuse, the LiteLLM UI and Prometheus forwarded to this machine, until Ctrl-C."""
+"""`llm-bonsai ui`: the lab's web pages forwarded to this machine, until Ctrl-C."""
 
-import json
 import threading
-from dataclasses import dataclass
 
+import typer
 from rich.text import Text
 
 from llm_bonsai import report
-from llm_bonsai.catalog import GATEWAY, LANGFUSE, PROMETHEUS
 from llm_bonsai.clients.tunnels import PortForward, port_in_use
-from llm_bonsai.commands.setup.infra import LANGFUSE as LANGFUSE_CHART
+from llm_bonsai.commands.context import lab_of
 from llm_bonsai.config import lab_config
-from llm_bonsai.config.lab_config import Access
+from llm_bonsai.core.pages import installed_langfuse_url, login_mismatch, pages, prometheus_installed
 from llm_bonsai.errors import LabError
-from llm_bonsai.lab import Lab
-from llm_bonsai.models.lab import Service
 
 
-@dataclass(frozen=True)
-class Page:
-    service: Service
-    port: int
-    name: str
-    url: str
-    login: str
+def command(ctx: typer.Context) -> None:
+    """Open Langfuse, the LiteLLM UI and, if installed, Prometheus in the browser, until Ctrl-C.
 
-
-def pages(access: Access, prometheus: bool) -> list[Page]:
-    """What `ui` forwards, on the lab config's ports: fixed ones, unlike the commands' own tunnels,
-    because Langfuse's login only works on the URL it was installed with."""
-    ports = access.ports
-    found = [
-        Page(
-            LANGFUSE, ports.langfuse, "Langfuse", access.langfuse_url, "LANGFUSE_INIT_USER_EMAIL / _PASSWORD from .env"
-        ),
-        Page(
-            GATEWAY,
-            ports.gateway,
-            "LiteLLM UI",
-            access.url(ports.gateway, "/ui"),
-            "user admin, password LITELLM_MASTER_KEY from .env",
-        ),
-    ]
-    if prometheus:
-        found.append(
-            Page(
-                PROMETHEUS,
-                ports.prometheus,
-                "Prometheus",
-                access.url(ports.prometheus),
-                "no login; Status → Targets lists the gateway pods",
-            )
-        )
-    return found
-
-
-def login_mismatch(installed: str | None, configured: str) -> str | None:
-    """Why logging in to Langfuse would fail, if the lab config moved it since `setup langfuse`."""
-    if installed is None or installed == configured:
-        return None
-    return (
-        f"Langfuse was installed for {installed}, but the lab config says {configured}: its login only works on "
-        "the first. Run `llm-bonsai setup langfuse` to move it."
-    )
-
-
-def nextauth_url(helm_values: str) -> str | None:
-    """The URL Langfuse was installed for, from `helm get values -o json` (`null` when there are none)."""
-    try:
-        url: object = json.loads(helm_values)["langfuse"]["nextauth"]["url"]
-    except (KeyError, TypeError):
-        return None
-    return url if isinstance(url, str) else None
-
-
-def installed_langfuse_url(lab: Lab) -> str | None:
-    try:
-        values = lab.kube.helm("get", "values", LANGFUSE_CHART.release, "-n", LANGFUSE.namespace, "-o", "json")
-    except LabError:
-        return None  # not installed: the port-forward will say so
-    return nextauth_url(values)
-
-
-def run(lab: Lab) -> None:
+    They are served on the domain and ports in the lab config (default localhost:3000, :4000 and :9090).
+    """
+    lab = lab_of(ctx)
     kube, access = lab.kube, lab.config.access
-    prometheus = bool(
-        kube.kubectl(
-            "get", "service", PROMETHEUS.name, "--ignore-not-found", "-o", "name", namespace=PROMETHEUS.namespace
-        )
-    )
-    selected = pages(access, prometheus)
+    selected = pages(access, prometheus_installed(kube))
     busy = [page.port for page in selected if port_in_use(page.port)]
     if busy:
         raise LabError(f"port {' and '.join(map(str, busy))} already in use (an old `kubectl port-forward`?)")
     for warning in (
         lab_config.domain_warning(access.domain),
-        login_mismatch(installed_langfuse_url(lab), access.langfuse_url),
+        login_mismatch(installed_langfuse_url(kube), access.langfuse_url),
     ):
         if warning:
             report.line(("warning: ", "bold yellow"), warning)

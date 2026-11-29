@@ -1,1 +1,5 @@
-"""One module or package per `llm-bonsai` command. `cli.py` declares their options and calls in here."""
+"""The `llm-bonsai` CLI: one module per command or command group, on top of `core`.
+
+Commands own what is specific to a terminal: options, confirmations, tables, exit codes.
+`main` is the root app that registers them.
+"""

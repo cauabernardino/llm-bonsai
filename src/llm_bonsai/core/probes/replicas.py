@@ -19,6 +19,7 @@ from rich.text import Text
 
 from llm_bonsai import report
 from llm_bonsai.catalog import GATEWAY, PAYMENTS_AI
+from llm_bonsai.core.install.infra import Installer
 from llm_bonsai.errors import LabError
 from llm_bonsai.lab import Lab
 
@@ -57,7 +58,7 @@ def wait_for_old_pods_gone(lab: Lab, timeout_s: float = 120) -> None:
 
 def deploy(lab: Lab, description: str, set_values: list[str]) -> None:
     with report.console.status(f"redeploying the gateway: {description} (helm upgrade, ~1 min)…"):
-        lab.installer.install_litellm(lab.config, set_values, quiet=True)
+        Installer.of(lab).install_litellm(lab.config, set_values, quiet=True)
         wait_for_old_pods_gone(lab)
         # The CLI's own port-forward was pinned to a pod that is now gone; reconnect to a live one.
         lab.gateway.reconnect()

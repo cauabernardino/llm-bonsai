@@ -330,6 +330,16 @@ def load(home: Path) -> LabConfig:
     return LabConfig(**settings_of(document), path=path, set_in_file=frozenset(set_in_file))
 
 
+def write_starter(home: Path) -> Path:
+    """A commented bonsai.toml with every default, for the user to edit; never over an existing one."""
+    path = home / FILE_NAME
+    if path.exists():
+        raise LabError(f"{path} already exists; edit it, or delete it to start over")
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path.write_text(STARTER)
+    return path
+
+
 def upgrade(path: Path, document: dict[str, Any]) -> dict[str, Any]:
     """The document in the current schema version."""
     version = document.get("version")

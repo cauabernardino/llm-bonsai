@@ -4,9 +4,9 @@ from collections import Counter
 from datetime import UTC, datetime
 from typing import Any
 
-from llm_bonsai.commands.probe import app, cache, chaos, evaluation, fallback, limits, load, replicas
-from llm_bonsai.commands.probe.load import Attempt, Level
 from llm_bonsai.config.lab_config import Price
+from llm_bonsai.core.probes import app, cache, chaos, evaluation, fallback, limits, load, replicas
+from llm_bonsai.core.probes.load import Attempt, Level
 from llm_bonsai.models.langfuse import Observation
 
 

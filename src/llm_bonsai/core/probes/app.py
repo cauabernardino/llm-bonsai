@@ -10,9 +10,9 @@ from dataclasses import dataclass
 from langfuse import propagate_attributes
 
 from llm_bonsai import report
-from llm_bonsai.assistant import PROMPT_NAME, SupportAssistant, Variant, ensure_prompt
 from llm_bonsai.catalog import SUPPORT_BOT, key_var
 from llm_bonsai.clients.langfuse import run_id
+from llm_bonsai.core.assistant import PROMPT_NAME, SupportAssistant, Variant, ensure_prompt
 from llm_bonsai.lab import Lab
 from llm_bonsai.models.langfuse import Observation
 

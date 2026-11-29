@@ -2,15 +2,18 @@
 
 import sys
 from enum import StrEnum
+from typing import Annotated
 
 import tomli_w
+import typer
 from rich.text import Text
 
 from llm_bonsai import report
-from llm_bonsai.catalog import MODELS_NAMESPACE
+from llm_bonsai.commands.context import lab_of
 from llm_bonsai.config import lab_config
-from llm_bonsai.errors import LabError
-from llm_bonsai.lab import Lab
+from llm_bonsai.core.ollama import undeclared_downloads
+
+app = typer.Typer(help="The lab config, bonsai.toml in the lab home: domain, ports and models.", no_args_is_help=True)
 
 
 class ShowFormat(StrEnum):
@@ -18,38 +21,27 @@ class ShowFormat(StrEnum):
     toml = "toml"
 
 
-def init(lab: Lab) -> None:
-    path = lab.location.home / lab_config.FILE_NAME
-    if path.exists():
-        raise LabError(f"{path} already exists; edit it, or delete it to start over")
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    path.write_text(lab_config.STARTER)
+@app.command("init")
+def init(ctx: typer.Context) -> None:
+    """Write a commented bonsai.toml with every default, to edit. Never overwrites one."""
+    path = lab_config.write_starter(lab_of(ctx).location.home)
     report.line(("wrote ", "bold green"), str(path), " — edit it, then `llm-bonsai config show`")
 
 
-def ollama_tags(ollama_list: str) -> set[str]:
-    """The model tags in `ollama list` output: its first column, after the header."""
-    return {line.split()[0] for line in ollama_list.splitlines()[1:] if line.strip()}
-
-
-def same_model(tag: str) -> str:
-    return tag if ":" in tag else f"{tag}:latest"  # `ollama list` always shows the tag
-
-
-def undeclared_downloads(lab: Lab) -> list[str]:
-    """Models Ollama keeps on disk that no model group uses any more; nothing if the lab can't be asked."""
-    try:
-        # A short timeout: `config show` is mostly about the file, and the cluster may be stopped.
-        listed = lab.kube.kubectl(
-            "--request-timeout=5s", "exec", "deploy/ollama", "--", "ollama", "list", namespace=MODELS_NAMESPACE
-        )
-    except LabError:
-        return []
-    declared = {same_model(group.ollama) for group in lab.config.models}
-    return sorted(tag for tag in ollama_tags(listed) if same_model(tag) not in declared)
-
-
-def show(lab: Lab, fmt: ShowFormat) -> None:
+@app.command("show")
+def show(
+    ctx: typer.Context,
+    fmt: Annotated[
+        ShowFormat,
+        typer.Option(
+            "--format",
+            help="table: each setting, where it comes from and what applies it. "
+            "toml: the effective config as a current-version file.",
+        ),
+    ] = ShowFormat.table,
+) -> None:
+    """Print the effective lab config: the file's values, and the defaults for what it leaves out."""
+    lab = lab_of(ctx)
     config = lab.config
     if fmt is ShowFormat.toml:
         # Not through rich, which would wrap long lines: this output is meant to be saved as a file.
