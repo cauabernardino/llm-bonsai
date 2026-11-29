@@ -20,7 +20,7 @@ class Scorer:
 
 SCORERS = (
     Scorer("keyword", "must_mention", "the answer mentions any one of must_mention, from a word start, ignoring case"),
-    Scorer("exact", "expected", "the answer equals expected, ignoring case, runs of spaces and surrounding punctuation"),
+    Scorer("exact", "expected", "the answer equals expected, ignoring case, extra spaces and surrounding punctuation"),
     Scorer("regex", "pattern", "pattern is found anywhere in the answer; start it with (?i) to ignore case"),
     Scorer(
         "judge",
