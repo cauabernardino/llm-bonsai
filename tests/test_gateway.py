@@ -6,6 +6,7 @@ from typing import Any
 
 import httpx
 import pytest
+from pydantic import ValidationError
 
 from llm_bonsai.catalog import TEAMS
 from llm_bonsai.clients.gateway import GatewayAdmin
@@ -141,18 +142,26 @@ def test_ensure_user_leaves_an_existing_user_alone() -> None:
 
 
 def test_gateway_pod_from_the_kubernetes_api() -> None:
-    pod = GatewayPod.from_api(
+    pod = GatewayPod.model_validate(
         {
-            "metadata": {"name": "litellm-abc", "deletionTimestamp": "2026-11-28T10:00:00Z"},
-            "status": {"conditions": [{"type": "Ready", "status": "True"}]},
+            "metadata": {"name": "litellm-abc", "deletionTimestamp": "2026-11-28T10:00:00Z", "uid": "ignored"},
+            "status": {"conditions": [{"type": "Ready", "status": "True"}], "phase": "Running"},
         }
     )
-    assert pod == GatewayPod("litellm-abc", ready=True, terminating=True)
-    assert GatewayPod.from_api({"metadata": {"name": "new"}}) == GatewayPod("new", ready=False, terminating=False)
+    assert (pod.name, pod.ready, pod.terminating) == ("litellm-abc", True, True)
+    new = GatewayPod.model_validate({"metadata": {"name": "new"}, "status": {"conditions": None}})
+    assert (new.name, new.ready, new.terminating) == ("new", False, False)
+
+
+def test_api_records_refuse_what_they_cant_use() -> None:
+    with pytest.raises(ValidationError):
+        GatewayPod.model_validate({"metadata": {}})  # no name
+    with pytest.raises(ValidationError):
+        Observation.model_validate({"id": "x", "traceId": "t", "type": "SPAN", "level": "DEFAULT", "startTime": "soon"})
 
 
 def test_observation_from_the_langfuse_api() -> None:
-    generation = Observation.from_api(
+    generation = Observation.model_validate(
         {
             "id": "2b9c19f7ea8ae5d0",
             "traceId": "7f77cd706fc8037ddc7022d3575c95da",

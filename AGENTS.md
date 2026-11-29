@@ -10,7 +10,7 @@ Use the vocabulary in [GLOSSARY.md](GLOSSARY.md) in code, output and docs. Some 
 
 ## Rules behind the layout
 
-[CONTRIBUTING.md](CONTRIBUTING.md) has the ground rules, where versions are pinned, and the recipe for adding a probe. The README's [repository layout](README.md#repository-layout) maps the modules.
+[CONTRIBUTING.md](CONTRIBUTING.md) has the ground rules, where versions are pinned, and the recipe for adding a probe. Its [repository layout](CONTRIBUTING.md#repository-layout) maps the modules.
 
 - **Get clients from the `Lab`**: `Lab.of(ctx)`, then `lab.kube`, `lab.gateway`, `lab.langfuse`, `lab.tunnels`, `lab.installer`. Closing the Lab when the command ends is what stops its port-forwards, even on Ctrl-C or SIGTERM.
 - **Run kubectl and helm through `Kube`.** It pins every call to the lab's kube context, so the CLI never touches another cluster.
@@ -19,6 +19,7 @@ Use the vocabulary in [GLOSSARY.md](GLOSSARY.md) in code, output and docs. Some 
 - **Raise `LabError` for expected failures,** with a message that names the fix. Let management-API `httpx.HTTPStatusError`s propagate. `cli.main` prints both, and `cli.describe` leaves out the query string, which could hold a key.
 - **Build every URL a person sees from `lab.config.access`** (the lab config, `lab_config.py`), never from a literal `localhost`. Probes' own tunnels (`tunnels.url`) are internal and stay on loopback.
 - **Pass values generated from the lab config to helm as an overlay on stdin** (`kube.helm_upgrade(chart, overlay=…)`), after the chart's values file, so the shipped values stay readable.
+- **Validate data from outside with pydantic, at the boundary.** API JSON becomes an `ApiRecord` (`models.py`, `Model.model_validate(json)`), and `bonsai.toml` becomes strict `lab_config` models. Types a probe builds from numbers it already holds stay plain dataclasses.
 - **Take names from `catalog.py`** (namespaces, Services, model groups, teams) rather than spelling `"gateway"` or `"support-bot"` inline. Model groups and namespaces are also spelled out under `src/llm_bonsai/infra/` (values files, plain manifests), so a new or renamed one changes both.
 - **Probes follow `report.py`.** It never parses rich markup, because model answers are full of brackets. The decisions behind a probe's summary live in pure functions (`takeaways`, or `assess` in chaos) tested in `tests/test_takeaways.py`, including the branch where the lab misbehaves. `probe smoke` is the pass/fail exception.
 - **Gateway clients have `max_retries=0` on purpose.** The probes show what the gateway really does, so keep retries out of gateway calls.

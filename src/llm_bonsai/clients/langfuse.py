@@ -74,7 +74,7 @@ class Langfuse:
         auth = (self._env.get("LANGFUSE_PUBLIC_KEY"), self._env.get("LANGFUSE_SECRET_KEY"))
         with httpx.Client(base_url=self.base_url, auth=auth, timeout=10) as client:
             found = client.get("/api/public/v2/observations", params={"fields": FIELDS, **params})
-        return [Observation.from_api(data) for data in found.raise_for_status().json()["data"]]
+        return [Observation.model_validate(data) for data in found.raise_for_status().json()["data"]]
 
     def _poll(
         self, params: dict[str, str], done: Callable[[list[Observation]], bool], deadline_s: float

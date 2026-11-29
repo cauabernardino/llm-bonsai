@@ -8,10 +8,10 @@ MODELS_NAMESPACE = "models"  # model servers: Ollama
 OBSERVABILITY_NAMESPACE = "observability"  # Langfuse and Prometheus
 LAB_NAMESPACES = (GATEWAY_NAMESPACE, MODELS_NAMESPACE, OBSERVABILITY_NAMESPACE)
 
-GATEWAY = Service(GATEWAY_NAMESPACE, "litellm", 4000)
-LANGFUSE = Service(OBSERVABILITY_NAMESPACE, "langfuse-web", 3000)
+GATEWAY = Service(namespace=GATEWAY_NAMESPACE, name="litellm", port=4000)
+LANGFUSE = Service(namespace=OBSERVABILITY_NAMESPACE, name="langfuse-web", port=3000)
 # Optional (`llm-bonsai setup prometheus`): not part of `setup all`.
-PROMETHEUS = Service(OBSERVABILITY_NAMESPACE, "prometheus", 9090)
+PROMETHEUS = Service(namespace=OBSERVABILITY_NAMESPACE, name="prometheus", port=9090)
 # The project Langfuse's headless init creates.
 LANGFUSE_PROJECT_ID = "llm-bonsai"
 GATEWAY_POD_LABELS = "app.kubernetes.io/name=litellm,app.kubernetes.io/component=proxy"
@@ -23,6 +23,18 @@ EMBED = "embed"
 
 # Budgets are generous on purpose: the probes that need to run out of budget create
 # their own throwaway keys, and load/chaos runs spend a few fake dollars each.
-PAYMENTS_AI = Team("payments-ai", "LITELLM_KEY_PAYMENTS_AI", [CHAT_SMALL, CHAT_BROKEN], rpm_limit=3, max_budget=1000.0)
-SUPPORT_BOT = Team("support-bot", "LITELLM_KEY_SUPPORT_BOT", [CHAT_SMALL, EMBED], rpm_limit=600, max_budget=1000.0)
+PAYMENTS_AI = Team(
+    alias="payments-ai",
+    env_var="LITELLM_KEY_PAYMENTS_AI",
+    models=(CHAT_SMALL, CHAT_BROKEN),
+    rpm_limit=3,
+    max_budget=1000.0,
+)
+SUPPORT_BOT = Team(
+    alias="support-bot",
+    env_var="LITELLM_KEY_SUPPORT_BOT",
+    models=(CHAT_SMALL, EMBED),
+    rpm_limit=600,
+    max_budget=1000.0,
+)
 TEAMS = [PAYMENTS_AI, SUPPORT_BOT]

@@ -52,8 +52,11 @@ def test_the_file_overrides_only_what_it_sets(tmp_path: Path) -> None:
     [
         ('version = 1\n[access]\ndomian = "x"\n', "unknown key access.domian"),
         ("version = 1\nmodels = []\n", "unknown key models"),
-        ('version = 1\n[access.ports]\nlangfuse = "3000"\n', "access.ports.langfuse must be an integer, not '3000'"),
-        ("version = 1\n[access.ports]\nlangfuse = true\n", "access.ports.langfuse must be an integer, not True"),
+        (
+            'version = 1\n[access.ports]\nlangfuse = "3000"\n',
+            "access.ports.langfuse should be a valid integer, not '3000'",
+        ),
+        ("version = 1\n[access.ports]\nlangfuse = true\n", "access.ports.langfuse should be a valid integer, not True"),
         ('version = 1\naccess = "localhost"\n', "access must be a table"),
         ('version = 1\n[access]\ndomain = "http://localhost"\n', "access.domain must be a host name"),
         ("version = 1\n[access.ports]\ngateway = 70000\n", "access.ports.gateway must be between 1024 and 65535"),
@@ -96,6 +99,11 @@ def test_the_effective_document_reads_back_as_the_same_config(tmp_path: Path) ->
     config = load(tmp_path, 'version = 1\n[access]\ndomain = "bonsai.test"\n')
     again = load(tmp_path, tomli_w.dumps(lab_config.document(config)))
     assert again.access == config.access
+
+
+def test_locations_read_like_the_file() -> None:
+    assert lab_config.dotted(("access", "ports", "langfuse")) == "access.ports.langfuse"
+    assert lab_config.dotted(("teams", 0, "members", 1, "name")) == "teams[0].members[1].name"
 
 
 def test_config_show_knows_which_step_applies_every_setting() -> None:

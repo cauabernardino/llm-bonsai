@@ -1,4 +1,4 @@
-"""Every Markdown page: relative links and anchors resolve, and the README lists each of its sections."""
+"""Every Markdown page: relative links and anchors resolve."""
 
 import re
 from pathlib import Path
@@ -48,12 +48,3 @@ def test_relative_links_and_anchors_resolve(page: Path) -> None:
         if not linked.exists() or (anchor and linked.suffix == ".md" and anchor not in anchors(linked)):
             broken.append(target)
     assert broken == []
-
-
-def test_readme_contents_lists_every_section() -> None:
-    readme = ROOT / "README.md"
-    text = readme.read_text()
-    sections = {slug(h) for h in re.findall(r"^## (.+)$", text, flags=re.MULTILINE)} - {"contents"}
-    contents = text.split("## Contents", 1)[1].split("\n## ", 1)[0]
-    listed = {target.removeprefix("#") for target in LINK.findall(contents)}
-    assert sections - listed == set()

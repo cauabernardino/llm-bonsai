@@ -12,7 +12,7 @@ from llm_bonsai.config import EnvFile
 
 def ensure_teams(admin: GatewayAdmin, env: EnvFile) -> None:
     for team in TEAMS:
-        team_id = admin.ensure_team(team.alias, team.models)
+        team_id = admin.ensure_team(team.alias, list(team.models))
         key = env.find(team.env_var)
         limits = f"models {', '.join(team.models)}; {team.rpm_limit} requests/min; ${team.max_budget:g} budget"
         if key and admin.key_is_valid(key):

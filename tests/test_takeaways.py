@@ -119,7 +119,11 @@ def test_load_that_kept_scaling_is_not_called_flat() -> None:
 
 
 def test_measure_uses_wall_time_and_counts_errors() -> None:
-    results = [Attempt(0.0, 2.0, 0.5, None), Attempt(2.0, 2.0, 0.7, None), Attempt(4.0, 0.1, None, "HTTP 500")]
+    results = [
+        Attempt(started=0.0, latency=2.0, ttft=0.5, error=None),
+        Attempt(started=2.0, latency=2.0, ttft=0.7, error=None),
+        Attempt(started=4.0, latency=0.1, ttft=None, error="HTTP 500"),
+    ]
     measured = load.measure(1, results)
     assert (measured.attempts, measured.ok) == (3, 2)
     assert abs(measured.rps - 2 / 4.1) < 1e-9
@@ -140,11 +144,13 @@ def test_replicas_say_so_when_the_effect_did_not_show() -> None:
 
 def test_chaos_assess_finds_the_outage_and_the_cut_off_requests() -> None:
     results = [
-        Attempt(10.0, 2.0, 0.1, None),
-        Attempt(14.0, 2.0, None, "RemoteProtocolError"),  # in flight when the pod died at t=15
-        Attempt(16.0, 0.0, None, "ConnectError"),
-        Attempt(30.0, 0.0, None, "ConnectError"),
-        Attempt(35.0, 2.0, 0.1, None),
+        Attempt(started=10.0, latency=2.0, ttft=0.1, error=None),
+        Attempt(
+            started=14.0, latency=2.0, ttft=None, error="RemoteProtocolError"
+        ),  # in flight when the pod died at t=15
+        Attempt(started=16.0, latency=0.0, ttft=None, error="ConnectError"),
+        Attempt(started=30.0, latency=0.0, ttft=None, error="ConnectError"),
+        Attempt(started=35.0, latency=2.0, ttft=0.1, error=None),
     ]
     damage = chaos.assess(results, killed_at=15.0)
     assert (damage.failed, damage.cut_off, damage.recovered_at) == (3, 1, 35.0)
@@ -152,7 +158,7 @@ def test_chaos_assess_finds_the_outage_and_the_cut_off_requests() -> None:
 
 
 def test_chaos_assess_without_recovery() -> None:
-    damage = chaos.assess([Attempt(16.0, 0.0, None, "ConnectError")], killed_at=15.0)
+    damage = chaos.assess([Attempt(started=16.0, latency=0.0, ttft=None, error="ConnectError")], killed_at=15.0)
     assert damage.recovered_at is None
 
 

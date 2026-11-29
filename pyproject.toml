@@ -30,6 +30,7 @@ dependencies = [
     "httpx>=0.29.0,<0.30",
     "langfuse>=5.2,<6",
     "openai>=3.60.0,<4",
+    "pydantic>=2.14.4,<3",
     "python-dotenv>=1.2.4,<2",
     "rich>=15.0.0,<16",
     "tomli-w>=1.2.0,<2",
@@ -91,6 +92,11 @@ ignore = [
 [tool.mypy]
 strict = true
 files = ["src", "tests"]
+plugins = ["pydantic.mypy"]
+
+[tool.pydantic-mypy]
+init_forbid_extra = true
+init_typed = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

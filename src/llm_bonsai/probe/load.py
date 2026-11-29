@@ -47,7 +47,9 @@ class LoadGenerator:
                     ttft, error = await self._one_request(client)
                 except httpx.HTTPError as exc:
                     ttft, error = None, type(exc).__name__
-                attempts.append(Attempt(begin - t0, time.perf_counter() - begin, ttft, error))
+                attempts.append(
+                    Attempt(started=begin - t0, latency=time.perf_counter() - begin, ttft=ttft, error=error)
+                )
                 if error:
                     await asyncio.sleep(ERROR_BACKOFF_S)
 

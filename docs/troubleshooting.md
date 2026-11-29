@@ -22,7 +22,7 @@ Find the symptom, check the cause, apply the fix. `llm-bonsai setup preflight` c
 | A probe says `the gateway didn't answer` | The gateway pod is restarting or still starting. | `kubectl -n gateway get pods` and the gateway's logs. |
 | 2 gateway replicas left running after killing `probe replicas` | It restores on errors and a single Ctrl-C, not when killed outright. | `llm-bonsai setup litellm`. |
 | `connection refused` on `localhost:3000`, `:4000` or `:9090` (the default ports; `llm-bonsai config show` has yours) | Only `llm-bonsai ui` forwards those ports. | Run `llm-bonsai ui`. |
-| `llm-bonsai ui`: `port ... already in use` | Usually a leftover `kubectl port-forward`, or a dev server on the same port. | `pkill -f 'port-forward svc/'`, free the port (`lsof -i :3000`), or move the page with `[access.ports]` in the [lab config](../README.md#configure-your-lab). |
+| `llm-bonsai ui`: `port ... already in use` | Usually a leftover `kubectl port-forward`, or a dev server on the same port. | `pkill -f 'port-forward svc/'`, free the port (`lsof -i :3000`), or move the page with `[access.ports]` in the [lab config](configuration.md#the-lab-config). |
 | Langfuse login fails, or `ui` warns `Langfuse was installed for …` | The domain or Langfuse's port changed in the lab config; Langfuse only accepts logins on the URL it was installed with. | `llm-bonsai setup langfuse`. |
 | `curl … /metrics` prints nothing | The 307 redirect to `/metrics/`. | Add `-L`, or use `/metrics/`. |
 | 401 with `Received='sk-****…', expected to start with 'sk-'` | The key was read from `.env` with its quotes (e.g. via `cut`). | Source the file instead: `set -a; . <lab home>/.env; set +a`. |
