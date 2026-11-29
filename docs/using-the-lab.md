@@ -90,6 +90,7 @@ An eval suite is your own set of cases, scored the way `probe eval` scores the s
 llm-bonsai eval init capitals   # a commented starter: four capital cities
 llm-bonsai eval run capitals    # runs it, scores it, links the run in Langfuse
 llm-bonsai eval list            # every suite, and what's wrong with a broken file
+llm-bonsai eval scorers         # the scorers, the case field each reads, and what it checks
 ```
 
 ```toml
@@ -114,7 +115,7 @@ must_mention = ["Canberra"]  # keyword: any one of these
   - `regex` passes one in which `pattern` is found; `(?i)` ignores case.
   - `judge` asks a model group (`judge_model`, the default chat one if unset) for a rating from 1 to 5. The run counts replies that aren't a single number. Without a `rubric`, it rates whether the answer gives the same facts as `expected`, which every case then needs.
 
-  A case field no listed scorer reads is an error, so a typo can't go unscored. The run warns when the judge would grade its own answers.
+  Each of the first three grades only the cases that set its field, so a format check can cover a few cases; the judge grades them all. A case field no listed scorer reads is an error, so a typo can't go unscored. The run warns when the judge would grade its own answers.
 - **Iterating is editing the file and running it again.** A changed prompt, model group or `max_tokens` becomes a new version of the Langfuse prompt `eval-<suite>`, a changed case updates its dataset item, and a removed case is archived, so earlier runs keep it. The run says what it changed, then links the comparison with the suite's previous run. For example, asking the capitals suite for "a full sentence" leaves `keyword` and the judge at 4 of 4 and drops `exact` to 0.
 - **`--as TEAM[/MEMBER]`** picks whose key answers and judges (`support-bot` by default). The run is that key's traffic, counted against its limits and budget; a model target's requests also name it as the end user.
 - **It exits with 1** when a case fails to run, such as a timeout. A judge call that fails leaves that case unrated, and the run says so, without failing.

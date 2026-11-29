@@ -1,11 +1,10 @@
 """Eval suites: what a suite file may say, how its cases reach Langfuse, and what a run reports."""
 
-import tomllib
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, cast
+from typing import Any, cast, get_args
 
 import langfuse as lf
 import pytest
@@ -23,8 +22,10 @@ from llm_bonsai.core.evals.run import (
     ensure_suite_prompt,
     item_id,
     judge_warnings,
+    keyword,
     plan,
     previous_experiment,
+    regex,
     summary,
 )
 from llm_bonsai.errors import LabError
@@ -58,13 +59,14 @@ must_mention = ["hi"]
 
 def test_the_starter_is_a_valid_suite(tmp_path: Path) -> None:
     found = suite.read(write(tmp_path, STARTER, "capitals")).suite
-    assert found.scorers == ("exact", "keyword", "judge")
+    assert found.scorers == ("exact", "keyword", "regex", "judge")
     assert found.prompt is not None and found.prompt.user == "What is the capital of {{input}}?"
     assert [case.id for case in found.cases] == ["france", "australia", "switzerland", "canada"]
     assert found.cases[2].must_mention == ("Bern",)
-    # The commented-out regex example would be valid too, once uncommented.
-    pattern = tomllib.loads(STARTER.replace("# pattern", "pattern"))["cases"][3]["pattern"]
-    assert scorers.matches("Ottawa.", pattern)
+    pattern = found.cases[3].pattern  # the one case the regex scorer grades
+    assert pattern is not None and scorers.matches("Ottawa.", pattern)
+    assert not scorers.matches("The capital of Canada is Ottawa.", pattern)
+    assert all(case.pattern is None for case in found.cases[:3])
 
 
 def test_init_writes_once_and_list_shows_broken_files(tmp_path: Path) -> None:
@@ -86,7 +88,7 @@ def test_init_writes_once_and_list_shows_broken_files(tmp_path: Path) -> None:
         (MINIMAL.replace("version = 1\n", ""), "no schema version"),
         (MINIMAL.replace("version = 1", "version = 2"), "reads up to version 1"),
         (MINIMAL + "temperature = 0\n", "unknown key cases[0].temperature (expected one of: id, input"),
-        (MINIMAL.replace('must_mention = ["hi"]\n', ""), "cases[0] (one): must_mention is required by the keyword"),
+        (MINIMAL.replace('must_mention = ["hi"]\n', ""), "scorers lists keyword, but no case sets must_mention"),
         (MINIMAL + 'pattern = "x"\n', "cases[0] (one): pattern is set, but scorers doesn't list regex"),
         (MINIMAL + 'expected = "hi"\n', "expected is set, but scorers lists neither exact nor judge"),
         (MINIMAL + '[[cases]]\nid = "one"\ninput = "x"\nmust_mention = ["y"]\n', "each id must be unique, but one"),
@@ -105,6 +107,14 @@ def test_init_writes_once_and_list_shows_broken_files(tmp_path: Path) -> None:
 )
 def test_a_suite_file_is_read_strictly(tmp_path: Path, text: str, message: str) -> None:
     assert message in problem_with(tmp_path, text)
+
+
+def test_a_scorer_grades_only_the_cases_that_set_its_field() -> None:
+    assert keyword(output="Paris", expected_output={"expected": "Paris"}) == []
+    assert regex(output="Paris", expected_output={"must_mention": ["Paris"]}) == []
+    [graded] = regex(output="Paris.", expected_output={"pattern": "^Paris\\.$"})
+    assert (graded.name, graded.value) == ("regex", 1.0)
+    assert {scorer.name for scorer in scorers.SCORERS} == set(get_args(suite.ScorerName))
 
 
 def test_exact_ignores_case_spacing_and_surrounding_punctuation() -> None:
@@ -288,17 +298,18 @@ def case(id_: str, reply: str | None = None, **scores: float) -> CaseResult:
 def test_the_summary_counts_passes_ratings_and_parse_failures() -> None:
     lines = summary(
         result(
-            case("a", "5", keyword=1.0, judge=5.0),
+            case("a", "5", keyword=1.0, regex=1.0, judge=5.0),
             case("b", "3", keyword=0.0, judge=3.0),
             case("c", "five", keyword=1.0),
             total=4,
         ),
-        ("keyword", "judge"),
+        ("keyword", "regex", "judge"),
         "small",
     )
     assert lines == [
         "1 of 4 cases failed (error or timeout) and have no scores.",
         "keyword: 2 of 3 answers pass.",
+        "regex: 1 of 1 answer pass.",  # only one case sets a pattern
         "judge (small, 1–5): mean 4.0 over 2 answers; 1 reply was not a single number 1–5.",
     ]
     assert summary(result(case("a", "great")), ("judge",), "small") == [

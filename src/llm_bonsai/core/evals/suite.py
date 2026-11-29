@@ -13,7 +13,7 @@ from typing import Annotated, Literal, Self
 from pydantic import AfterValidator, Field, ValidationError, model_validator
 
 from llm_bonsai.config.lab_config import Table, matching, problem, schema_version
-from llm_bonsai.core.evals.scorers import normalized
+from llm_bonsai.core.evals.scorers import SCORERS, normalized
 from llm_bonsai.errors import LabError
 
 FOLDER = "evals"
@@ -22,9 +22,9 @@ SUITE_NAME = re.compile(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")
 CASE_ID = re.compile(r"[a-z0-9]([a-z0-9_-]{0,62}[a-z0-9])?")
 PLACEHOLDER = re.compile(r"\{\{\s*(\w+)\s*\}\}")  # Langfuse's prompt variables: {{input}}
 
-Scorer = Literal["keyword", "exact", "regex", "judge"]
+ScorerName = Literal["keyword", "exact", "regex", "judge"]
 # Which case field each scorer reads; the judge reads `expected` as its reference, when there is one.
-NEEDS = {"keyword": "must_mention", "exact": "expected", "regex": "pattern"}
+FIELDS = {scorer.name: scorer.field for scorer in SCORERS if scorer.field is not None}
 
 
 def suite_name(name: str) -> str:
@@ -103,7 +103,7 @@ class Case(Table):
 class Suite(Table):
     version: int
     description: str = ""
-    scorers: Annotated[tuple[Scorer, ...], Field(strict=False), AfterValidator(at_least_one)]
+    scorers: Annotated[tuple[ScorerName, ...], Field(strict=False), AfterValidator(at_least_one)]
     judge_model: str | None = None  # None: the lab config's default chat model group
     rubric: NonBlank | None = None  # what the judge rates from 1 to 5; None: same facts as `expected`
     target: Target = Target()
@@ -126,12 +126,13 @@ class Suite(Table):
         repeated = sorted({i for i in ids if ids.count(i) > 1})
         if repeated:
             raise ValueError(f"cases: each id must be unique, but {', '.join(repeated)} repeats")
+        # A scorer grades the cases that set its field, so one listed for none of them would grade nothing.
+        for scorer, field in FIELDS.items():
+            if scorer in self.scorers and all(getattr(case, field) is None for case in self.cases):
+                raise ValueError(f"scorers lists {scorer}, but no case sets {field}, which it reads")
         for i, case in enumerate(self.cases):
-            for scorer, field in NEEDS.items():
-                if scorer in self.scorers and getattr(case, field) is None:
-                    raise ValueError(f"cases[{i}] ({case.id}): {field} is required by the {scorer} scorer")
             for field in ("must_mention", "pattern"):
-                scorer = next(s for s, f in NEEDS.items() if f == field)
+                scorer = next(s for s, f in FIELDS.items() if f == field)
                 if getattr(case, field) is not None and scorer not in self.scorers:
                     raise ValueError(f"cases[{i}] ({case.id}): {field} is set, but scorers doesn't list {scorer}")
             if "judge" in self.scorers and self.rubric is None and case.expected is None:
@@ -207,9 +208,10 @@ STARTER = f"""\
 version = {VERSION}
 description = "Capital cities, answered with the city alone"
 
+# Each scorer grades the cases that set the field it reads; `llm-bonsai eval scorers` explains them.
 # keyword: the answer mentions one of must_mention. exact: it is `expected` (ignoring case, spacing and
 # surrounding punctuation). regex: `pattern` is found in it. judge: a model group rates it from 1 to 5.
-scorers = ["exact", "keyword", "judge"]
+scorers = ["exact", "keyword", "regex", "judge"]
 # judge_model = "chat-small"   # default: the lab config's default chat model group
 # rubric = "Is the candidate answer polite? Score it: 5 = very, 3 = neutral, 1 = rude."
 #                              # default: whether it gives the same facts as `expected`
@@ -246,5 +248,5 @@ id = "canada"
 input = "Canada"
 expected = "Ottawa"
 must_mention = ["Ottawa"]
-# pattern = "(?i)^ottawa\\\\.?$"  # for the regex scorer
+pattern = "(?i)^ottawa\\\\.?$"     # regex: the city alone, at most a full stop after it
 """

@@ -11,6 +11,26 @@ import openai
 from langfuse import Evaluation
 
 
+@dataclass(frozen=True)
+class Scorer:
+    name: str
+    field: str | None  # the case field it reads; None for the judge, which reads `expected` when it can
+    passes: str  # what it checks, as `eval scorers` explains it
+
+
+SCORERS = (
+    Scorer("keyword", "must_mention", "the answer mentions any one of must_mention, from a word start, ignoring case"),
+    Scorer("exact", "expected", "the answer equals expected, ignoring case, runs of spaces and surrounding punctuation"),
+    Scorer("regex", "pattern", "pattern is found anywhere in the answer; start it with (?i) to ignore case"),
+    Scorer(
+        "judge",
+        None,
+        "a model group (judge_model) rates the answer from 1 to 5 against the rubric; by default, whether it "
+        "gives the same facts as expected. Replies that aren't a single number are counted, never scored",
+    ),
+)
+
+
 def mentions(answer: str, options: list[str]) -> bool:
     """Whether `answer` contains any option starting at a word boundary, ignoring case.
 

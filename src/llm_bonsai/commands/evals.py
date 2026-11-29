@@ -10,6 +10,7 @@ from llm_bonsai.catalog import SUPPORT_BOT
 from llm_bonsai.commands.context import lab_of
 from llm_bonsai.core.evals import run as runner
 from llm_bonsai.core.evals import suite as suites
+from llm_bonsai.core.evals.scorers import SCORERS
 from llm_bonsai.core.evals.suite import Case, Suite
 
 app = typer.Typer(
@@ -61,12 +62,23 @@ def list_suites(ctx: typer.Context) -> None:
     report.show(table)
 
 
+@app.command("scorers")
+def list_scorers() -> None:
+    """The scorers a suite can list, the case field each reads, and what it checks."""
+    table = report.table(report.fixed("scorer"), report.fixed("reads"), report.prose("checks", share=3))
+    for scorer in SCORERS:
+        table.add_row(Text(scorer.name, style="bold"), scorer.field or "expected, if set", scorer.passes)
+    report.show(table)
+    report.note("Each scorer grades only the cases that set the field it reads; the judge grades them all.")
+
+
 def score_cell(result: runner.CaseResult, scorer: str) -> Text:
     if scorer == "judge":
         rating = result.scores.get("judge")
         return Text("?" if rating is None else f"{rating:g}", style="yellow" if rating is None else "")
-    passed = result.scores.get(scorer) == 1.0
-    return Text("pass", style="green") if passed else Text("miss", style="red")
+    if scorer not in result.scores:
+        return Text("–", style="dim")  # the case doesn't set the field this scorer reads
+    return Text("pass", style="green") if result.scores[scorer] == 1.0 else Text("miss", style="red")
 
 
 @app.command("run")

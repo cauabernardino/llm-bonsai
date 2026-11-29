@@ -207,20 +207,29 @@ def model_target(sdk: lf.Langfuse, client: openai.OpenAI, prompt: ChatPromptClie
     return answer
 
 
-def keyword(*, output: Any, expected_output: Any, **kwargs: Any) -> Evaluation:
-    options: list[str] = expected_output["must_mention"]
+# Each returns no score for a case that doesn't set the field it reads.
+def keyword(*, output: Any, expected_output: Any, **kwargs: Any) -> list[Evaluation]:
+    options: list[str] | None = expected_output.get("must_mention")
+    if options is None:
+        return []
     hit = scorers.mentions(str(output), options)
-    return Evaluation(name="keyword", value=float(hit), comment=f"looked for: {' / '.join(options)}")
+    return [Evaluation(name="keyword", value=float(hit), comment=f"looked for: {' / '.join(options)}")]
 
 
-def exact(*, output: Any, expected_output: Any, **kwargs: Any) -> Evaluation:
-    hit = scorers.exact(str(output), expected_output["expected"])
-    return Evaluation(name="exact", value=float(hit), comment=f"expected: {expected_output['expected']}")
+def exact(*, output: Any, expected_output: Any, **kwargs: Any) -> list[Evaluation]:
+    expected: str | None = expected_output.get("expected")
+    if expected is None:
+        return []
+    return [
+        Evaluation(name="exact", value=float(scorers.exact(str(output), expected)), comment=f"expected: {expected}")
+    ]
 
 
-def regex(*, output: Any, expected_output: Any, **kwargs: Any) -> Evaluation:
-    hit = scorers.matches(str(output), expected_output["pattern"])
-    return Evaluation(name="regex", value=float(hit), comment=f"pattern: {expected_output['pattern']}")
+def regex(*, output: Any, expected_output: Any, **kwargs: Any) -> list[Evaluation]:
+    pattern: str | None = expected_output.get("pattern")
+    if pattern is None:
+        return []
+    return [Evaluation(name="regex", value=float(scorers.matches(str(output), pattern)), comment=f"pattern: {pattern}")]
 
 
 def judge_with(client: openai.OpenAI, model: str, rubric: str) -> Callable[..., list[Evaluation]]:
@@ -244,7 +253,7 @@ class CaseResult:
     id: str
     input: str
     answer: str
-    scores: dict[str, float]  # keyword/exact/regex: 1 or 0; judge: the rating, absent when it didn't parse
+    scores: dict[str, float]  # keyword/exact/regex: 1 or 0, absent for a case without their field; judge: the rating
     judge_reply: str | None  # None when the suite doesn't use the judge, or the judge's call failed
 
 
@@ -369,8 +378,8 @@ def summary(result: RunResult, scorer_names: tuple[str, ...], judge_model: str |
         )
     for scorer in scorer_names:
         if scorer != "judge":
-            passed = sum(r.scores.get(scorer) == 1.0 for r in done)
-            lines.append(f"{scorer}: {passed} of {plural(len(done), 'answer')} pass.")
+            graded = [r.scores[scorer] for r in done if scorer in r.scores]
+            lines.append(f"{scorer}: {sum(score == 1.0 for score in graded)} of {plural(len(graded), 'answer')} pass.")
             continue
         ratings = [r.scores["judge"] for r in done if "judge" in r.scores]
         replied = [r for r in done if r.judge_reply is not None]
