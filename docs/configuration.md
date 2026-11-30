@@ -11,13 +11,16 @@ The CLI ships its Helm values and manifests inside the package, so an installed 
 - `evals/`: your [eval suites](using-the-lab.md#eval-suites), one `.toml` file each, once `eval init` writes the first;
 - with [network exposure](#network-access), `ca.crt`, the lab's CA, and on other machines a `kubeconfig` that reaches the lab host.
 
-The lab home is the first of:
+The lab home is **`~/.config/llm-bonsai/`** (or `$XDG_CONFIG_HOME/llm-bonsai/`), unless `$LLM_BONSAI_HOME` points elsewhere. That's the same whether the CLI is installed or run from a checkout with `uv run`. When developing, point `LLM_BONSAI_HOME` at the checkout or a folder of your own ([dev loop](../CONTRIBUTING.md#dev-loop)).
 
-1. `$LLM_BONSAI_HOME`, if set;
-2. the checkout, when running from one with `uv run`;
-3. `~/.config/llm-bonsai/` (or `$XDG_CONFIG_HOME/llm-bonsai/`), where an installed CLI keeps it.
+**A different lab home means a different `.env`.** New passwords for a running lab wouldn't match its databases, so `setup secrets` refuses to generate them while the lab's Secrets exist (`--force` overrides).
 
-**A different lab home means a different `.env`.** New passwords for a running lab wouldn't match its databases, so `setup secrets` refuses to generate them while the lab's Secrets exist (`--force` overrides). To drive a lab you built with `uv run` from the installed CLI, `export LLM_BONSAI_HOME=/path/to/llm-bonsai`.
+**Upgrading a lab you ran from a checkout.** Older versions used the checkout as the lab home. The CLI says so when the lab home has no `.env` but the checkout does. Move the files across, or keep them in place with `export LLM_BONSAI_HOME=/path/to/checkout`:
+
+```bash
+mkdir -p ~/.config/llm-bonsai && cd /path/to/checkout
+mv .env ~/.config/llm-bonsai/          # then bonsai.toml, evals/ and ca.crt, if you have them
+```
 
 ## The lab config
 

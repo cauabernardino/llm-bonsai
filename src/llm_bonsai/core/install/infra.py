@@ -30,7 +30,7 @@ from llm_bonsai.clients.lab import Lab
 from llm_bonsai.clients.shell import run
 from llm_bonsai.config.env import EnvFile
 from llm_bonsai.config.lab_config import PAGES, Access, LabConfig
-from llm_bonsai.config.location import infra_file
+from llm_bonsai.config.location import infra_file, stranded_checkout, stranded_message
 from llm_bonsai.core.install import credentials, ingress
 from llm_bonsai.errors import LabError
 from llm_bonsai.models.lab import Chart
@@ -236,6 +236,11 @@ class Installer:
         self._applied(self._kube.apply_file("namespaces.yaml"))
 
     def install_secrets(self, force: bool = False) -> None:
+        home = self._env.path.parent
+        stranded = stranded_checkout(home)
+        if stranded:
+            # New passwords here would leave the older lab's behind for good, and silence the notice.
+            raise LabError(stranded_message(stranded, home))
         missing = self._env.missing(credentials.GENERATORS)
         if missing and not force:
             self._refuse_to_replace_persisted_secrets(missing)

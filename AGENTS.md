@@ -43,7 +43,7 @@ When a cluster is up (`kubectl --context "${LLM_BONSAI_CONTEXT:-llm-bonsai}" get
 | eval suites or scorers | `eval init` a suite, `eval run` it twice with an edit in between (the second links a comparison), then `probe eval` |
 | teams or keys | `setup teams` twice (the second run must change nothing), then `probe smoke`; for `--prune`, a team and a member in `bonsai.toml`, removed again |
 
-`.env` is the lab's identity: its passwords are baked into the lab's databases, and in a checkout it lives at the repo root. Ask the user before:
+`.env` is the lab's identity: its passwords are baked into the lab's databases. It lives in the lab home, `~/.config/llm-bonsai` unless `LLM_BONSAI_HOME` says otherwise (a checkout is not a lab home by itself). Ask the user before:
 - editing or deleting `.env`;
 - `setup secrets --force`;
 - `teardown`, `setup cluster` or any `--yes`;

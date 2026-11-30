@@ -10,7 +10,7 @@ from llm_bonsai.clients.kube import Kube
 from llm_bonsai.clients.lab import Lab
 from llm_bonsai.config.env import EnvFile
 from llm_bonsai.config.lab_config import Access, LabConfig, ModelGroup, Ollama, Ports, Price
-from llm_bonsai.config.location import CHECKOUT, INFRA, LabLocation, infra_file, lab_home
+from llm_bonsai.config.location import INFRA, LabLocation, infra_file, lab_home, stranded_checkout
 from llm_bonsai.core import remote
 from llm_bonsai.core.install import infra, ingress
 from llm_bonsai.core.install.credentials import GENERATORS
@@ -92,21 +92,48 @@ def test_lab_home_prefers_llm_bonsai_home(tmp_path: Path) -> None:
     assert lab_home({"LLM_BONSAI_HOME": str(tmp_path)}) == tmp_path
 
 
-def test_lab_home_is_the_checkout_when_running_from_one() -> None:
-    # The tests themselves run from the checkout.
-    assert lab_home({}) == CHECKOUT
+def test_lab_home_is_the_config_dir_unless_llm_bonsai_home_says_otherwise(tmp_path: Path) -> None:
+    # Even when running from a checkout: development points LLM_BONSAI_HOME at it.
+    assert lab_home({"XDG_CONFIG_HOME": str(tmp_path)}) == tmp_path / "llm-bonsai"
+    assert lab_home({}) == Path.home() / ".config" / "llm-bonsai"
 
 
-def test_another_projects_pyproject_doesnt_make_a_checkout(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def test_a_checkout_holding_an_older_labs_env_is_pointed_out(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    checkout, home = tmp_path / "checkout", tmp_path / "home"
+    checkout.mkdir()
+    (checkout / "pyproject.toml").write_text('[project]\nname = "llm-bonsai"\n')
+    monkeypatch.setattr("llm_bonsai.config.location.CHECKOUT", checkout)
+    assert stranded_checkout(home) is None  # nothing there to move
+    (checkout / ".env").write_text("LITELLM_MASTER_KEY=sk-x\n")
+    assert stranded_checkout(home) == checkout
+    home.mkdir()
+    (home / ".env").write_text("LITELLM_MASTER_KEY=sk-y\n")
+    assert stranded_checkout(home) is None  # the lab home has one of its own
+    assert stranded_checkout(checkout) is None  # LLM_BONSAI_HOME already points at it
+    (tmp_path / "linked").symlink_to(checkout)
+    assert stranded_checkout(tmp_path / "linked") is None  # …or at a link to it
+
+
+def test_setup_secrets_refuses_to_leave_an_older_labs_credentials_behind(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    (checkout / "pyproject.toml").write_text('[project]\nname = "llm-bonsai"\n')
+    (checkout / ".env").write_text("LITELLM_MASTER_KEY=sk-x\n")
+    monkeypatch.setattr("llm_bonsai.config.location.CHECKOUT", checkout)
+    cluster, env = FakeCluster(), EnvFile(tmp_path / "home" / ".env")
+    with pytest.raises(LabError, match=f"the checkout at {checkout} has one"):
+        install_secrets(monkeypatch, cluster, env)
+    assert not env.path.exists() and not cluster.applied
+
+
+def test_another_projects_pyproject_isnt_a_checkout(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     # e.g. `pip install --target proj/lib`: the package's grandparent is someone else's project.
     (tmp_path / "pyproject.toml").write_text('[project]\nname = "their-app"\n')
+    (tmp_path / ".env").write_text("SECRET=x\n")
     monkeypatch.setattr("llm_bonsai.config.location.CHECKOUT", tmp_path)
-    assert lab_home({"XDG_CONFIG_HOME": str(tmp_path / "config")}) == tmp_path / "config" / "llm-bonsai"
-
-
-def test_lab_home_of_an_installed_package_is_the_config_dir(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    monkeypatch.setattr("llm_bonsai.config.location.CHECKOUT", tmp_path / "site-packages-parent")
-    assert lab_home({"XDG_CONFIG_HOME": str(tmp_path)}) == tmp_path / "llm-bonsai"
+    assert stranded_checkout(tmp_path / "home") is None
 
 
 def volume(name: str, namespace: str, path: str | None = None) -> dict[str, Any]:

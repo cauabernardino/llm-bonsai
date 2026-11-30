@@ -9,8 +9,8 @@ __pycache__/
 # docs/ are the public guide. The lab home's own files (.env, bonsai.toml, evals/) stay at the root below.
 /local/
 
-# The lab config lives in the lab home, which is the checkout when running with `uv run`.
-bonsai.toml
+# The lab home's files, for development with LLM_BONSAI_HOME pointing at the checkout.
+/bonsai.toml
 # Eval suites live in the lab home too (`llm-bonsai eval init`).
 /evals/
 # So do the lab's CA (`setup ingress`) and a remote lab's kubeconfig (`config export`).

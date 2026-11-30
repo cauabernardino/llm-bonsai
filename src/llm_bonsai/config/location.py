@@ -21,7 +21,7 @@ PACKAGE = Path(__file__).resolve().parents[1]
 # which pip and uv always provide: they install wheels unzipped.
 INFRA = PACKAGE / "infra"
 # Only meaningful when running from a source checkout (src layout); in an installed
-# wheel it is somewhere in the environment, such as lib/pythonX.Y.
+# wheel it is somewhere in the environment, such as lib/pythonX.Y. Older versions used it as the lab home.
 CHECKOUT = PACKAGE.parents[1]
 
 
@@ -36,14 +36,28 @@ def is_checkout(directory: Path) -> bool:
 
 
 def lab_home(environ: Mapping[str, str]) -> Path:
-    """The directory holding .env: $LLM_BONSAI_HOME, else the checkout when running from
-    one (`uv run llm-bonsai`), else ~/.config/llm-bonsai for an installed package."""
+    """The directory holding the lab's files: $LLM_BONSAI_HOME, else llm-bonsai in $XDG_CONFIG_HOME
+    (~/.config). The same from a checkout: development points LLM_BONSAI_HOME at one."""
     if explicit := environ.get("LLM_BONSAI_HOME"):
         return Path(explicit).expanduser()
-    if is_checkout(CHECKOUT):
-        return CHECKOUT
     config_root = environ.get("XDG_CONFIG_HOME") or Path.home() / ".config"
     return Path(config_root) / "llm-bonsai"
+
+
+def stranded_checkout(home: Path) -> Path | None:
+    """The checkout this runs from, if it holds an older lab's .env while `home` has none: older versions
+    kept the lab home there, so its credentials would otherwise be left behind."""
+    if home.resolve() == CHECKOUT.resolve() or (home / ".env").is_file():
+        return None
+    return CHECKOUT if is_checkout(CHECKOUT) and (CHECKOUT / ".env").is_file() else None
+
+
+def stranded_message(checkout: Path, home: Path) -> str:
+    return (
+        f"the lab home is {home}, which has no .env, but the checkout at {checkout} has one from an older "
+        f"llm-bonsai. Move .env to {home}, with bonsai.toml, evals/ and ca.crt if you have them; or keep "
+        f"using them in place: `export LLM_BONSAI_HOME={checkout}`"
+    )
 
 
 @dataclass(frozen=True)
