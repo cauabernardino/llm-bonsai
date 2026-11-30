@@ -173,8 +173,7 @@ def ollama_values(config: LabConfig) -> dict[str, Any]:
 
 def litellm_values(config: LabConfig) -> dict[str, Any]:
     """What the lab config sets in the gateway: its model groups, plus chat-broken falling back to the
-    default chat one, and with network exposure the URL people reach it on. Lists replace the chart's own,
-    so these are the gateway's whole model list."""
+    default chat one. Lists replace the chart's own, so these are the gateway's whole model list."""
     model_list: list[dict[str, Any]] = []
     for group in config.models:
         provider = "ollama_chat" if group.kind == "chat" else "ollama"
@@ -201,13 +200,7 @@ def litellm_values(config: LabConfig) -> dict[str, Any]:
             },
         }
     )
-    proxy_config: dict[str, Any] = {
-        "model_list": model_list,
-        "router_settings": {"fallbacks": [{CHAT_BROKEN: [default_chat.name]}]},
-    }
-    if config.access.network:
-        # Behind the ingress the gateway sees plain HTTP, and would send the UI's login to an http:// URL.
-        proxy_config["environment_variables"] = {"PROXY_BASE_URL": config.access.url("gateway")}
+    proxy_config = {"model_list": model_list, "router_settings": {"fallbacks": [{CHAT_BROKEN: [default_chat.name]}]}}
     return {"gateway": {"config": {"proxy_config": proxy_config}}}
 
 

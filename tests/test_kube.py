@@ -295,13 +295,6 @@ def test_the_gateway_gets_every_model_group_plus_chat_broken_falling_back_to_the
     assert proxy["router_settings"] == {"fallbacks": [{"chat-broken": ["chat-small"]}]}
 
 
-def test_behind_the_ingress_the_gateway_is_told_the_https_url_people_reach_it_on() -> None:
-    proxy_config = infra.litellm_values(LabConfig(access=NETWORK))["gateway"]["config"]["proxy_config"]
-    assert proxy_config["environment_variables"] == {"PROXY_BASE_URL": "https://gateway.bonsai.lan:8443"}
-    local = infra.litellm_values(LabConfig())["gateway"]["config"]["proxy_config"]
-    assert "environment_variables" not in local
-
-
 def test_the_gateway_follows_a_config_without_prices_and_with_embeddings_first() -> None:
     config = LabConfig(
         models=(
