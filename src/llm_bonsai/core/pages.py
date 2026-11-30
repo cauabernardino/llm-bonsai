@@ -1,6 +1,8 @@
 """The lab's web pages: Langfuse, the LiteLLM UI and Prometheus, and the URLs they're served on."""
 
+import ipaddress
 import json
+import socket
 from dataclasses import dataclass
 
 from llm_bonsai.catalog import GATEWAY, LANGFUSE, PROMETHEUS
@@ -9,6 +11,9 @@ from llm_bonsai.config.lab_config import Access
 from llm_bonsai.core.install.infra import LANGFUSE as LANGFUSE_CHART
 from llm_bonsai.errors import LabError
 from llm_bonsai.models.lab import Service
+
+# `kubectl port-forward` listens on exactly these, not on the rest of 127.0.0.0/8.
+PORT_FORWARD_ADDRESSES = {ipaddress.ip_address("127.0.0.1"), ipaddress.ip_address("::1")}
 
 
 @dataclass(frozen=True)
@@ -81,3 +86,25 @@ def prometheus_installed(kube: Kube) -> bool:
         "get", "service", PROMETHEUS.name, "--ignore-not-found", "-o", "name", namespace=PROMETHEUS.namespace
     )
     return bool(found)
+
+
+def resolves_to_port_forwards(domain: str) -> bool | None:
+    """Whether every address `domain` resolves to on this machine is one the port-forwards listen on;
+    None if it doesn't resolve at all."""
+    try:
+        infos = socket.getaddrinfo(domain, None)
+    except socket.gaierror:
+        return None
+    addresses = {ipaddress.ip_address(str(info[4][0]).split("%")[0]) for info in infos}
+    return bool(addresses) and addresses <= PORT_FORWARD_ADDRESSES
+
+
+def domain_warning(domain: str) -> str | None:
+    """Why the lab's pages can't be reached on `domain`, if they can't."""
+    if domain == "localhost" or domain.endswith(".localhost"):
+        return None  # browsers resolve these to loopback themselves
+    reachable = resolves_to_port_forwards(domain)
+    if reachable:
+        return None
+    where = "doesn't resolve on this machine" if reachable is None else "resolves to an address `ui` doesn't listen on"
+    return f"{domain} {where}; map it to 127.0.0.1 in /etc/hosts, the only address the lab listens on."

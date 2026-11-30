@@ -12,6 +12,7 @@ from llm_bonsai import report
 from llm_bonsai.commands.context import lab_of
 from llm_bonsai.config import lab_config
 from llm_bonsai.core.ollama import undeclared_downloads
+from llm_bonsai.core.pages import domain_warning
 
 app = typer.Typer(
     rich_markup_mode="markdown",
@@ -68,6 +69,6 @@ def show(
             f"Ollama also has {', '.join(undeclared)} on disk, from model groups no longer declared. "
             "They stay until `llm-bonsai teardown`."
         )
-    warning = lab_config.domain_warning(config.access.domain)
+    warning = domain_warning(config.access.domain)
     if warning:
         report.line(("warning: ", "bold yellow"), warning)
