@@ -28,9 +28,9 @@ Nothing has to keep running in the foreground. We rejected three alternatives:
 - There's no public CA for a LAN name, so Let's Encrypt is out.
 - The CA and Traefik live in the `ingress` namespace, which `teardown` keeps, like cert-manager. Clients keep trusting the same CA across rebuilds.
 
-**Auth.** Langfuse and the gateway keep their own logins and keys. A login in front of them would take the `Authorization` header that the gateway's keys and Langfuse's API keys travel in, and programs, not only people, use both. Prometheus has no login, so the ingress puts basic auth in front of it, with a password generated into `.env`. Single sign-on would need an identity provider the lab doesn't have.
+**Auth.** Langfuse and the gateway keep their own logins and keys. A login in front of them would take the `Authorization` header that the gateway's keys and Langfuse's API keys travel in, and programs, not only people, use both. Prometheus has no login, so the ingress puts basic auth in front of it, with a generated password (in `.env` at first; in the lab's credentials, in the cluster, since [ADR 0003](0003-lab-host-and-workstation.md)). Single sign-on would need an identity provider the lab doesn't have.
 
-**Remote management.** `config export` writes a lab home for another machine. It holds the lab's `.env`, lab config, eval suites, `ca.crt`, and a `kubeconfig` with the cluster's admin client certificate.
+**Remote management.** `config export` writes a lab home for another machine. It held the lab's `.env` too, until the credentials moved into the cluster ([ADR 0003](0003-lab-host-and-workstation.md)); now it holds the lab config, eval suites, `ca.crt`, and a `kubeconfig` with the cluster's admin client certificate.
 
 - That certificate reaches the published API port. It names `control-plane.minikube.internal` as the server, a name already in the API server's certificate, so changing the domain later needs no new cluster.
 - When a lab home holds a `kubeconfig`, every kubectl and helm call goes through it, and the probes' port-forwards travel over the API connection.

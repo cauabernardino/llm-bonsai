@@ -8,9 +8,9 @@ header that the gateway's keys and Langfuse's API keys travel in. See docs/adr/0
 from typing import Any
 
 from llm_bonsai.catalog import GATEWAY, INGRESS_NAMESPACE, LANGFUSE, PART_OF, PART_OF_LABEL, PROMETHEUS, PROMETHEUS_USER
+from llm_bonsai.clients.credentials import secret
 from llm_bonsai.config.access import Access
 from llm_bonsai.config.lab_config import PAGES, PageName
-from llm_bonsai.core.install.credentials import secret
 from llm_bonsai.models.lab import Chart, Service
 
 TRAEFIK = Chart(

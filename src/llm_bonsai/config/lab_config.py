@@ -107,7 +107,7 @@ DEFAULT_MODELS = (
 )
 
 
-# Team aliases and member names end up in .env variable names, so no dots.
+# Team aliases and member names end up in credential names, so no dots.
 TEAM_NAME = re.compile(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")
 TeamName = Annotated[str, matching(TEAM_NAME, "up to 63 lowercase letters, digits and inner hyphens")]
 RpmLimit = Annotated[int | None, Field(gt=0)]
@@ -184,7 +184,7 @@ class Settings(Table):
     @model_validator(mode="after")
     def usable_teams(self) -> Self:
         declared = {group.name for group in self.models}
-        # Every key's .env variable, against what holds it, so two can't overwrite each other.
+        # Every key's credential name, against what holds it, so two can't overwrite each other.
         holders = {key_var(alias): f"probe team {alias}" for alias in PROBE_TEAMS}
         holders[SCRAPE_KEY_ENV] = "the Prometheus scrape key"
         aliases = [team.alias for team in self.teams]
@@ -401,7 +401,7 @@ kind = "embed"
 memory_limit = "2560Mi"
 
 # Teams of your own, next to the probe teams (payments-ai and support-bot), which always exist. Each
-# team gets a team key, saved to .env as LITELLM_KEY_<ALIAS>, and each member a key of their own,
+# team gets a team key, saved to the lab's credentials as LITELLM_KEY_<ALIAS>, and each member a key of their own,
 # LITELLM_KEY_<ALIAS>_<NAME>. The team's limits are shared by all its keys; a member's, all optional,
 # narrow theirs further. After a change: `setup teams` (with --prune to delete teams and members you
 # removed). For example:

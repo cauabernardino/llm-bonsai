@@ -6,7 +6,6 @@ Everything works without configuration. This page covers where the lab keeps its
 
 The CLI ships its Helm values and manifests inside the package, so an installed `llm-bonsai` needs no checkout. Your own files live outside it, in the **lab home**:
 
-- `.env`: the lab's credentials, random dev values written once by `setup secrets` and kept on re-runs ([`.env.example`](../.env.example) in the repository lists them);
 - `bonsai.toml`: your [lab config](#the-lab-config), if you write one;
 - `host.toml`: the lab host's [host config](#the-host-config), if you write one;
 - `evals/`: your [eval suites](using-the-lab.md#eval-suites), one `.toml` file each, once `eval init` writes the first;
@@ -14,7 +13,21 @@ The CLI ships its Helm values and manifests inside the package, so an installed 
 
 The lab home is **`~/.config/llm-bonsai/`** (or `$XDG_CONFIG_HOME/llm-bonsai/`), unless `$LLM_BONSAI_HOME` points elsewhere. That's the same whether the CLI is installed or run from a checkout with `uv run`. When developing, point `LLM_BONSAI_HOME` at the checkout or a folder of your own ([dev loop](../CONTRIBUTING.md#dev-loop)).
 
-**A different lab home means a different `.env`.** New passwords for a running lab wouldn't match its databases, so `setup secrets` refuses to generate them while the lab's Secrets exist (`--force` overrides).
+## Credentials
+
+The lab's passwords and keys aren't in the lab home: they live in the cluster, in the Secret `kube-system/llm-bonsai-credentials` ([ADR 0003](adr/0003-lab-host-and-workstation.md)). Every machine that drives the lab reads and writes the same ones over the Kubernetes API.
+
+```bash
+llm-bonsai credentials show                       # every credential's name
+llm-bonsai credentials show LITELLM_MASTER_KEY    # one value, alone on its line, for $(…)
+llm-bonsai credentials backup ~/lab.env           # all of them, to a new file only you can read
+llm-bonsai credentials import ~/lab.env           # back into the cluster: adds, never replaces
+```
+
+- **`setup secrets` generates them once,** as random dev values, and keeps them on re-runs. `setup teams` adds a key per team and member, `setup ingress` Prometheus's password, and `setup prometheus` its scrape key.
+- **`teardown` keeps them; `teardown --cluster` deletes them.** A rebuilt lab gets the same passwords and keys. Before deleting the cluster, `credentials backup` keeps a copy; `credentials import` restores it into a new cluster, before `setup all`.
+- **Their values are baked into the lab's databases.** `setup secrets` refuses to generate new ones while the databases' Secrets exist, and `import` refuses to replace a value (`setup secrets --force` overrides).
+- **They're stored as a Kubernetes Secret,** base64, without encryption at rest in the cluster's etcd. On a lab host, encrypt its disk; anyone with the kubeconfig can read them, like everything else in the lab.
 
 ## The lab config
 
@@ -83,9 +96,9 @@ models = ["chat-small"]           # optional: a subset of the team's; all of the
 rpm_limit = 20                    # optional, and within the team's, like max_budget
 ```
 
-- **Every team and member gets a key.** `setup teams` saves the team key to `.env` as `LITELLM_KEY_SEARCH`, and alice's as `LITELLM_KEY_SEARCH_ALICE`. On the gateway, alice is the user `search/alice`, a member of that team only; `chat --as search/alice` talks through her key.
+- **Every team and member gets a key.** `setup teams` saves the team key to the lab's [credentials](#credentials) as `LITELLM_KEY_SEARCH`, and alice's as `LITELLM_KEY_SEARCH_ALICE`. On the gateway, alice is the user `search/alice`, a member of that team only; `chat --as search/alice` talks through her key.
 - **A team's limits are shared.** Its team key and its members' keys draw on the same requests per minute and the same budget. A member's own limits narrow their key further.
-- **`setup teams` adds and updates, and only reports what it would remove.** Teams and members the gateway has but the file doesn't (dropped from it, or made in the LiteLLM UI) are listed; `setup teams --prune` asks, then deletes them and their keys, along with the users and `.env` entries it made for them (`--yes` skips the question).
+- **`setup teams` adds and updates, and only reports what it would remove.** Teams and members the gateway has but the file doesn't (dropped from it, or made in the LiteLLM UI) are listed; `setup teams --prune` asks, then deletes them and their keys, along with the users and credentials it made for them (`--yes` skips the question).
 
 ### Strict, and versioned
 

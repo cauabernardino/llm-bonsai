@@ -11,7 +11,7 @@ The lab is a complete platform that works at small scale: the real software, cut
 | Tracing and evals | Langfuse with one ClickHouse and one Keeper | a replicated ClickHouse cluster (or Langfuse Cloud), object storage, evals in CI | `probe eval`, `eval run` |
 | Metrics | one Prometheus pod, a day of data in an `emptyDir` | the Prometheus Operator, recording rules, alerts, dashboards | Prometheus → Targets |
 | Access | port-forwards on loopback, or with network exposure an ingress with TLS from the lab's own CA, each page behind its own login | a public certificate, and single sign-on in front of every page | [ADR 0002](adr/0002-network-exposure.md) |
-| Credentials | random dev values in `.env` | a secret manager, rotated keys; provider keys only in the gateway | — |
+| Credentials | random dev values in one Kubernetes Secret | a secret manager, rotated keys; provider keys only in the gateway | — |
 | Delivery | `llm-bonsai setup` steps, run by hand | GitOps: Argo CD applies everything from git and reverts drift | — |
 
 ## The gateway
@@ -68,7 +68,7 @@ At scale, three things change:
 
 Widening the port-forwards to `0.0.0.0` would have been one flag, and it would have put unauthenticated admin pages on the network. [ADR 0001](adr/0001-local-first-network-later.md) records why the lab didn't.
 
-The lab's passwords are random values in a gitignored `.env`, written once. At scale they live in a secret manager (External Secrets, Vault, a cloud's own), rotated, with each service given only its own. The gateway is the only holder of real provider keys; teams get virtual keys from it, which is what makes per-team budgets and revocation possible.
+The lab's passwords are random values in one Kubernetes Secret, written once. At scale they live in a secret manager (External Secrets, Vault, a cloud's own), rotated, with each service given only its own. The gateway is the only holder of real provider keys; teams get virtual keys from it, which is what makes per-team budgets and revocation possible.
 
 ## Delivery
 

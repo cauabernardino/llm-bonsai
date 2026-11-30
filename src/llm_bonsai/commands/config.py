@@ -160,7 +160,7 @@ def export(
     """With network exposure: write a lab home for a workstation, so the CLI there drives this lab.
 
     Run it right after `setup cluster`: the workstation then runs `setup all` itself. The lab home holds a
-    kubeconfig with the cluster's admin certificate, plus whichever of .env, the lab config, the CA and the
+    kubeconfig with the cluster's admin certificate, plus whichever of the lab config, the CA and the
     eval suites this lab home has. That certificate can't be revoked short of a new cluster, so copy it only
     to machines you'd trust with the lab.
     """

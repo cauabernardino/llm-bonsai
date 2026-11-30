@@ -15,13 +15,19 @@ def command(
     ] = False,
     yes: Annotated[bool, typer.Option("--yes", "-y", help="Don't ask for confirmation.")] = False,
 ) -> None:
-    """Uninstall the lab and all its data (model downloads, traces), keeping the cluster and its operators."""
+    """Uninstall the lab and all its data (model downloads, traces), keeping the cluster, its operators and the
+    lab's credentials. With --cluster, the credentials go too: `credentials backup FILE` keeps a copy."""
     lab = lab_of(ctx)
     profile = lab.location.minikube_profile
     if cluster:
         lab.location.require_lab_host("teardown --cluster")
     if not yes:
-        what = f"the whole minikube profile {profile!r}" if cluster else "the lab's releases and all their data"
+        what = (
+            f"the whole minikube profile {profile!r}, and the lab's credentials with it (`credentials backup` "
+            "keeps a copy)"
+            if cluster
+            else "the lab's releases and all their data"
+        )
         typer.confirm(f"Delete {what}{on_lab_host(lab)}?", abort=True)
     if cluster:
         infra.delete_cluster(profile)

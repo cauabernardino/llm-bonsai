@@ -1,3 +1,4 @@
+import base64
 import json
 from pathlib import Path
 
@@ -28,7 +29,19 @@ def subcommands(*path: str) -> set[str]:
 
 
 def test_command_tree() -> None:
-    assert subcommands() == {"setup", "status", "usage", "probe", "eval", "ui", "chat", "config", "teardown"}
+    assert subcommands() == {
+        "setup",
+        "status",
+        "usage",
+        "probe",
+        "eval",
+        "ui",
+        "chat",
+        "config",
+        "credentials",
+        "teardown",
+    }
+    assert subcommands("credentials") == {"show", "import", "backup"}
     assert subcommands("eval") == {"init", "list", "scorers", "run"}
     assert subcommands("config") == {"init", "show", "export"}
     assert subcommands("setup") == {
@@ -257,3 +270,36 @@ qwen2.5:0.5b               a8b0c5157701    397 MB    3 days ago
 """
     assert ollama.ollama_tags(listed) == {"qwen2.5:1.5b", "nomic-embed-text:latest", "qwen2.5:0.5b"}
     assert ollama.same_model("nomic-embed-text") == ollama.same_model("nomic-embed-text:latest")
+
+
+def test_credentials_back_up_to_a_private_file_and_restore_into_a_new_cluster(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("LLM_BONSAI_HOME", str(tmp_path))
+    monkeypatch.setenv("LLM_BONSAI_CONTEXT", "lab-ctx")
+    stored: dict[str, str] = {"LITELLM_MASTER_KEY": "c2steA==", "LANGFUSE_SALT": "c2FsdA=="}  # base64, like the API
+
+    def run(*cmd: str, stdin: str | None = None, **kwargs: object) -> str:
+        if "get-contexts" in cmd:
+            return "lab-ctx\n"
+        if "apply" in cmd and stdin is not None:  # a new cluster: the Secret is created
+            stored.update(json.loads(stdin)["items"][0]["data"])
+            return ""
+        return json.dumps({"data": stored}) if "secret" in cmd and stored else ""
+
+    monkeypatch.setattr("llm_bonsai.clients.kube.run", run)
+    shown = CliRunner().invoke(app, ["credentials", "show", "LITELLM_MASTER_KEY"])
+    assert shown.output == "sk-x\n"  # alone, for $(…)
+    listed = CliRunner().invoke(app, ["credentials", "show"])
+    assert listed.output.split() == ["LANGFUSE_SALT", "LITELLM_MASTER_KEY"] and "sk-x" not in listed.output
+
+    backup = tmp_path / "lab.env"
+    assert CliRunner().invoke(app, ["credentials", "backup", str(backup)]).exit_code == 0
+    assert backup.stat().st_mode & 0o777 == 0o600 and "LITELLM_MASTER_KEY='sk-x'" in backup.read_text()
+    assert CliRunner().invoke(app, ["credentials", "backup", str(backup)]).exit_code == 1  # never overwritten
+
+    stored.clear()  # `teardown --cluster`, then a new cluster
+    restored = CliRunner().invoke(app, ["credentials", "import", str(backup)], terminal_width=200)
+    assert restored.exit_code == 0, restored.output
+    assert "LANGFUSE_SALT, LITELLM_MASTER_KEY into kube-system/llm-bonsai-credentials" in restored.output
+    assert base64.b64decode(stored["LITELLM_MASTER_KEY"]).decode() == "sk-x"

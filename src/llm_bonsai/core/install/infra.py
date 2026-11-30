@@ -25,15 +25,16 @@ from llm_bonsai.catalog import (
     PART_OF_LABEL,
     PROMETHEUS_PASSWORD_ENV,
 )
+from llm_bonsai.clients.credentials import WHERE, Credentials, secret
 from llm_bonsai.clients.kube import Kube
 from llm_bonsai.clients.lab import Lab
 from llm_bonsai.clients.shell import run
 from llm_bonsai.config.access import Access
-from llm_bonsai.config.env import EnvFile
 from llm_bonsai.config.host_config import HostSettings, Publish, facts_configmap
 from llm_bonsai.config.lab_config import PAGES, LabConfig
 from llm_bonsai.config.location import infra_file
-from llm_bonsai.core.install import credentials, ingress
+from llm_bonsai.core.install import credentials as generated
+from llm_bonsai.core.install import ingress
 from llm_bonsai.errors import LabError
 from llm_bonsai.models.lab import Chart
 
@@ -244,13 +245,13 @@ def langfuse_values(access: Access) -> dict[str, Any]:
 
 
 class Installer:
-    def __init__(self, kube: Kube, env: EnvFile) -> None:
+    def __init__(self, kube: Kube, credentials: Credentials) -> None:
         self._kube = kube
-        self._env = env
+        self._credentials = credentials
 
     @classmethod
     def of(cls, lab: Lab) -> "Installer":
-        return cls(lab.kube, lab.env)
+        return cls(lab.kube, lab.credentials)
 
     @staticmethod
     def _applied(kubectl_output: str) -> None:
@@ -270,27 +271,25 @@ class Installer:
         self._applied(self._kube.apply_file("namespaces.yaml"))
 
     def install_secrets(self, force: bool = False) -> None:
-        missing = self._env.missing(credentials.GENERATORS)
+        missing = self._credentials.missing(generated.GENERATORS)
         if missing and not force:
-            self._refuse_to_replace_persisted_secrets(missing)
-        added = self._env.fill_missing(credentials.GENERATORS)
-        report.line(
-            (f"{self._env.path}: ", "bold"), f"added {', '.join(added)}" if added else "nothing to add (all present)"
-        )
-        self._applied(self._kube.apply_objects(credentials.kubernetes_secrets(self._env)))
+            self._refuse_to_replace(missing)
+        added = self._credentials.fill_missing(generated.GENERATORS)
+        report.line((f"{WHERE}: ", "bold"), f"added {', '.join(added)}" if added else "nothing to add (all present)")
+        self._applied(self._kube.apply_objects(generated.kubernetes_secrets(self._credentials)))
 
-    def _refuse_to_replace_persisted_secrets(self, missing: list[str]) -> None:
-        """New values for a lab that already has its Secrets wouldn't match its databases."""
+    def _refuse_to_replace(self, missing: list[str]) -> None:
+        """New passwords for a lab that already has its databases wouldn't match the ones they started with."""
         found = [
             f"{namespace}/{name}"
-            for name, namespace in credentials.PERSISTED_SECRETS
+            for name, namespace in generated.PERSISTED_SECRETS
             if self._kube.kubectl("get", "secret", name, "--ignore-not-found", "-o", "name", namespace=namespace)
         ]
         if found:
             raise LabError(
-                f"{self._env.path} lacks {len(missing)} generated values, but the cluster already has "
-                f"{', '.join(found)}: new passwords wouldn't match the ones its databases started with. "
-                "Point LLM_BONSAI_HOME at the directory whose .env built this lab, or wipe the lab with "
+                f"the lab's credentials ({WHERE}) lack {len(missing)} generated values, but the cluster "
+                f"already has {', '.join(found)}: new passwords wouldn't match the ones its databases started with. "
+                "`llm-bonsai credentials import FILE` restores them from a backup; or wipe the lab with "
                 "`llm-bonsai teardown` first. `llm-bonsai setup secrets --force` writes new ones anyway."
             )
 
@@ -353,10 +352,10 @@ class Installer:
         self._wait_for_certificate(ingress.CA_CERTIFICATE)
         self._applied(self._kube.apply_objects([ingress.pages_certificate(access)]))
         self._wait_for_certificate(ingress.TLS_CERTIFICATE)
-        password = self._env.find(PROMETHEUS_PASSWORD_ENV)
+        password = self._credentials.find(PROMETHEUS_PASSWORD_ENV)
         if password is None:
-            password = credentials.password()
-            self._env.set(PROMETHEUS_PASSWORD_ENV, password)
+            password = generated.password()
+            self._credentials.set(PROMETHEUS_PASSWORD_ENV, password)
         self._applied(self._kube.apply_objects(ingress.ingress_objects(access, password)))
         ca = self.save_ca()
         for page in PAGES:
@@ -405,9 +404,7 @@ class Installer:
     def install_prometheus(self, scrape_key: str) -> None:
         """Optional, so not part of `install_all`. The gateway must be up to issue `scrape_key`."""
         self._applied(
-            self._kube.apply_objects(
-                [credentials.secret("prometheus-litellm", OBSERVABILITY_NAMESPACE, {"key": scrape_key})]
-            )
+            self._kube.apply_objects([secret("prometheus-litellm", OBSERVABILITY_NAMESPACE, {"key": scrape_key})])
         )
         self._applied(self._kube.apply_file("prometheus/prometheus.yaml"))
         self._kube.rollout_status("deployment/prometheus", OBSERVABILITY_NAMESPACE, timeout_s=180)
@@ -485,7 +482,7 @@ class Installer:
             report.note("kept the database Secrets: some of the data they protect may still be there")
             return
         # Their passwords belonged to the data just deleted, so the next `setup secrets` may write new ones.
-        for name, namespace in credentials.PERSISTED_SECRETS:
+        for name, namespace in generated.PERSISTED_SECRETS:
             report.console.print(
                 kubectl("delete", "secret", name, "--ignore-not-found", namespace=namespace), end="", soft_wrap=True
             )

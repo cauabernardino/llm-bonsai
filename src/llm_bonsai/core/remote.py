@@ -37,16 +37,6 @@ def describe_lab_host(kube: Kube) -> str:
     return lab_host(kube.location, "" if kube.location.on_lab_host else kube.api_server())
 
 
-def remote_env_note(location: LabLocation, changed: list[str], env_path: Path) -> str | None:
-    """From another machine, which .env values this command wrote where: the lab host's own .env never sees them."""
-    if location.on_lab_host or not changed:
-        return None
-    return (
-        f"{', '.join(changed)} changed in this machine's lab home ({env_path}) only; "
-        "the lab host's .env doesn't have them."
-    )
-
-
 def remote_kubeconfig(view: dict[str, Any], access: Access) -> dict[str, Any]:
     """The lab's context, from `kubectl config view --minify --flatten`, pointed at the published API port."""
     reached = {"server": access.kubernetes_url, "tls-server-name": TLS_SERVER_NAME}
@@ -72,9 +62,9 @@ def export_home(lab: Lab, target: Path) -> list[str]:
     kubeconfig.touch(mode=0o600)  # it holds the cluster's admin key
     kubeconfig.write_text(json.dumps(remote_kubeconfig(view, lab.access), indent=2))
     written = [KUBECONFIG]
-    for name in (lab.env.path.name, FILE_NAME, CA_FILE):
+    for name in (FILE_NAME, CA_FILE):
         if (home / name).is_file():
-            shutil.copy2(home / name, target / name)  # keeps .env's 0600
+            shutil.copy2(home / name, target / name)
             written.append(name)
     if (home / suite.FOLDER).is_dir():
         shutil.copytree(home / suite.FOLDER, target / suite.FOLDER)
