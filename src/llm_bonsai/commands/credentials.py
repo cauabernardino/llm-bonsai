@@ -30,7 +30,10 @@ def show(
         return
     names = sorted(credentials.all())
     if not names:
-        report.note(f"No credentials in {WHERE} yet: `llm-bonsai setup secrets` generates them.")
+        report.note(
+            f"No credentials in {WHERE} yet: `llm-bonsai setup secrets` generates them for a new lab, and "
+            "`llm-bonsai credentials import FILE` restores a backup."
+        )
         return
     for found in names:
         report.console.print(found, soft_wrap=True)
@@ -46,9 +49,10 @@ def import_command(
     lab = lab_of(ctx)
     added = lab.credentials.add_new(env.read(file))
     where = f"{WHERE}{on_lab_host(lab)}"
-    report.line(
-        ("imported ", "bold green"), f"{', '.join(added)} into {where}" if added else f"nothing new for {where}"
-    )
+    if added:
+        report.line(("imported ", "bold green"), f"{', '.join(added)} into {where}")
+    else:
+        report.line(("nothing new ", "bold"), f"to import into {where}: it holds every value already")
 
 
 @app.command("backup")

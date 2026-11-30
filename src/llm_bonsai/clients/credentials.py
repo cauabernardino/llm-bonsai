@@ -80,8 +80,10 @@ class Credentials:
         self.update({name: value})
 
     def update(self, values: Mapping[str, str]) -> None:
-        if values:
-            self._save(values)
+        current = self.all()
+        changed = {name: value for name, value in values.items() if current.get(name) != value}
+        if changed:  # an unchanged value isn't written again
+            self._save(changed)
 
     def remove(self, name: str) -> None:
         if name in self.all():

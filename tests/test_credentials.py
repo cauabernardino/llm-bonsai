@@ -94,3 +94,12 @@ def test_a_backup_is_private_reads_back_and_never_overwrites(tmp_path: Path) -> 
     assert env.read(backup) == values
     with pytest.raises(LabError, match="already exists"):
         env.write(backup, values)
+
+
+def test_an_unchanged_value_is_not_written_again() -> None:
+    cluster = FakeSecrets(**{"llm-bonsai-credentials": {"LITELLM_KEY_SEARCH": "sk-1"}})
+    lab = Credentials(cluster)
+    lab.set("LITELLM_KEY_SEARCH", "sk-1")  # what `setup teams` does with a key the gateway still knows
+    assert cluster.writes == 0
+    lab.update({"LITELLM_KEY_SEARCH": "sk-1", "LITELLM_KEY_OTHER": "sk-2"})
+    assert cluster.writes == 1 and cluster.secrets["llm-bonsai-credentials"]["LITELLM_KEY_OTHER"] == "sk-2"

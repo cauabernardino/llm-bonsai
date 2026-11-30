@@ -303,3 +303,5 @@ def test_credentials_back_up_to_a_private_file_and_restore_into_a_new_cluster(
     assert restored.exit_code == 0, restored.output
     assert "LANGFUSE_SALT, LITELLM_MASTER_KEY into kube-system/llm-bonsai-credentials" in restored.output
     assert base64.b64decode(stored["LITELLM_MASTER_KEY"]).decode() == "sk-x"
+    again = CliRunner().invoke(app, ["credentials", "import", str(backup)], terminal_width=200)
+    assert "nothing new to import into kube-system/llm-bonsai-credentials" in again.output
