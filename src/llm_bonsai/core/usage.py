@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from enum import StrEnum
 
-from llm_bonsai.catalog import PROBE_TEAMS
+from llm_bonsai.catalog import PROBE_TEAMS, holder_of, key_alias
 from llm_bonsai.clients.gateway import GatewayAdmin
 from llm_bonsai.errors import LabError
 from llm_bonsai.models.gateway import MASTER_KEY_USER
@@ -42,7 +42,7 @@ def key_label(team_alias: str | None, key: KeyMetadata) -> str:
         return "master key"
     if key.user_id:
         return f"{key.user_id}{deleted}"
-    if team_alias is not None and key.key_alias == f"{team_alias}-key":
+    if team_alias is not None and key.key_alias == key_alias(team_alias):
         return f"team key{deleted}"
     if not key.key_exists:
         return "deleted keys"  # the probes' throwaway keys, mostly
@@ -54,8 +54,9 @@ def alias_from_keys(keys: Iterable[KeyMetadata]) -> str | None:
     for key in keys:
         if key.user_id and "/" in key.user_id:
             return key.user_id.split("/", 1)[0]
-        if key.key_alias and key.key_alias.endswith("-key"):
-            return key.key_alias.removesuffix("-key")
+        holder = holder_of(key.key_alias) if key.key_alias else None
+        if holder is not None:
+            return holder
     return None
 
 

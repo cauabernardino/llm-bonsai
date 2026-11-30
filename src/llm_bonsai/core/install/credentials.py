@@ -6,7 +6,7 @@ import secrets
 from collections.abc import Callable
 from typing import Any
 
-from llm_bonsai.catalog import GATEWAY_NAMESPACE, OBSERVABILITY_NAMESPACE
+from llm_bonsai.catalog import GATEWAY_NAMESPACE, MASTER_KEY_ENV, OBSERVABILITY_NAMESPACE
 from llm_bonsai.config.env import EnvFile
 
 
@@ -16,7 +16,7 @@ def password() -> str:
 
 GENERATORS: dict[str, Callable[[], str]] = {
     # LiteLLM requires the master key to start with "sk-".
-    "LITELLM_MASTER_KEY": lambda: f"sk-{password()}",
+    MASTER_KEY_ENV: lambda: f"sk-{password()}",
     "LITELLM_DB_PASSWORD": password,
     "LANGFUSE_SALT": password,
     "LANGFUSE_ENCRYPTION_KEY": lambda: secrets.token_hex(32),  # must be 64 hex chars
@@ -66,7 +66,7 @@ def kubernetes_secrets(env: EnvFile) -> list[dict[str, Any]]:
         ]
     }
     return [
-        secret("litellm-master-key", GATEWAY_NAMESPACE, {"master-key": env.get("LITELLM_MASTER_KEY")}),
+        secret("litellm-master-key", GATEWAY_NAMESPACE, {"master-key": env.get(MASTER_KEY_ENV)}),
         secret("litellm-db", GATEWAY_NAMESPACE, {"username": "litellm", "password": env.get("LITELLM_DB_PASSWORD")}),
         secret(
             "litellm-langfuse",

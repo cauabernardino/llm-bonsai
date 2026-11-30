@@ -183,8 +183,22 @@ class Installer:
     def of(cls, lab: Lab) -> "Installer":
         return cls(lab.kube, lab.env)
 
+    @staticmethod
+    def _applied(kubectl_output: str) -> None:
+        report.console.print(kubectl_output, end="", style="dim", soft_wrap=True)
+
+    def _wait_ready(self, namespace: str, timeout_s: int = 600, quiet: bool = False) -> None:
+        def waiting(workload: str, seconds_left: int) -> None:
+            report.note(f"waiting for {namespace}/{workload} (up to {seconds_left}s)…")
+
+        if quiet:
+            self._kube.wait_ready(namespace, timeout_s)
+            return
+        count = self._kube.wait_ready(namespace, timeout_s, on_wait=waiting)
+        report.line(("✓ ", "green"), f"all {count} workloads in {namespace} are ready")
+
     def install_namespaces(self) -> None:
-        self._kube.apply_file("namespaces.yaml")
+        self._applied(self._kube.apply_file("namespaces.yaml"))
 
     def install_secrets(self, force: bool = False) -> None:
         missing = self._env.missing(credentials.GENERATORS)
@@ -194,7 +208,7 @@ class Installer:
         report.line(
             (f"{self._env.path}: ", "bold"), f"added {', '.join(added)}" if added else "nothing to add (all present)"
         )
-        self._kube.apply_objects(credentials.kubernetes_secrets(self._env))
+        self._applied(self._kube.apply_objects(credentials.kubernetes_secrets(self._env)))
 
     def _refuse_to_replace_persisted_secrets(self, missing: list[str]) -> None:
         """New values for a lab that already has its Secrets wouldn't match its databases."""
@@ -213,14 +227,14 @@ class Installer:
 
     def install_ollama(self, config: LabConfig) -> None:
         self._kube.helm_upgrade(OLLAMA, overlay=ollama_values(config))
-        self._kube.wait_ready(MODELS_NAMESPACE, timeout_s=900)
+        self._wait_ready(MODELS_NAMESPACE, timeout_s=900)
 
     def install_postgres(self) -> None:
-        self._kube.apply_file("postgres/postgres.yaml")
+        self._applied(self._kube.apply_file("postgres/postgres.yaml"))
         self._kube.rollout_status("statefulset/postgres", GATEWAY_NAMESPACE, timeout_s=180)
 
     def install_valkey(self) -> None:
-        self._kube.apply_file("valkey/valkey.yaml")
+        self._applied(self._kube.apply_file("valkey/valkey.yaml"))
         self._kube.rollout_status("deployment/valkey", GATEWAY_NAMESPACE, timeout_s=120)
 
     def install_cert_manager(self) -> None:
@@ -233,14 +247,16 @@ class Installer:
 
     def install_langfuse(self, config: LabConfig) -> None:
         self._kube.helm_upgrade(LANGFUSE, overlay=langfuse_values(config))
-        self._kube.wait_ready(OBSERVABILITY_NAMESPACE, timeout_s=900)
+        self._wait_ready(OBSERVABILITY_NAMESPACE, timeout_s=900)
 
     def install_prometheus(self, scrape_key: str) -> None:
         """Optional, so not part of `install_all`. The gateway must be up to issue `scrape_key`."""
-        self._kube.apply_objects(
-            [credentials.secret("prometheus-litellm", OBSERVABILITY_NAMESPACE, {"key": scrape_key})]
+        self._applied(
+            self._kube.apply_objects(
+                [credentials.secret("prometheus-litellm", OBSERVABILITY_NAMESPACE, {"key": scrape_key})]
+            )
         )
-        self._kube.apply_file("prometheus/prometheus.yaml")
+        self._applied(self._kube.apply_file("prometheus/prometheus.yaml"))
         self._kube.rollout_status("deployment/prometheus", OBSERVABILITY_NAMESPACE, timeout_s=180)
 
     def install_litellm(self, config: LabConfig, set_values: Iterable[str] = (), quiet: bool = False) -> None:
@@ -249,8 +265,8 @@ class Installer:
         `set_values` are one-off `helm --set` overrides on top of values.yaml; a later run
         without them puts the gateway back to normal.
         """
-        self._kube.helm_upgrade(LITELLM, set_values, overlay=litellm_values(config), quiet=quiet)
-        self._kube.wait_ready(GATEWAY_NAMESPACE, quiet=quiet)
+        self._kube.helm_upgrade(LITELLM, set_values, overlay=litellm_values(config), show_output=not quiet)
+        self._wait_ready(GATEWAY_NAMESPACE, quiet=quiet)
 
     def install_all(self, config: LabConfig, then: Sequence[tuple[str, Callable[[], None]]] = ()) -> None:
         """Every install step in order, then the `then` steps, which need the lab running (teams)."""

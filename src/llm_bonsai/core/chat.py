@@ -89,7 +89,7 @@ class Chat:
 
 def default_model(holder: Team | Member, as_: str, config: LabConfig) -> str:
     """The first chat model group the key may use: the default one, for the probe teams."""
-    chat_groups = {group.name for group in config.models if group.kind == "chat"}
+    chat_groups = config.chat_groups
     found = next((model for model in holder.models if model in chat_groups), None)
     if found is None:
         raise LabError(
@@ -104,4 +104,4 @@ def open_chat(lab: Lab, model: str | None, as_: str) -> Chat:
     holder = key_holder(planned(lab.config), as_)
     model = model or default_model(holder, as_, lab.config)
     lab.gateway.require()
-    return Chat(lab.gateway.client(lab.env.get(holder.env_var), timeout_s=120), model, as_, run_id("chat"))
+    return Chat(lab.gateway.client_as(holder.env_var, timeout_s=120), model, as_, run_id("chat"))

@@ -272,6 +272,11 @@ class Settings(Table):
         return self.first("chat").name
 
     @property
+    def chat_groups(self) -> list[str]:
+        """The chat model groups, in the file's order."""
+        return [group.name for group in self.models if group.kind == "chat"]
+
+    @property
     def default_embed(self) -> str:
         return self.first("embed").name
 

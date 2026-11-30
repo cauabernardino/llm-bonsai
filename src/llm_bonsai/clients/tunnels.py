@@ -120,12 +120,16 @@ class Tunnels:
         self._kube = kube
         self._open: dict[Service, PortForward] = {}
 
-    def forward(self, service: Service) -> PortForward:
+    def forward(self, service: Service, local_port: int | None = None) -> PortForward:
+        """The port-forward to `service`, on `local_port` or a free one; the first call picks the port."""
         if service not in self._open:
-            tunnel = PortForward(self._kube, service)
+            tunnel = PortForward(self._kube, service, local_port)
             tunnel.open()
             self._open[service] = tunnel
-        return self._open[service]
+        tunnel = self._open[service]
+        if local_port is not None and tunnel.local_port != local_port:
+            raise LabError(f"{service.name} is already forwarded to port {tunnel.local_port}")
+        return tunnel
 
     def url(self, service: Service) -> str:
         return self.forward(service).url

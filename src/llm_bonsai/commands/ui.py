@@ -6,7 +6,7 @@ import typer
 from rich.text import Text
 
 from llm_bonsai import report
-from llm_bonsai.clients.tunnels import PortForward, port_in_use
+from llm_bonsai.clients.tunnels import port_in_use
 from llm_bonsai.commands.context import lab_of
 from llm_bonsai.config import lab_config
 from llm_bonsai.core.pages import installed_langfuse_url, login_mismatch, pages, prometheus_installed
@@ -30,10 +30,9 @@ def command(ctx: typer.Context) -> None:
     ):
         if warning:
             report.line(("warning: ", "bold yellow"), warning)
-    forwards = [PortForward(kube, page.service, page.port) for page in selected]
     try:
-        for forward in forwards:
-            forward.open()
+        for page in selected:
+            lab.tunnels.forward(page.service, page.port)  # closed with the Lab when the command ends
         open_pages = report.table("", "URL", "log in", title="Forwarded to this machine")
         for page in selected:
             open_pages.add_row(Text(page.name, style="bold"), page.url, page.login)
@@ -42,6 +41,3 @@ def command(ctx: typer.Context) -> None:
         threading.Event().wait()
     except KeyboardInterrupt:
         report.note("\nclosed")
-    finally:
-        for forward in forwards:
-            forward.close()

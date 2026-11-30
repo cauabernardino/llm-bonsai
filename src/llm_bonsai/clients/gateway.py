@@ -14,7 +14,7 @@ import httpx
 import openai
 
 from llm_bonsai import report
-from llm_bonsai.catalog import GATEWAY, GATEWAY_POD_LABELS
+from llm_bonsai.catalog import GATEWAY, GATEWAY_POD_LABELS, MASTER_KEY_ENV
 from llm_bonsai.clients.kube import Kube
 from llm_bonsai.clients.tunnels import Tunnels
 from llm_bonsai.config.env import EnvFile
@@ -202,9 +202,13 @@ class Gateway:
             base_url=f"{self.base_url}/v1", api_key=key, max_retries=0, timeout=timeout_s or openai.DEFAULT_TIMEOUT
         )
 
+    def client_as(self, env_var: str, timeout_s: float | None = None) -> openai.OpenAI:
+        """`client` with the key .env holds in `env_var`."""
+        return self.client(self._env.get(env_var), timeout_s)
+
     @contextmanager
     def admin(self) -> Generator[GatewayAdmin, None, None]:
-        master_key = self._env.get("LITELLM_MASTER_KEY")
+        master_key = self._env.get(MASTER_KEY_ENV)
         self.require(health="readiness")
         headers = {"Authorization": f"Bearer {master_key}"}
         with httpx.Client(base_url=self.base_url, headers=headers, timeout=30) as http:

@@ -10,7 +10,7 @@ from collections.abc import Callable, Sequence
 from typing import Any
 
 from llm_bonsai import report
-from llm_bonsai.catalog import SCRAPE_KEY_ENV, key_var, member_id, probe_teams
+from llm_bonsai.catalog import SCRAPE_KEY_ENV, key_alias, key_var, member_id, probe_teams
 from llm_bonsai.clients.gateway import GatewayAdmin
 from llm_bonsai.config.env import EnvFile
 from llm_bonsai.config.lab_config import TEAM_NAME, LabConfig, limits
@@ -54,7 +54,7 @@ def ensure_teams(
     """`confirm` is called with what `prune` would delete, before it does, and raises to stop it."""
     for team in teams:
         found = admin.ensure_team(team.alias, list(team.models), **team.team_limits())
-        saved = ensure_key(admin, env, team.env_var, f"{team.alias}-key", found.team_id, None, team.key_limits())
+        saved = ensure_holder_key(admin, env, team.env_var, found.team_id, team.alias, None, team.key_limits())
         shared = "" if team.limits_on_key or not team.members else " for the whole team"
         report.line(
             (team.alias, "bold"),
@@ -64,9 +64,8 @@ def ensure_teams(
         for member in team.members:
             if member.user_id not in found.member_ids:
                 admin.add_member(found.team_id, member.user_id)
-            key_alias = f"{member.user_id}-key"
-            saved = ensure_key(
-                admin, env, member.env_var, key_alias, found.team_id, member.user_id, member.key_limits()
+            saved = ensure_holder_key(
+                admin, env, member.env_var, found.team_id, member.user_id, member.user_id, member.key_limits()
             )
             own = limits(member.rpm_limit, member.max_budget, none="the team's limits")
             report.line(
@@ -80,20 +79,37 @@ def ensure_key(
     env: EnvFile,
     env_var: str,
     alias: str,
+    key_limits: dict[str, Any],
+    generate: Callable[[], str],
+) -> tuple[str, bool]:
+    """The key in .env, kept while the gateway still recognises it (with `key_limits` applied, so a changed
+    limit takes effect on re-run), or a new one from `generate`, saved there. And whether it is new."""
+    key = env.find(env_var)
+    if key and admin.key_is_valid(key):
+        admin.update_key(key, **key_limits)
+        return key, False
+    # A key left over from a lost .env would block the alias; remove it first.
+    admin.delete_key_alias(alias)
+    key = generate()
+    env.set(env_var, key)
+    return key, True
+
+
+def ensure_holder_key(
+    admin: GatewayAdmin,
+    env: EnvFile,
+    env_var: str,
     team_id: str,
+    holder: str,
     user_id: str | None,
     key_limits: dict[str, Any],
 ) -> str:
-    """The key in .env, kept while the gateway still recognises it, or a new one saved there."""
-    key = env.find(env_var)
-    if key and admin.key_is_valid(key):
-        # A changed limit or model list takes effect on re-run.
-        admin.update_key(key, **key_limits)
-        return "existing key updated"
-    # A key left over from a lost .env would block the alias; remove it first.
-    admin.delete_key_alias(alias)
-    env.set(env_var, admin.generate_key(team_id, alias, user_id, **key_limits))
-    return f"new key saved as {env_var}"
+    """A team's or member's key; what happened to it, as `setup teams` reports it."""
+    alias = key_alias(holder)
+    _, new = ensure_key(
+        admin, env, env_var, alias, key_limits, lambda: admin.generate_key(team_id, alias, user_id, **key_limits)
+    )
+    return f"new key saved as {env_var}" if new else "existing key updated"
 
 
 def clean_up(
