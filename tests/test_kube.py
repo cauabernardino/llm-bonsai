@@ -7,6 +7,7 @@ import pytest
 
 from llm_bonsai.catalog import LAB_NAMESPACES
 from llm_bonsai.clients.kube import Kube
+from llm_bonsai.clients.lab import Lab
 from llm_bonsai.config.env import EnvFile
 from llm_bonsai.config.lab_config import Access, LabConfig, ModelGroup, Ollama, Ports, Price
 from llm_bonsai.config.location import CHECKOUT, INFRA, LabLocation, infra_file, lab_home
@@ -378,12 +379,63 @@ def test_every_page_gets_an_ingress_on_its_host_and_only_prometheus_gets_basic_a
     assert auth["type"] == "kubernetes.io/basic-auth"
 
 
-def test_the_lab_certificate_names_every_page_host() -> None:
-    (certificate,) = (
-        o for o in ingress.tls_objects(NETWORK) if o["kind"] == "Certificate" and not o["spec"].get("isCA")
-    )
+def test_the_lab_certificate_names_every_page_host_and_its_ca_only_the_domain() -> None:
+    certificate = ingress.pages_certificate(NETWORK)
     assert certificate["spec"]["dnsNames"] == ["langfuse.bonsai.lan", "gateway.bonsai.lan", "prometheus.bonsai.lan"]
     assert certificate["spec"]["issuerRef"]["name"] == ingress.CA_ISSUER
+    (ca,) = (o for o in ingress.ca_objects(NETWORK) if o["kind"] == "Certificate")
+    assert ca["spec"]["nameConstraints"] == {"critical": True, "permitted": {"dnsDomains": ["bonsai.lan"]}}
+
+
+def test_a_ca_made_for_another_domain_is_issued_again() -> None:
+    (ca,) = (o for o in ingress.ca_objects(NETWORK) if o["kind"] == "Certificate")
+    assert not ingress.ca_for_another_domain(ca, NETWORK)
+    assert ingress.ca_for_another_domain(ca, Access(exposure="network", domain="other.lan"))
+    assert ingress.ca_for_another_domain({"spec": {"isCA": True}}, NETWORK)  # made before name constraints
+
+
+def test_only_an_unpublished_port_reads_as_a_cluster_to_recreate(monkeypatch: pytest.MonkeyPatch) -> None:
+    def docker_down(*cmd: str, **kwargs: object) -> str:
+        raise LabError("`docker port lab 30443/tcp` exited with 1: Cannot connect to the Docker daemon")
+
+    monkeypatch.setattr(infra, "run", docker_down)
+    with pytest.raises(LabError, match="Docker daemon"):
+        infra.unpublished("lab", NETWORK)
+
+    def unpublished(*cmd: str, **kwargs: object) -> str:
+        raise LabError("`docker port …` exited with 1: Error: No public port '30443/tcp' published for lab")
+
+    monkeypatch.setattr(infra, "run", unpublished)
+    assert infra.unpublished("lab", NETWORK) == ["HTTPS on port 8443", "the Kubernetes API on port 16443"]
+
+
+def test_export_writes_a_private_lab_home_for_another_machine(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    (home / "evals").mkdir(parents=True)
+    (home / "evals" / "capitals.toml").write_text("version = 1\n")
+    (home / "bonsai.toml").write_text('version = 1\n[access]\nexposure = "network"\ndomain = "bonsai.lan"\n')
+    (home / "ca.crt").write_text("CA")
+    EnvFile(home / ".env").set("LITELLM_MASTER_KEY", "sk-x")
+    view = {"clusters": [{"name": "lab", "cluster": {"server": "https://127.0.0.1:1"}}], "users": []}
+
+    def run(*cmd: str, **kwargs: object) -> str:
+        return "lab-ctx\n" if "get-contexts" in cmd else json.dumps(view)
+
+    monkeypatch.setattr("llm_bonsai.clients.kube.run", run)
+    target = tmp_path / "out"
+    target.mkdir(mode=0o755)  # an existing empty directory is fine, and gets made private
+    written = remote.export_home(Lab(LabLocation(home=home, kube_context="lab-ctx")), target)
+    assert written == ["kubeconfig", ".env", "bonsai.toml", "ca.crt", "evals/"]
+    assert {path: (target / path).stat().st_mode & 0o777 for path in ("", "kubeconfig", ".env")} == {
+        "": 0o700,
+        "kubeconfig": 0o600,
+        ".env": 0o600,
+    }
+    assert (
+        json.loads((target / "kubeconfig").read_text())["clusters"][0]["cluster"]["server"]
+        == "https://bonsai.lan:16443"
+    )
+    assert (target / "evals" / "capitals.toml").is_file()
 
 
 def remote_location(tmp_path: Path) -> LabLocation:

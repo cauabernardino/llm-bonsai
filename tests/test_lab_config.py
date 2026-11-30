@@ -209,7 +209,7 @@ def test_locations_read_like_the_file() -> None:
 def test_config_show_knows_which_step_applies_every_setting() -> None:
     steps = {key: lab_config.applied_by(key) for key, _, _ in lab_config.settings(LabConfig())}
     assert steps["access.ports.langfuse"] == "setup langfuse, then ui" and steps["access.ports.gateway"] == "ui"
-    assert steps["access.exposure"].startswith("a new cluster") and steps["access.ports.https"].startswith("a new")
+    assert steps["access.exposure"].startswith("to network: a new cluster") and "litellm" in steps["access.domain"]
     assert steps["models[1]"].startswith("setup ollama") and steps["ollama.memory_limit"] == "setup ollama"
 
 
@@ -228,10 +228,12 @@ def test_domains_the_lab_cant_be_reached_on_get_a_warning(monkeypatch: pytest.Mo
 
 
 def test_with_network_exposure_the_page_hosts_must_resolve(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(pages, "addresses", {"langfuse.bonsai.lan": {ipaddress.ip_address("192.0.2.1")}}.get)
+    lan = {ipaddress.ip_address("192.0.2.1")}
+    resolved = {f"{name}bonsai.lan": lan for name in ("", "langfuse.", "gateway.", "prometheus.")}
+    monkeypatch.setattr(pages, "addresses", {**resolved, "langfuse.other.lan": lan}.get)
     assert pages.domain_warning(Access(exposure="network", domain="bonsai.lan")) is None
     warning = pages.domain_warning(Access(exposure="network", domain="other.lan")) or ""
-    assert "langfuse.other.lan doesn't resolve" in warning and "prometheus.other.lan" in warning
+    assert warning.startswith("not resolved on this machine: gateway.other.lan, prometheus.other.lan, other.lan.")
 
 
 def test_declared_models_replace_the_defaults_and_the_first_of_each_kind_is_the_default(tmp_path: Path) -> None:

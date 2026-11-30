@@ -35,7 +35,9 @@ Nothing has to keep running in the foreground. We rejected three alternatives:
 - That certificate reaches the published API port. It names `control-plane.minikube.internal` as the server, a name already in the API server's certificate, so changing the domain later needs no new cluster.
 - When a lab home holds a `kubeconfig`, every kubectl and helm call goes through it, and the probes' port-forwards travel over the API connection.
 - The commands that drive minikube or Docker (`setup preflight`, `setup cluster`, `teardown --cluster`) refuse to run away from the lab host.
-- We rejected reaching the API over SSH: one more thing to keep running, which the CLI couldn't manage. The client certificate is how any real cluster is administered, and only someone who holds it gets in.
+- We rejected reaching the API over SSH: one more thing to keep running, which the CLI couldn't manage. A client certificate is how clusters are administered, and only someone who holds it gets in.
+- **The certificate can't be revoked.** It is minikube's admin certificate, in `system:masters`, which no RBAC rule can take away. Losing the machine it was copied to means a new cluster.
+- **The CA may only sign names under the domain** (X.509 name constraints). Whoever holds the kubeconfig can read the CA's key, and clients trust the CA by hand, so it must not be able to vouch for any other site.
 
 **What anyone on the network can reach:**
 
@@ -44,3 +46,5 @@ Nothing has to keep running in the foreground. We rejected three alternatives:
 - the gateway's public endpoints (health checks and its OpenAPI docs), as on any LiteLLM deployment.
 
 The cluster's other services (the databases, Valkey, Ollama) stay unreachable from outside, as before.
+
+**Docker publishes around the host firewall on Linux.** Its own iptables rules come before ufw's and firewalld's, so the two published ports are open to whatever network the lab host is on, firewall or not. Run network exposure only on a network you trust.

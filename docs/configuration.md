@@ -119,7 +119,7 @@ What other machines get:
 
 1. Pick a domain that every machine resolves to the lab host, its subdomains included:
    - a name in your network's DNS, with a wildcard for its subdomains;
-   - `langfuse.`, `gateway.` and `prometheus.<domain>` in each machine's `/etc/hosts`;
+   - the domain itself (the Kubernetes API) and `langfuse.`, `gateway.` and `prometheus.<domain>` in each machine's `/etc/hosts`;
    - or, with no setup at all, [sslip.io](https://sslip.io): `192-168-1-20.sslip.io` and every name under it resolve to `192.168.1.20`.
 
    `localhost` and IP addresses are refused.
@@ -138,7 +138,7 @@ What other machines get:
    llm-bonsai setup cluster && llm-bonsai setup all    # setup all includes `setup ingress`
    ```
 
-   `setup ingress` refuses to run on a cluster that doesn't publish both ports.
+   `setup ingress` refuses to run on a cluster that doesn't publish both ports. On Linux, Docker opens them around ufw and firewalld, so use network exposure only on a network you trust.
 
 **What `setup ingress` installs:**
 
@@ -148,7 +148,7 @@ What other machines get:
 
 Langfuse and the gateway keep their own logins and keys. `teardown` keeps Traefik and the CA, so clients go on trusting the same CA after a rebuild.
 
-**Trust the CA** on every machine that opens the pages: add `ca.crt` to the system's or the browser's trust store. Programs take it directly:
+**Trust the CA** on every machine that opens the pages. It may only sign names under your domain, but it's still safer to trust it in one browser profile, or per program, than system-wide. Programs take it directly:
 
 ```bash
 curl --cacert ca.crt https://gateway.<domain>:8443/v1/models -H "Authorization: Bearer $LITELLM_KEY_SUPPORT_BOT"
@@ -171,10 +171,12 @@ llm-bonsai status && llm-bonsai probe smoke
 
 - **Every kubectl and helm call goes through the exported `kubeconfig`.** It holds the cluster's admin certificate, and the probes' port-forwards travel over the same connection. Copy it only to machines you'd trust with the whole lab.
 - **The commands that drive minikube or Docker run only on the lab host:** `setup preflight`, `setup cluster` and `teardown --cluster`. `teardown` works from anywhere, but only on the lab host can it delete what the cluster leaves on its node.
+- **The certificate can't be revoked.** It's minikube's admin certificate; if a machine holding it is lost, only a new cluster shuts it out.
+- **The context keeps its name.** If the lab host sets `LLM_BONSAI_CONTEXT`, set the same on the other machine.
 - **The exported lab home is a copy.** Keys that `setup teams` creates from it are saved in its own `.env`, not the lab host's.
-- **The exported kubeconfig names the domain.** After changing the domain, export again.
+- **The exported kubeconfig names the domain.** After changing it, run `setup all` on the lab host (the CA, the certificate, Langfuse's login and the gateway's URL all follow it), trust the new `ca.crt`, then export again.
 
-**Back to local:** set `exposure = "local"` and run `setup ingress`. It removes the Ingresses, so nothing is served even though the cluster still publishes the port. Recreate the cluster to stop publishing it.
+**Back to local:** set `exposure = "local"` and run `setup all`. Its ingress step removes the Ingresses, so no page is served, and Langfuse and the gateway go back to their local URLs. The cluster still publishes both ports, the Kubernetes API's behind its client certificate, until you recreate it.
 
 ## Keeping to itself
 

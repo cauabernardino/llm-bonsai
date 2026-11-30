@@ -8,6 +8,9 @@ GATEWAY_NAMESPACE = "gateway"  # LiteLLM and the state only it uses: Postgres, V
 MODELS_NAMESPACE = "models"  # model servers: Ollama
 OBSERVABILITY_NAMESPACE = "observability"  # Langfuse and Prometheus
 LAB_NAMESPACES = (GATEWAY_NAMESPACE, MODELS_NAMESPACE, OBSERVABILITY_NAMESPACE)
+# On what llm-bonsai creates, so `teardown` empties only its own namespaces and finds its own objects.
+PART_OF_LABEL = "app.kubernetes.io/part-of"
+PART_OF = "llm-bonsai"
 # Traefik and the lab's CA, with network exposure. Kept by `teardown`, like cert-manager, so clients keep
 # trusting the same CA across rebuilds.
 INGRESS_NAMESPACE = "ingress"

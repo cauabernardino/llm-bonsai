@@ -73,9 +73,14 @@ class LabLocation:
         path = self.home / KUBECONFIG
         return path if path.is_file() else None
 
+    @property
+    def on_lab_host(self) -> bool:
+        """Whether the lab's cluster runs on this machine, where minikube and Docker can reach it."""
+        return self.kubeconfig is None
+
     def require_lab_host(self, what: str) -> None:
         """Refuse `what` when this lab home drives a lab on another machine: minikube and Docker are there."""
-        if self.kubeconfig is not None:
+        if not self.on_lab_host:
             raise LabError(
                 f"{what} runs on the lab host: this lab home reaches a lab on another machine through {self.kubeconfig}"
             )

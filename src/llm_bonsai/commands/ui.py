@@ -39,7 +39,9 @@ def command(ctx: typer.Context) -> None:
             report.line(("warning: ", "bold yellow"), warning)
     if access.network:
         report.console.print(pages_table(selected, "Served by the lab's ingress"))
-        report.note(f"Signed by the lab's CA: trust {lab.location.home / CA_FILE} where you open them.")
+        ca = lab.location.home / CA_FILE
+        if ca.is_file():
+            report.note(f"Signed by the lab's CA: trust {ca} where you open them.")
         return
     busy = [page.port for page in selected if port_in_use(page.port)]
     if busy:

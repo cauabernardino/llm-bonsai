@@ -20,7 +20,7 @@ PORT_FORWARD_ADDRESSES: set[IPAddress] = {ipaddress.ip_address("127.0.0.1"), ipa
 @dataclass(frozen=True)
 class Page:
     service: Service
-    port: int
+    port: int  # where `ui` forwards it, with local exposure
     name: str
     url: str
     login: str
@@ -109,10 +109,12 @@ def addresses(name: str) -> set[IPAddress] | None:
 def domain_warning(access: Access) -> str | None:
     """Why the lab's pages can't be reached from this machine, if they can't."""
     if access.network:
-        if addresses(access.host("langfuse")) is not None:
+        # The pages are on their hosts, and the Kubernetes API that `config export` points at is on the domain.
+        names = [access.host(page) for page in PAGES] + [access.domain]
+        unresolved = [name for name in names if addresses(name) is None]
+        if not unresolved:
             return None
-        hosts = ", ".join(access.host(page) for page in PAGES)
-        return f"{access.host('langfuse')} doesn't resolve on this machine; point {hosts} at the lab host."
+        return f"not resolved on this machine: {', '.join(unresolved)}. Point them at the lab host."
     domain = access.domain
     if domain == "localhost" or domain.endswith(".localhost"):
         return None  # browsers resolve these to loopback themselves

@@ -13,7 +13,7 @@ import re
 import tomllib
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Annotated, Any, Literal, Self, cast
+from typing import Annotated, Any, Literal, Self, cast, get_args
 
 from pydantic import AfterValidator, BaseModel, BeforeValidator, Field, ValidationError, model_validator
 
@@ -60,7 +60,7 @@ def unprivileged_port(port: int) -> int:
 
 Port = Annotated[int, AfterValidator(unprivileged_port)]
 PageName = Literal["langfuse", "gateway", "prometheus"]
-PAGES: tuple[PageName, ...] = ("langfuse", "gateway", "prometheus")
+PAGES: tuple[PageName, ...] = get_args(PageName)
 
 
 class Ports(Table):
@@ -332,10 +332,11 @@ def settings_of(model: Settings) -> dict[str, Any]:
 # Which setup step applies a key once it changes, for `config show`; the longest matching prefix wins.
 # "a new cluster" is `teardown --cluster`, then `setup cluster`: minikube publishes ports only when it creates one.
 APPLIED_BY = {
-    "access.exposure": "a new cluster, then setup all",
-    "access.domain": "setup ingress, setup langfuse, then ui",
+    # Back to local, the cluster keeps publishing its ports until a new one replaces it.
+    "access.exposure": "to network: a new cluster, then setup all; to local: setup all",
+    "access.domain": "setup all (ingress, langfuse, litellm), then ui or config export",
     "access.ports.langfuse": "setup langfuse, then ui",
-    "access.ports.https": "a new cluster, then setup langfuse",
+    "access.ports.https": "a new cluster, then setup all",
     "access.ports.kubernetes": "a new cluster, then config export",
     "access.ports": "ui",
     # The probe teams' models follow the default model groups, so their keys change too.

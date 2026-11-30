@@ -7,7 +7,7 @@ header that the gateway's keys and Langfuse's API keys travel in. See docs/adr/0
 
 from typing import Any
 
-from llm_bonsai.catalog import GATEWAY, INGRESS_NAMESPACE, LANGFUSE, PROMETHEUS, PROMETHEUS_USER
+from llm_bonsai.catalog import GATEWAY, INGRESS_NAMESPACE, LANGFUSE, PART_OF, PART_OF_LABEL, PROMETHEUS, PROMETHEUS_USER
 from llm_bonsai.config.lab_config import PAGES, Access, PageName
 from llm_bonsai.core.install.credentials import secret
 from llm_bonsai.models.lab import Chart, Service
@@ -33,7 +33,7 @@ CA_ISSUER = "llm-bonsai-ca"
 CA_FILE = "ca.crt"  # in the lab home: what browsers and clients on other machines trust
 BASIC_AUTH = "prometheus-basic-auth"
 # On what `setup ingress` creates in the lab's namespaces, so `teardown` and local exposure can find it.
-LABELS = {"app.kubernetes.io/part-of": "llm-bonsai", "app.kubernetes.io/component": "ingress"}
+LABELS = {PART_OF_LABEL: PART_OF, "app.kubernetes.io/component": "ingress"}
 SELECTOR = ",".join(f"{key}={value}" for key, value in LABELS.items())
 MIDDLEWARE_CRD = "middlewares.traefik.io"
 
@@ -44,19 +44,26 @@ def traefik_values() -> dict[str, Any]:
     return {"ports": {"websecure": {"nodePort": NODE_PORT}}}
 
 
-def tls_objects(access: Access) -> list[dict[str, Any]]:
-    """A CA of the lab's own, and the certificate it signs for every page's host.
+CERT_MANAGER_API = "cert-manager.io/v1"
 
-    A self-signed issuer starts the CA; the CA then signs the pages' certificate. Everything lives in the
-    ingress namespace, next to Traefik, which reads the certificate from there.
+
+def ca_objects(access: Access) -> list[dict[str, Any]]:
+    """A CA of the lab's own, started by a self-signed issuer, and the issuer that signs with it.
+
+    The CA may only sign names under the domain: clients trust it by hand, and anyone holding the exported
+    kubeconfig can read its key, so it must not be able to vouch for any other site.
     """
     metadata = {"namespace": INGRESS_NAMESPACE}
-    issuer = {"apiVersion": "cert-manager.io/v1", "kind": "Issuer"}
-    certificate = {"apiVersion": "cert-manager.io/v1", "kind": "Certificate"}
     return [
-        {**issuer, "metadata": {**metadata, "name": "llm-bonsai-self-signed"}, "spec": {"selfSigned": {}}},
         {
-            **certificate,
+            "apiVersion": CERT_MANAGER_API,
+            "kind": "Issuer",
+            "metadata": {**metadata, "name": "llm-bonsai-self-signed"},
+            "spec": {"selfSigned": {}},
+        },
+        {
+            "apiVersion": CERT_MANAGER_API,
+            "kind": "Certificate",
             "metadata": {**metadata, "name": CA_CERTIFICATE},
             "spec": {
                 "isCA": True,
@@ -64,21 +71,42 @@ def tls_objects(access: Access) -> list[dict[str, Any]]:
                 "secretName": CA_CERTIFICATE,
                 "duration": "87600h",  # ten years: every client trusts it by hand
                 "privateKey": {"algorithm": "ECDSA", "size": 256},
+                "nameConstraints": {"critical": True, "permitted": {"dnsDomains": [access.domain]}},
                 "issuerRef": {"name": "llm-bonsai-self-signed", "kind": "Issuer"},
             },
         },
-        {**issuer, "metadata": {**metadata, "name": CA_ISSUER}, "spec": {"ca": {"secretName": CA_CERTIFICATE}}},
         {
-            **certificate,
-            "metadata": {**metadata, "name": TLS_CERTIFICATE},
-            "spec": {
-                "secretName": TLS_CERTIFICATE,
-                "dnsNames": [access.host(page) for page in PAGES],
-                "privateKey": {"algorithm": "ECDSA", "size": 256},
-                "issuerRef": {"name": CA_ISSUER, "kind": "Issuer"},
-            },
+            "apiVersion": CERT_MANAGER_API,
+            "kind": "Issuer",
+            "metadata": {**metadata, "name": CA_ISSUER},
+            "spec": {"ca": {"secretName": CA_CERTIFICATE}},
         },
     ]
+
+
+def ca_for_another_domain(installed: dict[str, Any], access: Access) -> bool:
+    """Whether the CA Certificate on the cluster was made for another domain (or before its name constraints).
+
+    cert-manager doesn't re-issue a CA when only its name constraints change, and a new CA wouldn't re-sign
+    the pages' certificate either, so both have to be issued again from scratch."""
+    wanted: object = next(o for o in ca_objects(access) if o["kind"] == "Certificate")["spec"]["nameConstraints"]
+    found: object = installed["spec"].get("nameConstraints")
+    return found != wanted
+
+
+def pages_certificate(access: Access) -> dict[str, Any]:
+    """The certificate the CA signs for every page's host, which Traefik serves from the ingress namespace."""
+    return {
+        "apiVersion": CERT_MANAGER_API,
+        "kind": "Certificate",
+        "metadata": {"namespace": INGRESS_NAMESPACE, "name": TLS_CERTIFICATE},
+        "spec": {
+            "secretName": TLS_CERTIFICATE,
+            "dnsNames": [access.host(page) for page in PAGES],
+            "privateKey": {"algorithm": "ECDSA", "size": 256},
+            "issuerRef": {"name": CA_ISSUER, "kind": "Issuer"},
+        },
+    }
 
 
 def ingress(access: Access, page: PageName, middleware: str | None = None) -> dict[str, Any]:
@@ -112,7 +140,8 @@ def ingress(access: Access, page: PageName, middleware: str | None = None) -> di
 def ingress_objects(access: Access, prometheus_password: str) -> list[dict[str, Any]]:
     """An Ingress per page, and basic auth in front of Prometheus.
 
-    Prometheus' Ingress exists even before `setup prometheus`: until then Traefik answers 404, as for any host it has no route to."""
+    Prometheus' Ingress exists even before `setup prometheus`: until then Traefik answers 404,
+    as for any host it has no route to."""
     namespace = PROMETHEUS.namespace
     return [
         ingress(access, "langfuse"),
@@ -122,7 +151,7 @@ def ingress_objects(access: Access, prometheus_password: str) -> list[dict[str, 
             BASIC_AUTH,
             namespace,
             {"username": PROMETHEUS_USER, "password": prometheus_password},
-            kind="kubernetes.io/basic-auth",
+            type_="kubernetes.io/basic-auth",
             labels=LABELS,
         ),
         {

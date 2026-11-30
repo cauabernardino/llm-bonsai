@@ -85,7 +85,8 @@ def export(
     """With network exposure: write a lab home for another machine, so the CLI there drives this lab.
 
     It holds the lab's credentials, its lab config and eval suites, its CA, and a kubeconfig with the
-    cluster's admin certificate: copy it only to machines you'd trust with the lab.
+    cluster's admin certificate. That certificate can't be revoked short of a new cluster, so copy it only
+    to machines you'd trust with the lab.
     """
     written = export_home(lab_of(ctx), directory)
     report.line(("wrote ", "bold green"), f"{directory}: {', '.join(written)}")

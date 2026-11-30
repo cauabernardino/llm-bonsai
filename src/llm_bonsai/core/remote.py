@@ -38,12 +38,13 @@ def export_home(lab: Lab, target: Path) -> list[str]:
         )
     home = lab.location.home
     lab.location.require_lab_host("config export")
-    if target.exists() and any(target.iterdir()):
-        raise LabError(f"{target} isn't empty; pick a new directory")
+    if target.exists() and (not target.is_dir() or any(target.iterdir())):
+        raise LabError(f"{target} exists and isn't an empty directory; pick a new one")
     if not (home / CA_FILE).is_file():
         raise LabError(f"no {CA_FILE} in {home} yet; run `llm-bonsai setup ingress` first")
     view = lab.kube.kubectl_json("config", "view", "--minify", "--flatten")
-    target.mkdir(mode=0o700, parents=True, exist_ok=True)
+    target.mkdir(parents=True, exist_ok=True)
+    target.chmod(0o700)  # mkdir's mode doesn't apply to a directory that was already there
     kubeconfig = target / KUBECONFIG
     kubeconfig.touch(mode=0o600)  # it holds the cluster's admin key
     kubeconfig.write_text(json.dumps(remote_kubeconfig(view, lab.config.access), indent=2))
