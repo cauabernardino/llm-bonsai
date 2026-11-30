@@ -8,7 +8,7 @@ from rich.text import Text
 
 from llm_bonsai import report
 from llm_bonsai.clients.tunnels import port_in_use
-from llm_bonsai.commands.context import lab_of
+from llm_bonsai.commands.context import lab_of, on_lab_host
 from llm_bonsai.core.install.ingress import CA_FILE
 from llm_bonsai.core.pages import (
     Page,
@@ -38,7 +38,7 @@ def command(ctx: typer.Context) -> None:
         if warning:
             report.line(("warning: ", "bold yellow"), warning)
     if access.network:
-        report.console.print(pages_table(selected, "Served by the lab's ingress"))
+        report.console.print(pages_table(selected, f"Served by the lab's ingress{on_lab_host(lab)}"))
         ca = lab.location.home / CA_FILE
         if ca.is_file():
             report.note(f"Signed by the lab's CA: trust {ca} where you open them.")

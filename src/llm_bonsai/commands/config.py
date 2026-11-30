@@ -1,5 +1,6 @@
 """`llm-bonsai config`: write a starter bonsai.toml, and show the effective lab config."""
 
+import contextlib
 import sys
 from enum import StrEnum
 from pathlib import Path
@@ -14,7 +15,8 @@ from llm_bonsai.commands.context import lab_of
 from llm_bonsai.config import lab_config
 from llm_bonsai.core.ollama import undeclared_downloads
 from llm_bonsai.core.pages import domain_warning
-from llm_bonsai.core.remote import export_home
+from llm_bonsai.core.remote import describe_lab_host, export_home
+from llm_bonsai.errors import LabError
 
 app = typer.Typer(
     rich_markup_mode="markdown",
@@ -62,6 +64,8 @@ def show(
     else:
         source = str(config.path)
     report.line(("Lab config ", "bold"), source)
+    with contextlib.suppress(LabError):  # no cluster or context yet: the config is still worth showing
+        report.line(("Lab host ", "bold"), describe_lab_host(lab.kube))
     table = report.table("setting", "value", "from", "applied by")
     for key, value, set_in_file in lab_config.settings(config):
         table.add_row(key, value, "file" if set_in_file else Text("default", style="dim"), lab_config.applied_by(key))

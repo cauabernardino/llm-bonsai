@@ -16,6 +16,7 @@ Use the vocabulary in [GLOSSARY.md](GLOSSARY.md) in code, output and docs. In co
 - **Get clients from the `Lab`**: `lab_of(ctx)` in a command (`commands/context.py`), then `lab.kube`, `lab.gateway`, `lab.langfuse`, `lab.tunnels`; `installer_of(ctx)` for setup steps. Closing the Lab when the command ends is what stops its port-forwards, even on Ctrl-C or SIGTERM.
 - **Run kubectl and helm through `Kube`.** It pins every call to the lab's kube context, and to the lab home's `kubeconfig` when there is one (a lab on another machine), so the CLI never touches another cluster.
 - **Commands that drive minikube or Docker call `location.require_lab_host(...)` first.** From a lab home made by `config export`, the cluster runs on another machine.
+- **Say where the lab is when an action deletes, writes credentials, measures or reports state.** Use `kube.remote_host()` (None on the lab host) or `on_lab_host(lab)` in a prompt, and don't add a banner to every command. `Kube` turns "can't reach the API" into one lab-host error, so callers don't need to.
 - **Read credentials through `lab.env` (`EnvFile`), never `os.environ`.** A key exported for another Langfuse must not reach the lab.
 - **Pass secrets on stdin** (`kube.apply_objects`, `kubectl apply -f -`): `shell.run` prints the full argv when a command fails.
 - **Raise `LabError` (`errors.py`) for expected failures,** with a message that names the fix. Let management-API `httpx.HTTPStatusError`s propagate. `cli.main` prints both, and `cli.describe` leaves out the query string, which could hold a key.

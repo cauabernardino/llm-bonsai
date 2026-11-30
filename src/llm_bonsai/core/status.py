@@ -181,6 +181,8 @@ def snapshot(kube: Kube) -> Snapshot:
     try:
         nodes = [Node.model_validate(n) for n in kube.kubectl_json("--request-timeout=10s", "get", "nodes")["items"]]
     except LabError as error:
+        if not kube.location.on_lab_host:
+            raise  # Kube already says whether the lab host answered; minikube isn't on this machine
         detail = str(error).strip().splitlines()
         raise LabError(
             f"the cluster behind kube context {kube.location.kube_context!r} doesn't answer; is it running? "

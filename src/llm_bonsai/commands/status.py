@@ -9,6 +9,7 @@ from llm_bonsai import report
 from llm_bonsai.clients.kube import Kube
 from llm_bonsai.commands.context import lab_of
 from llm_bonsai.config.location import DEFAULT_CONTEXT
+from llm_bonsai.core.remote import describe_lab_host
 from llm_bonsai.core.status import GIB, ComponentStatus, capacity_note, gib, quantity, snapshot
 from llm_bonsai.models.kube import Node, NodeMetrics
 
@@ -56,6 +57,7 @@ def show(kube: Kube) -> bool:
     """Print the status; whether every node and required component is ready."""
     found = snapshot(kube)
     report.line(("context ", "bold"), kube.location.kube_context)
+    report.line(("lab host ", "bold"), describe_lab_host(kube))
     for node in found.nodes:
         report.line(*node_line(node, found.node_metrics.get(node.metadata.name)))
         note = capacity_note(node) if kube.location.kube_context == DEFAULT_CONTEXT else None

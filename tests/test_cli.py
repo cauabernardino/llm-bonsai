@@ -40,6 +40,21 @@ def test_teardown_asks_before_deleting() -> None:
     assert "Delete the lab's releases and all their data?" in result.output
 
 
+def test_teardown_from_another_machine_names_the_lab_host_it_would_wipe(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    (tmp_path / "kubeconfig").write_text("{}")
+    monkeypatch.setenv("LLM_BONSAI_HOME", str(tmp_path))
+    monkeypatch.setenv("LLM_BONSAI_CONTEXT", "lab-ctx")
+
+    def run(*cmd: str, **kwargs: object) -> str:
+        return "lab-ctx\n" if "get-contexts" in cmd else "https://bonsai.lan:16443"
+
+    monkeypatch.setattr("llm_bonsai.clients.kube.run", run)
+    result = CliRunner().invoke(app, ["teardown"], input="n\n")
+    assert "Delete the lab's releases and all their data on the lab host bonsai.lan?" in result.output
+
+
 def test_concurrency_levels_are_sorted_and_deduplicated() -> None:
     assert concurrency_levels("8,1,2,2") == [1, 2, 8]
 

@@ -169,11 +169,16 @@ export LLM_BONSAI_HOME=~/bonsai-remote
 llm-bonsai status && llm-bonsai probe smoke
 ```
 
+- **The CLI says when the lab is elsewhere.**
+  - `status` and `config show` name the lab host and how it's reached.
+  - `setup` and the probes say once where they run; the probes add that their timings include the network.
+  - `teardown` and `setup teams --prune` name the lab host in their question.
+  - When the lab host doesn't answer, you get one message asking whether it's on, awake and on this network.
 - **Every kubectl and helm call goes through the exported `kubeconfig`.** It holds the cluster's admin certificate, and the probes' port-forwards travel over the same connection. Copy it only to machines you'd trust with the whole lab.
 - **The commands that drive minikube or Docker run only on the lab host:** `setup preflight`, `setup cluster` and `teardown --cluster`. `teardown` works from anywhere, but only on the lab host can it delete what the cluster leaves on its node.
 - **The certificate can't be revoked.** It's minikube's admin certificate; if a machine holding it is lost, only a new cluster shuts it out.
 - **The context keeps its name.** If the lab host sets `LLM_BONSAI_CONTEXT`, set the same on the other machine.
-- **The exported lab home is a copy.** Keys that `setup teams` creates from it are saved in its own `.env`, not the lab host's.
+- **The exported lab home is a copy.** Keys that `setup teams` creates from it are saved in its own `.env`, not the lab host's, and the command ends by naming what it changed there.
 - **The exported kubeconfig names the domain.** After changing it, run `setup all` on the lab host (the CA, the certificate, Langfuse's login and the gateway's URL all follow it), trust the new `ca.crt`, then export again.
 
 **Back to local:** set `exposure = "local"` and run `setup all`. Its ingress step removes the Ingresses, so no page is served, and Langfuse and the gateway go back to their local URLs. The cluster still publishes both ports, the Kubernetes API's behind its client certificate, until you recreate it.

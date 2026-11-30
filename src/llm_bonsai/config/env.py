@@ -22,6 +22,10 @@ class EnvFile:
 
     def __init__(self, path: Path) -> None:
         self.path = path
+        self.changed: list[str] = []  # what this process wrote or removed, in order
+
+    def _changed(self, *names: str) -> None:
+        self.changed += [name for name in names if name not in self.changed]
 
     def find(self, name: str) -> str | None:
         return dotenv_values(self.path).get(name) or None
@@ -36,10 +40,12 @@ class EnvFile:
     def set(self, name: str, value: str) -> None:
         self._create()
         set_key(self.path, name, value)
+        self._changed(name)
 
     def remove(self, name: str) -> None:
         if self.find(name) is not None:
             unset_key(self.path, name)
+            self._changed(name)
 
     def missing(self, names: Iterable[str]) -> list[str]:
         existing = dotenv_values(self.path) if self.path.exists() else {}
@@ -51,6 +57,7 @@ class EnvFile:
         self._create()
         for name in added:
             set_key(self.path, name, generators[name]())
+        self._changed(*added)
         return added
 
     def _create(self) -> None:

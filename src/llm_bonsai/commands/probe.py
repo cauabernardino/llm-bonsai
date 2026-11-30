@@ -4,6 +4,7 @@ from typing import Annotated
 
 import typer
 
+from llm_bonsai import report
 from llm_bonsai.commands.context import lab_of
 from llm_bonsai.core.assistant import Variant
 from llm_bonsai.core.probes import app as app_probe
@@ -14,6 +15,16 @@ app = typer.Typer(
     help="Poke the running lab and explain what happened.",
     no_args_is_help=True,
 )
+
+
+@app.callback()
+def where(ctx: typer.Context) -> None:
+    host = lab_of(ctx).kube.remote_host()
+    if host:
+        report.note(
+            f"Probing the lab on the lab host {host}: every request crosses the network to it, "
+            "through a port-forward over its Kubernetes API, so timings include that hop."
+        )
 
 
 @app.command("smoke")

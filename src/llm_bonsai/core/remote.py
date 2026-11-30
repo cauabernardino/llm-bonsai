@@ -9,10 +9,12 @@ import json
 import shutil
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
+from llm_bonsai.clients.kube import Kube
 from llm_bonsai.clients.lab import Lab
 from llm_bonsai.config.lab_config import FILE_NAME, Access
-from llm_bonsai.config.location import KUBECONFIG
+from llm_bonsai.config.location import KUBECONFIG, LabLocation
 from llm_bonsai.core.evals import suite
 from llm_bonsai.core.install.ingress import CA_FILE
 from llm_bonsai.errors import LabError
@@ -20,6 +22,28 @@ from llm_bonsai.errors import LabError
 # A name in the certificate minikube gives its API server, whatever name other machines reach it by: a
 # domain changed after the cluster was created needs no new certificate.
 TLS_SERVER_NAME = "control-plane.minikube.internal"
+
+
+def lab_host(location: LabLocation, api_server: str) -> str:
+    """Where the lab runs, as people should read it: this machine, or the lab host and how it's reached."""
+    if location.on_lab_host:
+        return "this machine"
+    host = urlsplit(api_server).hostname or api_server
+    return f"{host}, reached remotely through its Kubernetes API at {api_server} ({location.kubeconfig})"
+
+
+def describe_lab_host(kube: Kube) -> str:
+    return lab_host(kube.location, "" if kube.location.on_lab_host else kube.api_server())
+
+
+def remote_env_note(location: LabLocation, changed: list[str], env_path: Path) -> str | None:
+    """From another machine, which .env values this command wrote where: the lab host's own .env never sees them."""
+    if location.on_lab_host or not changed:
+        return None
+    return (
+        f"{', '.join(changed)} changed in this machine's lab home ({env_path}) only; "
+        "the lab host's .env doesn't have them."
+    )
 
 
 def remote_kubeconfig(view: dict[str, Any], access: Access) -> dict[str, Any]:

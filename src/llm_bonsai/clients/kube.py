@@ -5,6 +5,7 @@ import time
 from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from llm_bonsai.clients.shell import run
 from llm_bonsai.config.location import LabLocation, infra_file
@@ -20,6 +21,10 @@ def missing_context(context: str, kubeconfig: Path | None) -> str:
         "A lab created by an earlier llm-bonsai runs in the `minikube` context instead: "
         "`export LLM_BONSAI_CONTEXT=minikube`."
     )
+
+
+# How kubectl and helm say they couldn't reach the API server at all.
+UNREACHABLE = ("Unable to connect to the server", "The connection to the server", "Kubernetes cluster unreachable")
 
 
 class Kube:
@@ -46,7 +51,33 @@ class Kube:
 
     def kubectl(self, *args: str, namespace: str | None = None, stdin: str | None = None) -> str:
         self.require_context()
-        return run(*self.kubectl_argv(namespace), *args, stdin=stdin)
+        try:
+            return run(*self.kubectl_argv(namespace), *args, stdin=stdin)
+        except LabError as error:
+            raise self.lab_host_unreachable(str(error)) or error from error
+
+    def api_server(self) -> str:
+        """The Kubernetes API the lab's context points at, read from the kubeconfig: no request is made."""
+        self.require_context()
+        return run(*self.kubectl_argv(), "config", "view", "--minify", "-o", "jsonpath={.clusters[0].cluster.server}")
+
+    def remote_host(self) -> str | None:
+        """The lab host's name when the lab runs on another machine; None on the lab host."""
+        if self.location.on_lab_host:
+            return None
+        server = self.api_server()
+        return urlsplit(server).hostname or server
+
+    def lab_host_unreachable(self, detail: str) -> LabError | None:
+        """From another machine, a clear error when kubectl or helm couldn't reach the lab host at all."""
+        if self.location.on_lab_host or not any(sign in detail for sign in UNREACHABLE):
+            return None
+        server = self.api_server()
+        last = detail.strip().splitlines()[-1]
+        return LabError(
+            f"the lab host {urlsplit(server).hostname or server} doesn't answer at {server}: "
+            f"is it on, awake and on this network? ({last})"
+        )
 
     def kubectl_json(self, *args: str, namespace: str | None = None) -> Any:
         return json.loads(self.kubectl(*args, "-o", "json", namespace=namespace))
@@ -86,7 +117,10 @@ class Kube:
     def helm(self, *args: str, capture: bool = True, stdin: str | None = None) -> str:
         self.require_context()
         argv = [*self._kubeconfig_argv("helm"), "--kube-context", self.location.kube_context, *args]
-        return run(*argv, capture=capture, stdin=stdin)
+        try:
+            return run(*argv, capture=capture, stdin=stdin)
+        except LabError as error:
+            raise self.lab_host_unreachable(str(error)) or error from error
 
     def upgrade_args(self, chart: Chart, set_values: Iterable[str] = (), values_on_stdin: bool = False) -> list[str]:
         """The `helm upgrade --install` arguments (after `helm --kube-context …`) for a chart.

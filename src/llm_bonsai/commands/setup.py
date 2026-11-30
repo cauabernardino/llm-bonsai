@@ -5,7 +5,7 @@ from typing import Annotated
 import typer
 
 from llm_bonsai import report
-from llm_bonsai.commands.context import installer_of, lab_of
+from llm_bonsai.commands.context import installer_of, lab_of, on_lab_host
 from llm_bonsai.core import teams
 from llm_bonsai.core.install import infra, preflight, prometheus
 
@@ -14,6 +14,19 @@ app = typer.Typer(
     help="Build the lab, one step at a time or all at once. Every step is safe to re-run.",
     no_args_is_help=True,
 )
+
+
+# The steps that only run on the lab host refuse by themselves.
+ON_LAB_HOST_ONLY = {"preflight", "cluster"}
+
+
+@app.callback()
+def where(ctx: typer.Context) -> None:
+    if ctx.invoked_subcommand in ON_LAB_HOST_ONLY:
+        return
+    host = lab_of(ctx).kube.remote_host()
+    if host:
+        report.note(f"Setting up the lab on the lab host {host}, through its Kubernetes API.")
 
 
 @app.command("preflight")
@@ -138,7 +151,7 @@ def teams_command(
 
     def confirm(what: str) -> None:
         if not yes:
-            typer.confirm(f"Delete {what}, with their keys?", abort=True)
+            typer.confirm(f"Delete {what}{on_lab_host(lab)}, with their keys?", abort=True)
 
     with lab.gateway.admin() as admin:
         teams.ensure_teams(admin, lab.env, teams.planned(lab.config), prune=prune, confirm=confirm)

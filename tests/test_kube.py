@@ -454,6 +454,54 @@ def test_helm_uses_the_lab_homes_kubeconfig_too(monkeypatch: pytest.MonkeyPatch,
     assert all(call[1:3] == ("--kubeconfig", str(tmp_path / "kubeconfig")) for call in calls)
 
 
+def test_the_lab_host_is_named_with_how_it_is_reached_from_another_machine(tmp_path: Path) -> None:
+    local = LabLocation(home=tmp_path / "local", kube_context="lab-ctx")
+    assert remote.lab_host(local, "https://127.0.0.1:49946") == "this machine"
+    away = remote.lab_host(remote_location(tmp_path), "https://bonsai.lan:16443")
+    assert away.startswith("bonsai.lan, reached remotely through its Kubernetes API at https://bonsai.lan:16443")
+    assert str(tmp_path / "kubeconfig") in away
+
+
+def remote_kube(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Kube:
+    """A Kube for a lab on another machine, whose kubeconfig points at https://bonsai.lan:16443."""
+
+    def run(*cmd: str, **kwargs: object) -> str:
+        if "get-contexts" in cmd:
+            return "lab-ctx\n"
+        if "view" in cmd:
+            return "https://bonsai.lan:16443"
+        raise LabError("`kubectl get pods` exited with 1:\nUnable to connect to the server: dial tcp: i/o timeout")
+
+    monkeypatch.setattr("llm_bonsai.clients.kube.run", run)
+    return Kube(remote_location(tmp_path))
+
+
+def test_from_another_machine_an_unreachable_api_names_the_lab_host(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    kube = remote_kube(monkeypatch, tmp_path)
+    assert kube.remote_host() == "bonsai.lan"
+    with pytest.raises(LabError, match=r"the lab host bonsai.lan doesn't answer at https://bonsai.lan:16443: is it on"):
+        kube.kubectl("get", "pods")
+    assert kube.lab_host_unreachable("Error from server (NotFound): pods not found") is None
+    on_host = Kube(LabLocation(home=tmp_path / "local", kube_context="lab-ctx"))
+    assert on_host.remote_host() is None
+    assert on_host.lab_host_unreachable("Unable to connect to the server: dial tcp: i/o timeout") is None
+
+
+def test_values_written_from_another_machine_are_named_with_where_they_went(tmp_path: Path) -> None:
+    env = EnvFile(tmp_path / ".env")
+    env.set("LITELLM_KEY_SEARCH", "sk-1")
+    env.fill_missing({"LITELLM_KEY_SEARCH": lambda: "sk-2", "PROMETHEUS_PASSWORD": lambda: "pw"})
+    env.remove("LITELLM_KEY_SEARCH")
+    assert env.changed == ["LITELLM_KEY_SEARCH", "PROMETHEUS_PASSWORD"]
+    note = remote.remote_env_note(remote_location(tmp_path), env.changed, env.path) or ""
+    assert note.startswith("LITELLM_KEY_SEARCH, PROMETHEUS_PASSWORD changed in this machine's lab home")
+    local = LabLocation(home=tmp_path / "local", kube_context="lab-ctx")
+    assert remote.remote_env_note(local, env.changed, env.path) is None
+    assert remote.remote_env_note(remote_location(tmp_path), [], env.path) is None
+
+
 def test_minikube_commands_refuse_to_run_away_from_the_lab_host(tmp_path: Path) -> None:
     with pytest.raises(LabError, match="setup cluster runs on the lab host"):
         remote_location(tmp_path).require_lab_host("setup cluster")
