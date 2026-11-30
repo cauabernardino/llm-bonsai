@@ -86,6 +86,13 @@ def test_lab_home_is_the_checkout_when_running_from_one() -> None:
     assert lab_home({}) == CHECKOUT
 
 
+def test_another_projects_pyproject_doesnt_make_a_checkout(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    # e.g. `pip install --target proj/lib`: the package's grandparent is someone else's project.
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "their-app"\n')
+    monkeypatch.setattr("llm_bonsai.config.location.CHECKOUT", tmp_path)
+    assert lab_home({"XDG_CONFIG_HOME": str(tmp_path / "config")}) == tmp_path / "config" / "llm-bonsai"
+
+
 def test_lab_home_of_an_installed_package_is_the_config_dir(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr("llm_bonsai.config.location.CHECKOUT", tmp_path / "site-packages-parent")
     assert lab_home({"XDG_CONFIG_HOME": str(tmp_path)}) == tmp_path / "llm-bonsai"
