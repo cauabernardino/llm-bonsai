@@ -18,4 +18,6 @@ Measured on this stack (`kubectl top`; `llm-bonsai status` shows each piece agai
 
 Prometheus is optional, and `setup all` doesn't install it. Traefik runs only with network exposure; at about 30 MiB it doesn't move the totals. The planned optional pieces (vLLM, Argo CD) go first if memory gets tight.
 
+**On native Linux a 16 GB machine is enough.** The cluster's 14 GiB is a cap, not a reservation. Debian 13 with no desktop, on a 16 GB notebook (15.4 GiB visible), ran the whole lab with Prometheus at 2.9–5.6 GiB idle, keeping ~8.9 GiB available. `setup preflight` asks for 15 GiB there: minikube refuses a cluster bigger than the machine, and warns when it leaves under 1 GiB for the system. Docker Desktop needs more, 16.5 GiB, because its VM must also hold Docker itself.
+
 Adding a piece? It needs requests and limits, its measured RAM goes in this table, and its pods go in `COMPONENTS` (`src/llm_bonsai/catalog.py`) so `status` reports them.
