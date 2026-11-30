@@ -16,7 +16,10 @@ def command(
     yes: Annotated[bool, typer.Option("--yes", "-y", help="Don't ask for confirmation.")] = False,
 ) -> None:
     """Uninstall the lab and all its data (model downloads, traces), keeping the cluster and its operators."""
-    profile = lab_of(ctx).location.minikube_profile
+    location = lab_of(ctx).location
+    profile = location.minikube_profile
+    if cluster:
+        location.require_lab_host("teardown --cluster")
     if not yes:
         what = f"the whole minikube profile {profile!r}" if cluster else "the lab's releases and all their data"
         typer.confirm(f"Delete {what}?", abort=True)

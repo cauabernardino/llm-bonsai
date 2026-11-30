@@ -39,13 +39,15 @@ GENERATORS: dict[str, Callable[[], str]] = {
 PERSISTED_SECRETS = (("litellm-db", GATEWAY_NAMESPACE), ("langfuse", OBSERVABILITY_NAMESPACE))
 
 
-def secret(name: str, namespace: str, data: dict[str, str]) -> dict[str, Any]:
+def secret(
+    name: str, namespace: str, data: dict[str, str], kind: str = "Opaque", labels: dict[str, str] | None = None
+) -> dict[str, Any]:
     encoded = {key: base64.b64encode(value.encode()).decode() for key, value in data.items()}
     return {
         "apiVersion": "v1",
         "kind": "Secret",
-        "metadata": {"name": name, "namespace": namespace},
-        "type": "Opaque",
+        "metadata": {"name": name, "namespace": namespace, **({"labels": labels} if labels else {})},
+        "type": kind,
         "data": encoded,
     }
 

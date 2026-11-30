@@ -8,6 +8,9 @@ GATEWAY_NAMESPACE = "gateway"  # LiteLLM and the state only it uses: Postgres, V
 MODELS_NAMESPACE = "models"  # model servers: Ollama
 OBSERVABILITY_NAMESPACE = "observability"  # Langfuse and Prometheus
 LAB_NAMESPACES = (GATEWAY_NAMESPACE, MODELS_NAMESPACE, OBSERVABILITY_NAMESPACE)
+# Traefik and the lab's CA, with network exposure. Kept by `teardown`, like cert-manager, so clients keep
+# trusting the same CA across rebuilds.
+INGRESS_NAMESPACE = "ingress"
 
 GATEWAY = Service(namespace=GATEWAY_NAMESPACE, name="litellm", port=4000)
 LANGFUSE = Service(namespace=OBSERVABILITY_NAMESPACE, name="langfuse-web", port=3000)
@@ -58,6 +61,13 @@ COMPONENTS = (
         required=False,
     ),
     Component(
+        name="Traefik",
+        namespace=INGRESS_NAMESPACE,
+        selector="app.kubernetes.io/name=traefik",
+        setup="ingress",
+        required=False,
+    ),
+    Component(
         name="cert-manager",
         namespace="cert-manager",
         selector="app.kubernetes.io/instance=cert-manager",
@@ -85,6 +95,9 @@ PROBE_TEAMS = (PAYMENTS_AI, SUPPORT_BOT)
 MASTER_KEY_ENV = "LITELLM_MASTER_KEY"
 # The key Prometheus scrapes the gateway with (`setup prometheus`).
 SCRAPE_KEY_ENV = "LITELLM_KEY_PROMETHEUS"
+# The basic-auth password the ingress puts in front of Prometheus, which has no login (`setup ingress`).
+PROMETHEUS_PASSWORD_ENV = "PROMETHEUS_PASSWORD"  # noqa: S105 (a .env name, not a password)
+PROMETHEUS_USER = "admin"
 
 
 def key_var(team: str, member: str | None = None) -> str:

@@ -3,6 +3,7 @@
 import json
 import time
 from collections.abc import Callable, Iterable, Mapping
+from pathlib import Path
 from typing import Any
 
 from llm_bonsai.clients.shell import run
@@ -11,7 +12,9 @@ from llm_bonsai.errors import LabError
 from llm_bonsai.models.lab import Chart
 
 
-def missing_context(context: str) -> str:
+def missing_context(context: str, kubeconfig: Path | None) -> str:
+    if kubeconfig is not None:
+        return f"no kube context {context!r} in {kubeconfig}; write the lab home again with `llm-bonsai config export`"
     return (
         f"no kube context {context!r}: create the lab's cluster with `llm-bonsai setup cluster`. "
         "A lab created by an earlier llm-bonsai runs in the `minikube` context instead: "
@@ -28,13 +31,18 @@ class Kube:
         """Fail with a pointer to `setup cluster` instead of kubectl's own error when the lab's context is missing."""
         if self._context_found:
             return
-        if self.location.kube_context not in run("kubectl", "config", "get-contexts", "-o", "name").split():
-            raise LabError(missing_context(self.location.kube_context))
+        contexts = run(*self._kubeconfig_argv("kubectl"), "config", "get-contexts", "-o", "name").split()
+        if self.location.kube_context not in contexts:
+            raise LabError(missing_context(self.location.kube_context, self.location.kubeconfig))
         self._context_found = True
+
+    def _kubeconfig_argv(self, tool: str) -> list[str]:
+        kubeconfig = self.location.kubeconfig
+        return [tool, "--kubeconfig", str(kubeconfig)] if kubeconfig else [tool]
 
     def kubectl_argv(self, namespace: str | None = None) -> list[str]:
         scope = ["-n", namespace] if namespace else []
-        return ["kubectl", "--context", self.location.kube_context, *scope]
+        return [*self._kubeconfig_argv("kubectl"), "--context", self.location.kube_context, *scope]
 
     def kubectl(self, *args: str, namespace: str | None = None, stdin: str | None = None) -> str:
         self.require_context()
@@ -77,7 +85,8 @@ class Kube:
 
     def helm(self, *args: str, capture: bool = True, stdin: str | None = None) -> str:
         self.require_context()
-        return run("helm", "--kube-context", self.location.kube_context, *args, capture=capture, stdin=stdin)
+        argv = [*self._kubeconfig_argv("helm"), "--kube-context", self.location.kube_context, *args]
+        return run(*argv, capture=capture, stdin=stdin)
 
     def upgrade_args(self, chart: Chart, set_values: Iterable[str] = (), values_on_stdin: bool = False) -> list[str]:
         """The `helm upgrade --install` arguments (after `helm --kube-context …`) for a chart.

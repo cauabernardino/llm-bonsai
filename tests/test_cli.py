@@ -26,10 +26,10 @@ def subcommands(*path: str) -> set[str]:
 def test_command_tree() -> None:
     assert subcommands() == {"setup", "status", "usage", "probe", "eval", "ui", "chat", "config", "teardown"}
     assert subcommands("eval") == {"init", "list", "scorers", "run"}
-    assert subcommands("config") == {"init", "show"}
+    assert subcommands("config") == {"init", "show", "export"}
     assert subcommands("setup") == {
         "preflight", "cluster", "namespaces", "secrets", "ollama", "postgres", "valkey",
-        "cert-manager", "clickhouse-operator", "langfuse", "litellm", "all", "teams", "prometheus",
+        "cert-manager", "clickhouse-operator", "langfuse", "litellm", "ingress", "all", "teams", "prometheus",
     }  # fmt: skip
     assert subcommands("probe") == {"smoke", "fallback", "limits", "cache", "replicas", "chaos", "load", "app", "eval"}
 
@@ -93,6 +93,31 @@ def test_ui_serves_each_page_on_the_lab_configs_domain_and_ports() -> None:
         (9100, "http://bonsai.test:9100"),
     ]
     assert [page.name for page in pages.pages(Access(), prometheus=False)] == ["Langfuse", "LiteLLM UI"]
+
+
+def test_with_network_exposure_ui_lists_the_ingress_urls_and_prometheus_login() -> None:
+    network = pages.pages(Access(exposure="network", domain="bonsai.lan"), prometheus=True)
+    assert [page.url for page in network] == [
+        "https://langfuse.bonsai.lan:8443",
+        "https://gateway.bonsai.lan:8443/ui",
+        "https://prometheus.bonsai.lan:8443",
+    ]
+    assert "PROMETHEUS_PASSWORD" in network[2].login
+
+
+def test_config_export_needs_network_exposure_and_a_new_directory(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("LLM_BONSAI_HOME", str(tmp_path))
+    local = CliRunner().invoke(app, ["config", "export", str(tmp_path / "out")])
+    assert isinstance(local.exception, LabError) and 'exposure = "network"' in str(local.exception)
+    (tmp_path / "bonsai.toml").write_text('version = 1\n[access]\nexposure = "network"\ndomain = "bonsai.lan"\n')
+    (tmp_path / "taken").mkdir()
+    (tmp_path / "taken" / "file").touch()
+    taken = CliRunner().invoke(app, ["config", "export", str(tmp_path / "taken")])
+    assert isinstance(taken.exception, LabError) and "isn't empty" in str(taken.exception)
+    no_ca = CliRunner().invoke(app, ["config", "export", str(tmp_path / "out")])
+    assert isinstance(no_ca.exception, LabError) and "setup ingress" in str(no_ca.exception)
 
 
 def test_ui_warns_when_langfuse_was_installed_for_another_url() -> None:

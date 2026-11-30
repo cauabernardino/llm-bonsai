@@ -1,3 +1,4 @@
+import ipaddress
 import re
 from pathlib import Path
 from typing import Any
@@ -53,7 +54,16 @@ def test_the_file_overrides_only_what_it_sets(tmp_path: Path) -> None:
     assert config.set_in_file == {"access.domain", "access.ports.langfuse"}
     rows = {key: set_in_file for key, _, set_in_file in lab_config.settings(config)}
     assert rows["access.domain"] and not rows["access.ports.gateway"]
-    assert config.access.url(4000, "/ui") == "http://bonsai.test:4000/ui"
+    assert config.access.url("gateway", "/ui") == "http://bonsai.test:4000/ui"
+
+
+def test_network_exposure_serves_every_page_over_https_on_its_own_host(tmp_path: Path) -> None:
+    config = load(tmp_path, 'version = 1\n[access]\nexposure = "network"\ndomain = "bonsai.lan"\n')
+    access = config.access
+    assert access.langfuse_url == "https://langfuse.bonsai.lan:8443"
+    assert access.url("gateway", "/ui") == "https://gateway.bonsai.lan:8443/ui"
+    assert access.url("prometheus") == "https://prometheus.bonsai.lan:8443"
+    assert access.kubernetes_url == "https://bonsai.lan:16443"
 
 
 @pytest.mark.parametrize(
@@ -106,7 +116,18 @@ def test_the_file_overrides_only_what_it_sets(tmp_path: Path) -> None:
             f'version = 1\n[access]\ndomain = "{".".join(["a" * 60] * 5)}"\n',  # longer than 253
             "must be a host name",
         ),
-        ("version = 1\n[access.ports]\ngateway = 3000\n", "three different ports"),
+        ("version = 1\n[access.ports]\ngateway = 3000\n", "must all be different"),
+        ("version = 1\n[access.ports]\nhttps = 16443\n", "must all be different"),
+        ('version = 1\n[access]\nexposure = "public"\n', "access.exposure should be 'local' or 'network'"),
+        ('version = 1\n[access]\nexposure = "network"\n', "access.domain: every machine resolves localhost"),
+        (
+            'version = 1\n[access]\nexposure = "network"\ndomain = "lab.localhost"\n',
+            "access.domain: every machine resolves localhost",
+        ),
+        (
+            'version = 1\n[access]\nexposure = "network"\ndomain = "192.168.1.20"\n',
+            "such as 192-168-1-20.sslip.io",
+        ),
         ('version = 1\n[access\ndomain = "x"\n', "line 2"),
         (
             'version = 1\n[[teams]]\nalias = "search"\nmodels = ["chat-large"]\n',
@@ -188,23 +209,29 @@ def test_locations_read_like_the_file() -> None:
 def test_config_show_knows_which_step_applies_every_setting() -> None:
     steps = {key: lab_config.applied_by(key) for key, _, _ in lab_config.settings(LabConfig())}
     assert steps["access.ports.langfuse"] == "setup langfuse, then ui" and steps["access.ports.gateway"] == "ui"
+    assert steps["access.exposure"].startswith("a new cluster") and steps["access.ports.https"].startswith("a new")
     assert steps["models[1]"].startswith("setup ollama") and steps["ollama.memory_limit"] == "setup ollama"
 
 
-def test_only_the_addresses_port_forwards_listen_on_reach_the_lab() -> None:
-    # IP literals resolve without DNS.
-    assert pages.resolves_to_port_forwards("127.0.0.1")
-    assert not pages.resolves_to_port_forwards("127.0.1.1")  # Debian's hostname entry: loopback, but not this
-    assert not pages.resolves_to_port_forwards("192.0.2.1")
-
-
 def test_domains_the_lab_cant_be_reached_on_get_a_warning(monkeypatch: pytest.MonkeyPatch) -> None:
-    answers = {"bonsai.test": True, "lan.example": False, "nowhere.example": None}
-    monkeypatch.setattr(pages, "resolves_to_port_forwards", answers.__getitem__)
-    assert pages.domain_warning("localhost") is None and pages.domain_warning("grafana.localhost") is None
-    assert pages.domain_warning("bonsai.test") is None
-    assert "doesn't listen on" in (pages.domain_warning("lan.example") or "")
-    assert "doesn't resolve" in (pages.domain_warning("nowhere.example") or "")
+    loopback, debian_hostname, lan = (ipaddress.ip_address(a) for a in ("127.0.0.1", "127.0.1.1", "192.0.2.1"))
+    answers = {"bonsai.test": {loopback}, "debian.test": {debian_hostname}, "lan.example": {lan}}
+    monkeypatch.setattr(pages, "addresses", answers.get)
+
+    def warning(domain: str) -> str:
+        return pages.domain_warning(Access(domain=domain)) or ""
+
+    assert not warning("localhost") and not warning("grafana.localhost") and not warning("bonsai.test")
+    # Loopback, but not an address `kubectl port-forward` listens on.
+    assert "doesn't listen on" in warning("debian.test") and "doesn't listen on" in warning("lan.example")
+    assert "doesn't resolve" in warning("nowhere.example")
+
+
+def test_with_network_exposure_the_page_hosts_must_resolve(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(pages, "addresses", {"langfuse.bonsai.lan": {ipaddress.ip_address("192.0.2.1")}}.get)
+    assert pages.domain_warning(Access(exposure="network", domain="bonsai.lan")) is None
+    warning = pages.domain_warning(Access(exposure="network", domain="other.lan")) or ""
+    assert "langfuse.other.lan doesn't resolve" in warning and "prometheus.other.lan" in warning
 
 
 def test_declared_models_replace_the_defaults_and_the_first_of_each_kind_is_the_default(tmp_path: Path) -> None:

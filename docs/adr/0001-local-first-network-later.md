@@ -1,5 +1,5 @@
 ---
-status: accepted (2026-11-29); the configurable domain shipped in 0.2.0; the network mode isn't built yet
+status: accepted (2026-11-29); the configurable domain shipped in 0.2.0; the network mode is [ADR 0002](0002-network-exposure.md)
 ---
 
 # Local first; network access later through ingress, TLS and auth

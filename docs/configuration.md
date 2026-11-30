@@ -8,7 +8,8 @@ The CLI ships its Helm values and manifests inside the package, so an installed 
 
 - `.env`: the lab's credentials, random dev values written once by `setup secrets` and kept on re-runs ([`.env.example`](../.env.example) in the repository lists them);
 - `bonsai.toml`: your [lab config](#the-lab-config), if you write one;
-- `evals/`: your [eval suites](using-the-lab.md#eval-suites), one `.toml` file each, once `eval init` writes the first.
+- `evals/`: your [eval suites](using-the-lab.md#eval-suites), one `.toml` file each, once `eval init` writes the first;
+- with [network exposure](#network-access), `ca.crt`, the lab's CA, and on other machines a `kubeconfig` that reaches the lab host.
 
 The lab home is the first of:
 
@@ -33,15 +34,18 @@ The file starts with `version = 1`, its schema version. Then come its tables, ea
 
 ```toml
 [access]
+exposure = "local"          # or "network": see Network access, below
 domain = "localhost"        # the host name the web pages are reached on
 
 [access.ports]              # the local ports `llm-bonsai ui` serves each page on
 langfuse = 3000
 gateway = 4000
 prometheus = 9090
+https = 8443                # with network exposure: every page, over HTTPS
+kubernetes = 16443          # with network exposure: the Kubernetes API, for `config export`
 ```
 
-- **The domain must resolve to this machine.** `ui` forwards ports on loopback only, so use `localhost`, a `*.localhost` name (browsers resolve those themselves), or a name mapped to `127.0.0.1` in `/etc/hosts`. `config show` and `ui` warn when it points elsewhere. Reaching the lab from other machines is planned separately ([ADR 0001](adr/0001-local-first-network-later.md)).
+- **With local exposure, the domain must resolve to this machine.** `ui` forwards ports on loopback only, so use `localhost`, a `*.localhost` name (browsers resolve those themselves), or a name mapped to `127.0.0.1` in `/etc/hosts`. `config show` and `ui` warn when it points elsewhere.
 - **Langfuse only accepts logins on the URL it was installed with.** After changing the domain or Langfuse's port, run `llm-bonsai setup langfuse`. `ui` warns until you do.
 
 ### Models
@@ -97,9 +101,85 @@ rpm_limit = 20                    # optional, and within the team's, like max_bu
 - **Reading is strict.** An unknown key or a wrong type is an error naming the file and the key, so a typo never silently falls back to a default.
 - **Files keep working across versions.** A file written for an older llm-bonsai is upgraded in memory, and `config show --format toml` prints it in the current version for you to save. A file from a newer llm-bonsai is refused.
 
+## Network access
+
+With `exposure = "network"`, the lab runs on one machine, the **lab host**, and you use it and manage it from others on the same network. [ADR 0002](adr/0002-network-exposure.md) records why it works this way.
+
+What other machines get:
+
+| Page | URL | Log in with |
+|---|---|---|
+| Langfuse | `https://langfuse.<domain>:8443` | `LANGFUSE_INIT_USER_EMAIL` / `LANGFUSE_INIT_USER_PASSWORD` |
+| LiteLLM | `https://gateway.<domain>:8443/ui` | `admin` / `LITELLM_MASTER_KEY` |
+| The gateway's API | `https://gateway.<domain>:8443/v1` | a team or member key |
+| Prometheus | `https://prometheus.<domain>:8443` | `admin` / `PROMETHEUS_PASSWORD` (basic auth at the ingress) |
+| The Kubernetes API | `https://<domain>:16443` | the client certificate `config export` writes |
+
+**Set it up on the lab host:**
+
+1. Pick a domain that every machine resolves to the lab host, its subdomains included:
+   - a name in your network's DNS, with a wildcard for its subdomains;
+   - `langfuse.`, `gateway.` and `prometheus.<domain>` in each machine's `/etc/hosts`;
+   - or, with no setup at all, [sslip.io](https://sslip.io): `192-168-1-20.sslip.io` and every name under it resolve to `192.168.1.20`.
+
+   `localhost` and IP addresses are refused.
+2. In `bonsai.toml`:
+
+   ```toml
+   [access]
+   exposure = "network"
+   domain = "192-168-1-20.sslip.io"
+   ```
+
+3. **A new cluster.** Docker publishes the HTTPS and Kubernetes ports only when minikube creates the cluster, so an existing lab must be recreated, and its data is lost:
+
+   ```bash
+   llm-bonsai teardown --cluster
+   llm-bonsai setup cluster && llm-bonsai setup all    # setup all includes `setup ingress`
+   ```
+
+   `setup ingress` refuses to run on a cluster that doesn't publish both ports.
+
+**What `setup ingress` installs:**
+
+- **Traefik**, in the `ingress` namespace, serving the HTTPS port only.
+- **The lab's CA** in cert-manager, with a certificate it signs for the three hosts. The CA is saved as `ca.crt` in the lab home.
+- **An Ingress per page**, and basic auth in front of Prometheus, which has no login of its own. Its password is generated into `.env` as `PROMETHEUS_PASSWORD`.
+
+Langfuse and the gateway keep their own logins and keys. `teardown` keeps Traefik and the CA, so clients go on trusting the same CA after a rebuild.
+
+**Trust the CA** on every machine that opens the pages: add `ca.crt` to the system's or the browser's trust store. Programs take it directly:
+
+```bash
+curl --cacert ca.crt https://gateway.<domain>:8443/v1/models -H "Authorization: Bearer $LITELLM_KEY_SUPPORT_BOT"
+SSL_CERT_FILE=ca.crt python my_app.py    # the OpenAI SDK, through httpx
+```
+
+**Manage it from another machine.** On the lab host:
+
+```bash
+llm-bonsai config export ~/bonsai-remote    # a new lab home: kubeconfig, .env, bonsai.toml, evals/, ca.crt
+scp -r ~/bonsai-remote laptop:
+```
+
+On the other machine, with `llm-bonsai`, `kubectl` and `helm` installed:
+
+```bash
+export LLM_BONSAI_HOME=~/bonsai-remote
+llm-bonsai status && llm-bonsai probe smoke
+```
+
+- **Every kubectl and helm call goes through the exported `kubeconfig`.** It holds the cluster's admin certificate, and the probes' port-forwards travel over the same connection. Copy it only to machines you'd trust with the whole lab.
+- **The commands that drive minikube or Docker run only on the lab host:** `setup preflight`, `setup cluster` and `teardown --cluster`. `teardown` works from anywhere, but only on the lab host can it delete what the cluster leaves on its node.
+- **The exported lab home is a copy.** Keys that `setup teams` creates from it are saved in its own `.env`, not the lab host's.
+- **The exported kubeconfig names the domain.** After changing the domain, export again.
+
+**Back to local:** set `exposure = "local"` and run `setup ingress`. It removes the Ingresses, so nothing is served even though the cluster still publishes the port. Recreate the cluster to stop publishing it.
+
 ## Keeping to itself
 
 - **Its own cluster.** The lab runs in its own minikube profile and kube context, both named `llm-bonsai`. Every `kubectl` and `helm` call the CLI makes names that context, so your other clusters are never touched.
 - **Another context.** `LLM_BONSAI_CONTEXT` points the CLI at another context, and at the minikube profile of the same name, which is the one `setup cluster` creates and `teardown --cluster` deletes.
+- **Another machine's lab.** A lab home with a `kubeconfig` in it (from [`config export`](#network-access)) makes every call use that file instead of kubectl's own, so it never reaches the clusters in your `~/.kube/config`.
 - **Plain `kubectl` works too.** `setup cluster` makes `llm-bonsai` kubectl's current context, which the `kubectl` commands in these docs assume.
 - **Only its own namespaces.** `teardown` won't empty a namespace the lab didn't create.

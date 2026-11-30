@@ -8,6 +8,7 @@ Every file states its schema `version`. A file from an older llm-bonsai is upgra
 version at a time (UPGRADES), and one from a newer llm-bonsai is refused.
 """
 
+import ipaddress
 import re
 import tomllib
 from collections.abc import Mapping
@@ -35,6 +36,14 @@ def host_name(domain: str) -> str:
     return domain
 
 
+def is_ip_address(domain: str) -> bool:
+    try:
+        ipaddress.ip_address(domain)
+    except ValueError:
+        return False
+    return True
+
+
 def lowercase(value: object) -> object:
     return value.lower() if isinstance(value, str) else value
 
@@ -50,35 +59,75 @@ def unprivileged_port(port: int) -> int:
 
 
 Port = Annotated[int, AfterValidator(unprivileged_port)]
+PageName = Literal["langfuse", "gateway", "prometheus"]
+PAGES: tuple[PageName, ...] = ("langfuse", "gateway", "prometheus")
 
 
 class Ports(Table):
-    """The local ports `llm-bonsai ui` serves each page on."""
+    """The local ports `llm-bonsai ui` serves each page on; with network exposure, the ports the lab host
+    publishes instead: one for every page over HTTPS, and one for the Kubernetes API."""
 
     langfuse: Port = 3000
     gateway: Port = 4000
     prometheus: Port = 9090
+    https: Port = 8443
+    kubernetes: Port = 16443
 
     @model_validator(mode="after")
     def different(self) -> Self:
         if len(set(self.model_dump().values())) < len(type(self).model_fields):
-            raise ValueError(f"must be three different ports, not {self.model_dump()}")
+            raise ValueError(f"must all be different, not {self.model_dump()}")
         return self
 
 
 class Access(Table):
-    """How people reach the lab's web pages. See docs/adr/0001: port-forwards on loopback, for now."""
+    """How people reach the lab's web pages: port-forwards on this machine's loopback (local), or an
+    ingress with TLS on the lab host's network (network). See docs/adr/0002."""
 
+    exposure: Literal["local", "network"] = "local"
     domain: Domain = "localhost"
     ports: Ports = Ports()
 
-    def url(self, port: int, path: str = "") -> str:
-        return f"http://{self.domain}:{port}{path}"
+    @model_validator(mode="after")
+    def reachable_from_other_machines(self) -> Self:
+        if not self.network:
+            return self
+        if self.domain == "localhost" or self.domain.endswith(".localhost"):
+            raise ValueError(
+                "domain: every machine resolves localhost to itself; with network exposure, use a name that "
+                "resolves to the lab host on your network"
+            )
+        if is_ip_address(self.domain):
+            dashed = self.domain.replace(".", "-")
+            raise ValueError(
+                f"domain: pages are served on langfuse.<domain> and its siblings, which an IP address can't "
+                f"have; use a name, such as {dashed}.sslip.io"
+            )
+        return self
+
+    @property
+    def network(self) -> bool:
+        return self.exposure == "network"
+
+    def host(self, page: PageName) -> str:
+        """The name the ingress serves a page on, with network exposure."""
+        return f"{page}.{self.domain}"
+
+    def url(self, page: PageName, path: str = "") -> str:
+        """Where a person opens a page: every URL the lab prints or configures is built here."""
+        if self.network:
+            return f"https://{self.host(page)}:{self.ports.https}{path}"
+        return f"http://{self.domain}:{getattr(self.ports, page)}{path}"
 
     @property
     def langfuse_url(self) -> str:
         """Also Langfuse's NEXTAUTH_URL: it only accepts logins on this exact URL."""
-        return self.url(self.ports.langfuse)
+        return self.url("langfuse")
+
+    @property
+    def kubernetes_url(self) -> str:
+        """The Kubernetes API as other machines reach it, with network exposure."""
+        return f"https://{self.domain}:{self.ports.kubernetes}"
 
 
 # A model group name clients ask for, and an Ollama model tag such as qwen2.5:1.5b-instruct-q4_K_M
@@ -281,9 +330,13 @@ def settings_of(model: Settings) -> dict[str, Any]:
 
 
 # Which setup step applies a key once it changes, for `config show`; the longest matching prefix wins.
+# "a new cluster" is `teardown --cluster`, then `setup cluster`: minikube publishes ports only when it creates one.
 APPLIED_BY = {
-    "access.domain": "setup langfuse, then ui",
+    "access.exposure": "a new cluster, then setup all",
+    "access.domain": "setup ingress, setup langfuse, then ui",
     "access.ports.langfuse": "setup langfuse, then ui",
+    "access.ports.https": "a new cluster, then setup langfuse",
+    "access.ports.kubernetes": "a new cluster, then config export",
     "access.ports": "ui",
     # The probe teams' models follow the default model groups, so their keys change too.
     "models": "setup ollama, setup litellm, then setup teams",
@@ -419,9 +472,13 @@ STARTER = f"""\
 version = {VERSION}
 
 [access]
-# The host name the lab's web pages are reached on. Port-forwards listen only on this machine's
-# loopback address, so the name must resolve there: localhost, or a name you map to 127.0.0.1 in
-# /etc/hosts (browsers resolve *.localhost to loopback by themselves).
+# "local": the web pages are forwarded to this machine's loopback by `llm-bonsai ui`, and nothing
+# listens on the network. "network": an ingress serves them over HTTPS to other machines, on
+# langfuse.<domain>, gateway.<domain> and prometheus.<domain>; see docs/configuration.md first.
+exposure = "local"
+# The host name the lab's web pages are reached on. With local exposure the name must resolve to
+# loopback: localhost, or a name you map to 127.0.0.1 in /etc/hosts (browsers resolve *.localhost to
+# loopback by themselves). With network exposure, it and its subdomains must resolve to the lab host.
 domain = "localhost"
 
 [access.ports]
@@ -430,6 +487,10 @@ domain = "localhost"
 langfuse = 3000
 gateway = 4000
 prometheus = 9090
+# With network exposure, the ports the lab host publishes: every page over HTTPS, and the Kubernetes
+# API that `config export` points other machines at. Published when the cluster is created.
+https = 8443
+kubernetes = 16443
 
 # The model groups the gateway offers, all served by Ollama. The list replaces the defaults below as a
 # whole, and needs at least one "chat" and one "embed" group: the first of each is the default that

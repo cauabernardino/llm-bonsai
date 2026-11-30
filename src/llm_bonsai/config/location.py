@@ -14,6 +14,8 @@ from llm_bonsai.errors import LabError
 
 # A profile of its own, so the lab never touches another minikube cluster on the machine.
 DEFAULT_CONTEXT = "llm-bonsai"
+# In a lab home made by `config export`: how this machine reaches a lab running on another one.
+KUBECONFIG = "kubeconfig"
 PACKAGE = Path(__file__).resolve().parents[1]
 # Helm values and manifests ship inside the package. kubectl and helm need real files,
 # which pip and uv always provide: they install wheels unzipped.
@@ -63,6 +65,20 @@ class LabLocation:
     @property
     def env(self) -> EnvFile:
         return EnvFile(self.home / ".env")
+
+    @property
+    def kubeconfig(self) -> Path | None:
+        """The lab home's own kubeconfig, when the lab runs on another machine; None on the lab host,
+        where kubectl's default kubeconfig holds the minikube profile's context."""
+        path = self.home / KUBECONFIG
+        return path if path.is_file() else None
+
+    def require_lab_host(self, what: str) -> None:
+        """Refuse `what` when this lab home drives a lab on another machine: minikube and Docker are there."""
+        if self.kubeconfig is not None:
+            raise LabError(
+                f"{what} runs on the lab host: this lab home reaches a lab on another machine through {self.kubeconfig}"
+            )
 
 
 def infra_file(relative: str) -> Path:

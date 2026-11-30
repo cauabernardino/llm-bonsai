@@ -2,6 +2,7 @@
 
 import sys
 from enum import StrEnum
+from pathlib import Path
 from typing import Annotated
 
 import tomli_w
@@ -13,10 +14,12 @@ from llm_bonsai.commands.context import lab_of
 from llm_bonsai.config import lab_config
 from llm_bonsai.core.ollama import undeclared_downloads
 from llm_bonsai.core.pages import domain_warning
+from llm_bonsai.core.remote import export_home
 
 app = typer.Typer(
     rich_markup_mode="markdown",
-    help="The lab config, bonsai.toml in the lab home: domain, ports, model groups, Ollama's memory and teams.",
+    help="The lab config, bonsai.toml in the lab home (access, model groups, Ollama's memory, teams), "
+    "and lab homes for other machines.",
     no_args_is_help=True,
 )
 
@@ -69,6 +72,24 @@ def show(
             f"Ollama also has {', '.join(undeclared)} on disk, from model groups no longer declared. "
             "They stay until `llm-bonsai teardown`."
         )
-    warning = domain_warning(config.access.domain)
+    warning = domain_warning(config.access)
     if warning:
         report.line(("warning: ", "bold yellow"), warning)
+
+
+@app.command("export")
+def export(
+    ctx: typer.Context,
+    directory: Annotated[Path, typer.Argument(help="A new or empty directory to write the lab home into.")],
+) -> None:
+    """With network exposure: write a lab home for another machine, so the CLI there drives this lab.
+
+    It holds the lab's credentials, its lab config and eval suites, its CA, and a kubeconfig with the
+    cluster's admin certificate: copy it only to machines you'd trust with the lab.
+    """
+    written = export_home(lab_of(ctx), directory)
+    report.line(("wrote ", "bold green"), f"{directory}: {', '.join(written)}")
+    report.note(
+        f"Copy it to the other machine (such as `scp -r {directory} other-host:`), then there: "
+        f"`export LLM_BONSAI_HOME=~/{directory.name}` and `llm-bonsai status`."
+    )

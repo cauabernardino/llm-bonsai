@@ -11,10 +11,11 @@ Measured on this stack (`kubectl top`; `llm-bonsai status` shows each piece agai
 | Kubernetes system pods | ~1.2 GiB | ~1.2 GiB |
 | cert-manager + ClickHouse operator | ~0.2 GiB | ~0.2 GiB |
 | Prometheus (optional) | ~40 MiB | ~40 MiB |
+| Traefik (network exposure only) | ~30 MiB | ~30 MiB |
 | **Total** | **~7.8 GiB** | **~9.5 GiB** |
 
 **ClickHouse's figure is mostly not data.** Langfuse's traces take under a MiB in this lab; ClickHouse fills its tables with its own metrics instead. Its container is charged ~0.9 GiB for the server itself, ~0.4 GiB of page cache for its files, and kernel memory that `memory.stat` doesn't itemise. It has never been OOM-killed; the 2.5 GiB limit leaves room for that kernel share.
 
-Prometheus is the only optional piece today, and `setup all` doesn't install it. The planned optional pieces (vLLM, Argo CD) go first if memory gets tight.
+Prometheus is optional, and `setup all` doesn't install it. Traefik runs only with network exposure; at about 30 MiB it doesn't move the totals. The planned optional pieces (vLLM, Argo CD) go first if memory gets tight.
 
 Adding a piece? It needs requests and limits, its measured RAM goes in this table, and its pods go in `COMPONENTS` (`src/llm_bonsai/catalog.py`) so `status` reports them.
