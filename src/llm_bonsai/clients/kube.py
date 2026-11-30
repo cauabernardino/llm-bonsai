@@ -2,10 +2,9 @@
 
 import json
 import time
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
-from llm_bonsai import report
 from llm_bonsai.clients.shell import run
 from llm_bonsai.config.location import LabLocation, infra_file
 from llm_bonsai.errors import LabError
@@ -44,24 +43,23 @@ class Kube:
     def kubectl_json(self, *args: str, namespace: str | None = None) -> Any:
         return json.loads(self.kubectl(*args, "-o", "json", namespace=namespace))
 
-    def apply_file(self, relative: str) -> None:
-        """`kubectl apply` a manifest under infra/."""
-        report.console.print(
-            self.kubectl("apply", "-f", str(infra_file(relative))), end="", style="dim", soft_wrap=True
-        )
+    def apply_file(self, relative: str) -> str:
+        """`kubectl apply` a manifest under infra/; what kubectl says it did."""
+        return self.kubectl("apply", "-f", str(infra_file(relative)))
 
-    def apply_objects(self, objects: Iterable[dict[str, Any]]) -> None:
-        """`kubectl apply` objects built in Python, so re-runs update instead of failing."""
+    def apply_objects(self, objects: Iterable[dict[str, Any]]) -> str:
+        """`kubectl apply` objects built in Python, so re-runs update instead of failing; what kubectl says."""
         manifest = {"apiVersion": "v1", "kind": "List", "items": list(objects)}
-        report.console.print(
-            self.kubectl("apply", "-f", "-", stdin=json.dumps(manifest)), end="", style="dim", soft_wrap=True
-        )
+        return self.kubectl("apply", "-f", "-", stdin=json.dumps(manifest))
 
     def rollout_status(self, workload: str, namespace: str, timeout_s: int) -> None:
         self.kubectl("rollout", "status", workload, f"--timeout={timeout_s}s", namespace=namespace)
 
-    def wait_ready(self, namespace: str, timeout_s: int = 600, quiet: bool = False) -> None:
-        """Block until every Deployment and StatefulSet in `namespace` has rolled out, under one deadline."""
+    def wait_ready(
+        self, namespace: str, timeout_s: int = 600, on_wait: Callable[[str, int], None] = lambda workload, s: None
+    ) -> int:
+        """Block until every Deployment and StatefulSet in `namespace` has rolled out, under one deadline;
+        how many there are. `on_wait` hears of each workload, and the seconds left, before it waits."""
         workloads = self.kubectl("get", "deployments,statefulsets", "-o", "name", namespace=namespace).split()
         if not workloads:
             raise LabError(f"no deployments or statefulsets in namespace {namespace!r}")
@@ -70,11 +68,9 @@ class Kube:
             remaining = int(deadline - time.monotonic())
             if remaining <= 0:
                 raise LabError(f"timed out before {namespace}/{workload} was ready")
-            if not quiet:
-                report.note(f"waiting for {namespace}/{workload} (up to {remaining}s)…")
+            on_wait(workload, remaining)
             self.rollout_status(workload, namespace, remaining)
-        if not quiet:
-            report.line(("✓ ", "green"), f"all {len(workloads)} workloads in {namespace} are ready")
+        return len(workloads)
 
     def wait_for_crds(self, *crds: str) -> None:
         self.kubectl("wait", "--for=condition=Established", "--timeout=120s", *(f"crd/{crd}" for crd in crds))
@@ -108,8 +104,9 @@ class Kube:
         chart: Chart,
         set_values: Iterable[str] = (),
         overlay: Mapping[str, Any] | None = None,
-        quiet: bool = False,
+        show_output: bool = True,
     ) -> None:
-        """Install or upgrade `chart`. `overlay` holds the values generated from the lab config; JSON is YAML."""
+        """Install or upgrade `chart`, with helm's output on the terminal unless `show_output` is off.
+        `overlay` holds the values generated from the lab config; JSON is YAML."""
         args = self.upgrade_args(chart, set_values, values_on_stdin=overlay is not None)
-        self.helm(*args, capture=quiet, stdin=json.dumps(overlay) if overlay is not None else None)
+        self.helm(*args, capture=not show_output, stdin=json.dumps(overlay) if overlay is not None else None)

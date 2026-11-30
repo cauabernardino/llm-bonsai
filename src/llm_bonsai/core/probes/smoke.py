@@ -14,7 +14,7 @@ import openai
 from openai.types.chat import ChatCompletionMessageParam
 
 from llm_bonsai import report
-from llm_bonsai.catalog import CHAT_BROKEN, SUPPORT_BOT, key_var
+from llm_bonsai.catalog import CHAT_BROKEN, MASTER_KEY_ENV, SUPPORT_BOT, key_var
 from llm_bonsai.clients.lab import Lab
 from llm_bonsai.clients.langfuse import run_id
 
@@ -43,7 +43,7 @@ def check(name: str, probe: Callable[[], str]) -> bool:
 def run(lab: Lab) -> bool:
     """Run every check, printing PASS/FAIL for each; True if all passed."""
     lab.gateway.require()
-    client = lab.gateway.client(lab.env.get(key_var(SUPPORT_BOT)))
+    client = lab.gateway.client_as(key_var(SUPPORT_BOT))
     chat_model, embed_model = lab.config.default_chat, lab.config.default_embed
     user_id = run_id("smoke")
     # `user` is the OpenAI field LiteLLM maps to the Langfuse user id; tags are free-form.
@@ -95,7 +95,7 @@ def run(lab: Lab) -> bool:
     def failure_traced() -> str:
         # Only the master key may call chat-broken with fallbacks off, i.e. force a real
         # upstream failure. Langfuse should record it as an ERROR-level generation.
-        admin = lab.gateway.client(lab.env.get("LITELLM_MASTER_KEY"))
+        admin = lab.gateway.client_as(MASTER_KEY_ENV)
         try:
             admin.chat.completions.create(
                 model=CHAT_BROKEN, messages=MESSAGES, user=user_id, extra_body={"disable_fallbacks": True}

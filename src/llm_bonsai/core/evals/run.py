@@ -48,7 +48,7 @@ class Plan:
 
 
 def plan(config: LabConfig, suite: SuiteFile, as_: str) -> Plan:
-    chat_groups = [group.name for group in config.models if group.kind == "chat"]
+    chat_groups = config.chat_groups
     holder = key_holder(planned(config), as_)
     s = suite.suite
     model = s.target.model or config.default_chat
@@ -310,7 +310,7 @@ def prepare(lab: Lab, planned_run: Plan, compare_with: Mapping[str, str] | None 
     suite, s = planned_run.suite, planned_run.suite.suite
     lab.gateway.require()
     sdk = lab.langfuse.sdk
-    client = lab.gateway.client(lab.env.get(planned_run.env_var), timeout_s=120)
+    client = lab.gateway.client_as(planned_run.env_var, timeout_s=120)
     answer: Answer
     new_version: int | None = None
     if s.target.assistant is not None:

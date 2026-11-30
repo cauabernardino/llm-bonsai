@@ -87,7 +87,7 @@ def takeaways(first: Reply, repeat: Reply, changed: Reply, skipped: Reply) -> li
 
 def run(lab: Lab) -> None:
     lab.gateway.require()
-    client = lab.gateway.client(lab.env.get(key_var(SUPPORT_BOT)))
+    client = lab.gateway.client_as(key_var(SUPPORT_BOT))
     prompt = f"Write a haiku about a bonsai tree. (run {uuid.uuid4().hex[:6]})"
     report.header(
         "support-bot (long-lived key from `llm-bonsai setup teams`)",

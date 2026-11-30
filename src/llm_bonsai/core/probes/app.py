@@ -104,7 +104,7 @@ def run(lab: Lab, variant: Variant, question: str) -> None:
     sdk = lab.langfuse.sdk
     prompt = ensure_prompt(sdk, variant)
     report.header(f"{SUPPORT_BOT} (long-lived key from `llm-bonsai setup teams`)", repr(question))
-    client = lab.gateway.client(lab.env.get(key_var(SUPPORT_BOT)), timeout_s=60)
+    client = lab.gateway.client_as(key_var(SUPPORT_BOT), timeout_s=60)
     assistant = SupportAssistant(sdk, client, prompt, lab.config.default_chat)
     user_id = run_id("app")
     with report.console.status("asking the assistant…"), propagate_attributes(user_id=user_id, tags=["probe-app"]):

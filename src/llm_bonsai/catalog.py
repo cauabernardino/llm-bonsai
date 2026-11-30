@@ -82,6 +82,7 @@ BROKEN_URL = "http://does-not-exist.models.svc.cluster.local:1234"
 PAYMENTS_AI = "payments-ai"
 SUPPORT_BOT = "support-bot"
 PROBE_TEAMS = (PAYMENTS_AI, SUPPORT_BOT)
+MASTER_KEY_ENV = "LITELLM_MASTER_KEY"
 # The key Prometheus scrapes the gateway with (`setup prometheus`).
 SCRAPE_KEY_ENV = "LITELLM_KEY_PROMETHEUS"
 
@@ -91,6 +92,16 @@ def key_var(team: str, member: str | None = None) -> str:
     search → LITELLM_KEY_SEARCH_ALICE."""
     name = team if member is None else f"{team}_{member}"
     return f"LITELLM_KEY_{name.upper().replace('-', '_')}"
+
+
+def key_alias(holder: str) -> str:
+    """The alias `setup teams` gives a key: search → search-key, search/alice → search/alice-key."""
+    return f"{holder}-key"
+
+
+def holder_of(alias: str) -> str | None:
+    """Who a key alias from `key_alias` names; None for any other alias."""
+    return alias.removesuffix("-key") if alias.endswith("-key") else None
 
 
 def member_id(team: str, member: str) -> str:
