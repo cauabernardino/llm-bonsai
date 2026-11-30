@@ -1,6 +1,5 @@
 """The lab's web pages: Langfuse, the LiteLLM UI and Prometheus, and the URLs they're served on."""
 
-import ipaddress
 import json
 import socket
 from dataclasses import dataclass
@@ -12,10 +11,6 @@ from llm_bonsai.config.lab_config import PAGES
 from llm_bonsai.core.install.infra import LANGFUSE as LANGFUSE_CHART
 from llm_bonsai.errors import LabError
 from llm_bonsai.models.lab import Service
-
-IPAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
-# `kubectl port-forward` listens on exactly these, not on the rest of 127.0.0.0/8.
-PORT_FORWARD_ADDRESSES: set[IPAddress] = {ipaddress.ip_address("127.0.0.1"), ipaddress.ip_address("::1")}
 
 
 @dataclass(frozen=True)
@@ -98,29 +93,22 @@ def prometheus_installed(kube: Kube) -> bool:
     return bool(found)
 
 
-def addresses(name: str) -> set[IPAddress] | None:
-    """What `name` resolves to on this machine; None if it doesn't resolve at all."""
+def resolves(name: str) -> bool:
+    """Whether `name` resolves on this machine."""
     try:
-        infos = socket.getaddrinfo(name, None)
+        socket.getaddrinfo(name, None)
     except socket.gaierror:
-        return None
-    return {ipaddress.ip_address(str(info[4][0]).split("%")[0]) for info in infos}
+        return False
+    return True
 
 
 def domain_warning(access: Access) -> str | None:
     """Why the lab's pages can't be reached from this machine, if they can't."""
-    if access.network:
-        # The pages are on their hosts, and the Kubernetes API that `config export` points at is on the domain.
-        names = [access.host(page) for page in PAGES] + [access.domain]
-        unresolved = [name for name in names if addresses(name) is None]
-        if not unresolved:
-            return None
-        return f"not resolved on this machine: {', '.join(unresolved)}. Point them at the lab host."
-    domain = access.domain
-    if domain == "localhost" or domain.endswith(".localhost"):
-        return None  # browsers resolve these to loopback themselves
-    found = addresses(domain)
-    if found and found <= PORT_FORWARD_ADDRESSES:
+    if not access.network:
+        return None  # localhost, where `ui` forwards
+    # The pages are on their hosts, and the Kubernetes API that `config export` points at is on the domain.
+    names = [access.host(page) for page in PAGES] + [access.domain]
+    unresolved = [name for name in names if not resolves(name)]
+    if not unresolved:
         return None
-    where = "doesn't resolve on this machine" if found is None else "resolves to an address `ui` doesn't listen on"
-    return f"{domain} {where}; map it to 127.0.0.1 in /etc/hosts, the only address the lab listens on."
+    return f"not resolved on this machine: {', '.join(unresolved)}. Point them at the lab host."

@@ -1,0 +1,213 @@
+# Installing
+
+The lab runs in one place and is driven from one, which may be the same machine ([ADR 0003](adr/0003-lab-host-and-workstation.md)):
+
+- the **lab host** runs the cluster. Its [host config](configuration.md#the-host-config), `host.toml`, says how big the cluster is and whether it publishes the lab to your network;
+- the **workstation** is where you work from: `setup`, the probes, `ui`. Its [lab config](configuration.md#the-lab-config), `bonsai.toml`, describes the lab.
+
+Pick a path:
+
+- **[One machine](#one-machine):** a laptop or desktop that is both. Nothing to configure.
+- **[A lab host and a workstation](#a-lab-host-and-a-workstation):** a spare machine on your network runs the lab, and you use it from your laptop.
+
+Both keep their files in the [lab home](configuration.md#lab-home), `~/.config/llm-bonsai/`.
+
+## What each machine needs
+
+| | Lab host | Workstation only |
+|---|---|---|
+| OS | macOS or Linux, arm64 or amd64 | anything that runs the CLI |
+| Memory | macOS: ~21 GiB (Docker Desktop ≥ 17 GB, plus 4 GiB for the rest); native Linux: 16 GB, run without a desktop | — |
+| Docker | usable without `sudo`, 6 CPUs | — |
+| Disk | 40 GiB free where Docker keeps its data | — |
+| Tools | `kubectl` ≥ 1.36, `helm` ≥ 3.8, `minikube` ≥ 1.39, [`uv`](https://docs.astral.sh/uv/) | `kubectl`, `helm`, `uv` |
+
+These are the defaults. A smaller `[cluster]` in `host.toml` lowers them, and `setup preflight` checks against it.
+
+## One machine
+
+```bash
+brew install kubernetes-cli helm minikube uv                       # on Linux, see "Prepare a Linux lab host"
+uv tool install git+https://github.com/cauabernardino/llm-bonsai   # puts `llm-bonsai` on your PATH
+```
+
+1. **Check the machine.** `llm-bonsai setup preflight` is read-only, and says what to fix.
+2. **Create the cluster.** `llm-bonsai setup cluster` starts a minikube profile of its own, 6 CPUs, 14 GiB and 40 GB, and records what it runs in the cluster.
+3. **Install the lab.** `llm-bonsai setup all`: Ollama, Postgres, Valkey, Langfuse, LiteLLM, then the teams' keys. It takes 6–15 minutes the first time and downloads ~6.5 GiB. The lab's credentials are generated into `.env` in the lab home.
+4. **Check it.** `llm-bonsai status` shows every piece's pods; `llm-bonsai probe smoke` checks the request path end to end.
+5. **Open the pages.** `llm-bonsai ui` forwards them to `localhost` until Ctrl-C, and lists each login.
+
+`llm-bonsai config show` prints both configs at any point. To change the model groups, teams or ports, `llm-bonsai config init` writes a commented `bonsai.toml` to edit ([Configuration](configuration.md)).
+
+## A lab host and a workstation
+
+The lab host publishes two ports to your network: HTTPS for every page, through an ingress, and the Kubernetes API, which the workstation's CLI drives the lab through. [ADR 0002](adr/0002-network-exposure.md) records why it works this way.
+
+| Page | URL | Log in with |
+|---|---|---|
+| Langfuse | `https://langfuse.<domain>:8443` | `LANGFUSE_INIT_USER_EMAIL` / `LANGFUSE_INIT_USER_PASSWORD` |
+| LiteLLM | `https://gateway.<domain>:8443/ui` | `admin` / `LITELLM_MASTER_KEY` |
+| The gateway's API | `https://gateway.<domain>:8443/v1` | a team or member key |
+| Prometheus | `https://prometheus.<domain>:8443` | `admin` / `PROMETHEUS_PASSWORD` (basic auth at the ingress) |
+| The Kubernetes API | `https://<domain>:16443` | the client certificate `config export` writes |
+
+Use it only on a network you trust: on Linux, Docker opens the ports around ufw and firewalld.
+
+### 1. Prepare a Linux lab host
+
+Skip this on a Mac with Docker Desktop. The steps below were run on Debian 13, on a notebook with 16 GB. Ubuntu Server is the same, apart from the package repositories' names.
+
+- **Install it without a desktop.** On 16 GB, a desktop's RAM is better spent on the lab. In Debian's installer, untick every desktop and tick "SSH server". For a web UI, see [Cockpit](#tip-manage-the-lab-host-from-a-browser).
+- **Give it a fixed address.** Reserve its IP for its MAC address in your router's DHCP settings, so the domain keeps pointing at it.
+- **Log in with a key.** From the workstation: `ssh-copy-id you@<lab host>`.
+- **Keep it awake.** A notebook that sleeps, or powers off when its lid closes, takes the lab with it:
+
+  ```bash
+  sudo mkdir -p /etc/systemd/logind.conf.d
+  printf '[Login]\nHandleLidSwitch=ignore\nHandleLidSwitchExternalPower=ignore\nHandleLidSwitchDocked=ignore\nHandlePowerKey=ignore\nHandlePowerKeyLongPress=poweroff\n' \
+    | sudo tee /etc/systemd/logind.conf.d/lab-host.conf
+  sudo systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target
+  sudo systemctl kill -s HUP systemd-logind
+  ```
+
+  A short press of the power button then does nothing, and a long one powers off cleanly.
+- **Install [Docker Engine](https://docs.docker.com/engine/install/debian/)** from Docker's repository, then let your user run it: `sudo usermod -aG docker $USER`, and log in again. The docker group is root-equivalent, like on any Docker host. To keep Docker's data on a second disk, set `{ "data-root": "/srv/docker" }` in `/etc/docker/daemon.json` before the first start; preflight measures free disk there.
+- **Install the tools:** [kubectl](https://kubernetes.io/docs/tasks/tools/install-kubectl-linux/) from the Kubernetes repository, and the [helm](https://helm.sh/docs/intro/install/) and [minikube](https://minikube.sigs.k8s.io/docs/start/) release binaries, checked against their published sha256. Then [uv](https://docs.astral.sh/uv/getting-started/installation/), and the CLI: `uv tool install git+https://github.com/cauabernardino/llm-bonsai`.
+
+### 2. Pick a domain
+
+Every machine that uses the lab must resolve the domain, and every name under it, to the lab host:
+
+- **[sslip.io](https://sslip.io)**, with no setup at all: `192-168-1-20.sslip.io` and every name under it resolve to `192.168.1.20`.
+- **A name in your network's DNS**, with a wildcard for its subdomains.
+- **`/etc/hosts` on each machine:** the domain itself (the Kubernetes API), plus `langfuse.`, `gateway.` and `prometheus.<domain>`. Phones can't do this.
+
+`localhost` and IP addresses are refused: the pages are served on names under the domain.
+
+### 3. On the lab host: the host config
+
+```bash
+llm-bonsai config init --host    # writes ~/.config/llm-bonsai/host.toml, commented
+```
+
+Uncomment `[publish]` and set the domain:
+
+```toml
+[publish]
+domain = "192-168-1-20.sslip.io"
+https = 8443         # every page, over HTTPS
+kubernetes = 16443   # the Kubernetes API, for workstations
+```
+
+`config show` prints it.
+
+### 4. On the lab host: the cluster and the lab
+
+```bash
+llm-bonsai setup preflight    # read-only: says what to fix
+llm-bonsai setup cluster      # creates the cluster, publishes both ports, and records them in the cluster
+llm-bonsai setup all          # the lab, plus `setup ingress`: Traefik, the lab's CA, an Ingress per page
+llm-bonsai probe smoke
+```
+
+- **Docker publishes the ports only when minikube creates the cluster.** On an existing cluster, `setup cluster` warns about what `host.toml` asks for and the cluster lacks, and records what it really has. To publish, start over: `teardown --cluster`, `setup cluster`, `setup all`. The lab's data is lost.
+- **`setup ingress`** installs Traefik in the `ingress` namespace, serving the HTTPS port only. It adds the lab's CA in cert-manager, which signs a certificate for the three pages, and an Ingress per page. Prometheus has no login of its own, so it gets basic auth, with a password generated into `.env` as `PROMETHEUS_PASSWORD`. The CA is saved as `ca.crt` in the lab home. `teardown` keeps Traefik and the CA, so clients go on trusting the same CA after a rebuild.
+
+### 5. On the lab host: start the cluster at boot
+
+minikube creates its node container without a restart policy, so after a reboot the lab stays down. A systemd service starts it at boot and stops it cleanly at shutdown. Replace `you` with your user, and check minikube's path with `command -v minikube`. Then save the unit as `/etc/systemd/system/llm-bonsai-cluster.service`:
+
+```ini
+[Unit]
+Description=llm-bonsai minikube cluster
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+User=you
+ExecStart=/usr/local/bin/minikube start -p llm-bonsai
+ExecStop=/usr/local/bin/minikube stop -p llm-bonsai
+TimeoutStartSec=15min
+TimeoutStopSec=5min
+
+[Install]
+WantedBy=multi-user.target
+```
+
+```bash
+sudo systemctl daemon-reload && sudo systemctl enable --now llm-bonsai-cluster.service
+```
+
+### 6. On the workstation: the lab home
+
+Install the CLI, `kubectl` and `helm` (`brew install kubernetes-cli helm uv` on macOS). Then, on the lab host, write a lab home for the workstation:
+
+```bash
+llm-bonsai config export ~/bonsai-workstation   # kubeconfig, .env, bonsai.toml, evals/, ca.crt
+```
+
+On the workstation, copy it over as its own lab home, where it has none yet:
+
+```bash
+mkdir -p ~/.config
+scp -r you@<lab host>:bonsai-workstation ~/.config/llm-bonsai
+ssh you@<lab host> rm -r bonsai-workstation                     # it holds the cluster's admin key
+llm-bonsai status && llm-bonsai probe smoke && llm-bonsai ui    # ui lists the pages' URLs
+```
+
+From now on the workstation is where you work. `bonsai.toml` there is the lab config, applied with `setup …` over the Kubernetes API.
+
+### 7. Trust the CA
+
+The pages' certificate is signed by the lab's CA, `ca.crt` in the lab home. The CA may only sign names under your domain, but it's still safer to trust it in one browser profile, or per program, than system-wide:
+
+- **Firefox:** Settings → Privacy & Security → Certificates → View Certificates → Authorities → Import, then tick "websites".
+- **Chrome and Safari on macOS** use the login keychain: `security add-trusted-cert -r trustRoot -k ~/Library/Keychains/login.keychain-db ~/.config/llm-bonsai/ca.crt`.
+- **Programs** take it directly:
+
+  ```bash
+  curl --cacert ca.crt https://gateway.<domain>:8443/v1/models -H "Authorization: Bearer $LITELLM_KEY_SUPPORT_BOT"
+  SSL_CERT_FILE=ca.crt python my_app.py    # the OpenAI SDK, through httpx
+  ```
+
+A browser on macOS that says "Unable to connect" while `curl` works needs the Local Network permission ([troubleshooting](troubleshooting.md)).
+
+### Working from the workstation
+
+- **The CLI says when the lab is elsewhere.**
+  - `status` and `config show` name the lab host and how it's reached.
+  - `setup` and the probes say once where they run; the probes add that their timings include the network.
+  - `teardown` and `setup teams --prune` name the lab host in their question.
+  - When the lab host doesn't answer, you get one message asking whether it's on, awake and on this network.
+- **Only the lab host drives minikube and Docker:** `setup preflight`, `setup cluster` and `teardown --cluster` run there. `teardown` works from anywhere, but only on the lab host can it delete what the cluster leaves on its node.
+- **The kubeconfig holds the cluster's admin certificate.** Every kubectl and helm call goes through it, and so do the probes' port-forwards. It can't be revoked: if a machine holding it is lost, only a new cluster shuts it out. Copy it only to machines you'd trust with the whole lab.
+- **The context keeps its name.** If the lab host sets `LLM_BONSAI_CONTEXT`, set the same on the workstation.
+- **Each lab home has its own `.env`.** Keys that `setup teams` creates from the workstation are saved in its `.env`, not the lab host's, and the command ends by naming what it changed there.
+
+### Changing the domain
+
+Edit `domain` in the lab host's `host.toml`. No new cluster is needed. On the lab host, run `setup cluster` to record it, then `setup all`: the CA, the certificate, Langfuse's login and the gateway's URL all follow the domain. The workstation's kubeconfig names the old domain, so export its lab home again, and trust the new `ca.crt`.
+
+### Back to local
+
+Remove `[publish]` from `host.toml`, then `teardown --cluster`, `setup cluster` and `setup all` on the lab host. The new cluster publishes nothing. Its ingress step removes the Ingresses, and Langfuse and the gateway go back to their local URLs.
+
+### Tip: manage the lab host from a browser
+
+On a Debian or Ubuntu lab host, [Cockpit](https://cockpit-project.org) is a light web admin UI, which saves a desktop's RAM for the lab. It shows services and logs, disks, network, updates, a terminal, and live CPU and memory graphs:
+
+```bash
+sudo apt install cockpit     # then open https://<lab host>:9090 and log in with your Linux user
+```
+
+- **What it costs.** Cockpit itself runs only while a page is open: systemd starts it when you connect, and it took ~80 MB on the test notebook. Debian's `cockpit` package also installs its recommended modules for disks, network and updates, and their daemons run all the time: udisks2 and NetworkManager took ~35 MB together. NetworkManager leaves the interfaces in `/etc/network/interfaces` alone and shows them as "unmanaged".
+- It has its own login and its own self-signed certificate.
+- It listens on port 9090, Prometheus's default port for `ui`. That doesn't matter with network exposure, where `ui` forwards nothing. With local exposure on the same machine, move one of them: `[ports] prometheus = 9091` in `bonsai.toml`.
+
+## Upgrading and uninstalling
+
+- **Upgrading:** `uv tool upgrade llm-bonsai` on each machine, then `llm-bonsai setup all`. The [release notes](https://github.com/cauabernardino/llm-bonsai/releases) say when a release needs more; `uv tool install git+…@v0.2.0` pins a release instead of the latest commit.
+- **Uninstalling:** `llm-bonsai teardown --cluster` on the lab host, `uv tool uninstall llm-bonsai`, then delete the lab home (`~/.config/llm-bonsai/`), which holds `.env` and your own files.

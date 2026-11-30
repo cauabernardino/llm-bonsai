@@ -25,8 +25,8 @@ from llm_bonsai.errors import LabError
 def command(ctx: typer.Context) -> None:
     """Serve Langfuse, the LiteLLM UI and, if installed, Prometheus to your browser, until Ctrl-C.
 
-    They are served on the domain and ports in the lab config (default localhost:3000, :4000 and :9090).
-    With network exposure the lab's ingress serves them already, and this lists where.
+    They are served on localhost, on the ports in the lab config (default 3000, 4000 and 9090). When the
+    lab host publishes the lab, its ingress serves them already, and this lists where.
     """
     lab = lab_of(ctx)
     kube, access = lab.kube, lab.access

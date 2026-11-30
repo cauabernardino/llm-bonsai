@@ -22,7 +22,8 @@ from llm_bonsai.models.lab import Chart
 
 # Built at import, before conftest's fixtures: a lab home that can't exist, so a real one is never read.
 KUBE = Kube(LabLocation(home=Path("/nonexistent/llm-bonsai-home"), kube_context="lab-ctx"))
-NETWORK = Access(domain="bonsai.lan", publish=Publish())
+LAN = Publish(domain="bonsai.lan")
+NETWORK = Access(publish=LAN)
 
 
 def test_upgrade_args_for_a_repo_chart_with_values_and_overrides() -> None:
@@ -50,9 +51,9 @@ def test_an_overlay_from_the_lab_config_comes_between_the_values_file_and_the_ov
     assert args[args.index("-f") :] == ["-f", str(INFRA / "langfuse/values.yaml"), "-f", "-", "--set", "a=1"]
 
 
-def test_langfuse_is_installed_for_the_configured_domain_and_port() -> None:
-    access = Access(domain="bonsai.test", ports=Ports(langfuse=3100))
-    assert infra.langfuse_values(access) == {"langfuse": {"nextauth": {"url": "http://bonsai.test:3100"}}}
+def test_langfuse_is_installed_for_the_url_it_is_reached_on() -> None:
+    access = Access(Ports(langfuse=3100))
+    assert infra.langfuse_values(access) == {"langfuse": {"nextauth": {"url": "http://localhost:3100"}}}
     assert infra.langfuse_values(Access()) == {"langfuse": {"nextauth": {"url": "http://localhost:3000"}}}
     assert infra.langfuse_values(NETWORK) == {"langfuse": {"nextauth": {"url": "https://langfuse.bonsai.lan:8443"}}}
 
@@ -329,29 +330,48 @@ def test_setup_cluster_records_what_docker_shows_and_warns_about_the_rest(
     cluster = FakeCluster()
     found = installer(monkeypatch, cluster, EnvFile(tmp_path / ".env")).record_host
     monkeypatch.setattr(infra, "run", docker)  # after `installer`, which points infra.run at the fake cluster
-    recorded = found(HostSettings(publish=Publish()))
+    recorded = found(HostSettings(publish=LAN))
     assert recorded == HostSettings()  # an older cluster, created without published ports
     assert cluster.applied and "but the cluster publishes nothing" in capsys.readouterr().out
 
 
+def test_setup_cluster_warns_when_the_cluster_still_publishes_what_host_toml_dropped(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def docker(*cmd: str, **kwargs: object) -> str:  # a cluster created with [publish], since removed
+        if "inspect" in cmd:
+            return f"{14 * infra.GIB}\n"
+        return "0.0.0.0:8443\n" if f"{ingress.NODE_PORT}/tcp" in cmd else "0.0.0.0:16443\n"
+
+    cluster = FakeCluster()
+    found = installer(monkeypatch, cluster, EnvFile(tmp_path / ".env")).record_host
+    monkeypatch.setattr(infra, "run", docker)
+    assert found(HostSettings()) == HostSettings()  # no domain to reach them on: recorded as local
+    assert "host.toml has no [publish], but the cluster still publishes 8443 and 16443" in capsys.readouterr().out
+
+
 def test_what_runs_is_read_from_docker_and_compared_with_host_toml() -> None:
-    wanted = HostSettings(cluster=Cluster(memory_gib=12), publish=Publish())
+    wanted = HostSettings(cluster=Cluster(memory_gib=12), publish=LAN)
     exact = infra.observed(wanted, 12, {8443}, {16443})
     assert exact == wanted and infra.differences(wanted, exact) == []
     # An existing cluster keeps what it was created with: Docker's memory cap and published ports win.
     older = infra.observed(wanted, 14, {9443}, {16443})
-    assert older == HostSettings(cluster=Cluster(memory_gib=14), publish=Publish(https=9443))
+    assert older == HostSettings(cluster=Cluster(memory_gib=14), publish=Publish(domain="bonsai.lan", https=9443))
     assert infra.differences(wanted, older) == [
         "asks for 12 GiB of memory, but the cluster has 14",
         "publishes HTTPS on 8443 and the Kubernetes API on 16443, but the cluster publishes HTTPS on 9443 and "
         "the Kubernetes API on 16443",
     ]
     assert infra.observed(HostSettings(), None, set(), set()) == HostSettings()  # no cap: as host.toml asks
+    # Ports published by a cluster that host.toml no longer names a domain for: nothing to reach them on.
+    assert infra.observed(HostSettings(), None, {8443}, {16443}).publish is None
 
 
 def test_the_cluster_is_sized_and_published_as_host_toml_says() -> None:
     assert not any(arg.startswith("--ports") for arg in infra.cluster_args("lab", HostSettings()))
-    host = HostSettings(cluster=Cluster(cpus=8, memory_gib=12), publish=Publish(https=9443, kubernetes=17443))
+    host = HostSettings(
+        cluster=Cluster(cpus=8, memory_gib=12), publish=Publish(domain="bonsai.lan", https=9443, kubernetes=17443)
+    )
     args = infra.cluster_args("lab", host)
     assert "--cpus=8" in args and "--memory=12g" in args and "--disk-size=40g" in args
     published = [arg for arg in args if arg.startswith("--ports")]
@@ -399,7 +419,7 @@ def test_the_lab_certificate_names_every_page_host_and_its_ca_only_the_domain() 
 def test_a_ca_made_for_another_domain_is_issued_again() -> None:
     (ca,) = (o for o in ingress.ca_objects(NETWORK) if o["kind"] == "Certificate")
     assert not ingress.ca_for_another_domain(ca, NETWORK)
-    assert ingress.ca_for_another_domain(ca, Access(domain="other.lan", publish=Publish()))
+    assert ingress.ca_for_another_domain(ca, Access(publish=Publish(domain="other.lan")))
     assert ingress.ca_for_another_domain({"spec": {"isCA": True}}, NETWORK)  # made before name constraints
 
 
@@ -422,11 +442,11 @@ def test_export_writes_a_private_lab_home_for_another_machine(monkeypatch: pytes
     home = tmp_path / "home"
     (home / "evals").mkdir(parents=True)
     (home / "evals" / "capitals.toml").write_text("version = 1\n")
-    (home / "bonsai.toml").write_text('version = 1\n[access]\ndomain = "bonsai.lan"\n')
+    (home / "bonsai.toml").write_text("version = 1\n")
     (home / "ca.crt").write_text("CA")
     EnvFile(home / ".env").set("LITELLM_MASTER_KEY", "sk-x")
     view = {"clusters": [{"name": "lab", "cluster": {"server": "https://127.0.0.1:1"}}], "users": []}
-    published = host_config.facts_configmap(HostSettings(publish=Publish()))  # what `setup cluster` recorded
+    published = host_config.facts_configmap(HostSettings(publish=LAN))  # what `setup cluster` recorded
 
     def run(*cmd: str, **kwargs: object) -> str:
         if "get-contexts" in cmd:

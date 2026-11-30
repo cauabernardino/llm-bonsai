@@ -9,7 +9,7 @@ langfuse:
   encryptionKey:
     secretKeyRef: { name: langfuse, key: encryption-key }
   nextauth:
-    # url: set by `llm-bonsai setup langfuse` from the lab config's [access] (default http://localhost:3000).
+    # url: set by `llm-bonsai setup langfuse` from host.toml's [publish], or bonsai.toml's [ports] (default http://localhost:3000).
     secret:
       secretKeyRef: { name: langfuse, key: nextauth-secret }
 

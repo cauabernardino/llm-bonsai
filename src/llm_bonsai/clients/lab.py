@@ -41,9 +41,9 @@ class Lab:
 
     @cached_property
     def access(self) -> Access:
-        """How people reach the lab's pages: the lab config's domain, and what the lab host publishes."""
+        """How people reach the lab's pages: what the lab host publishes, or `ui`'s local ports."""
         facts = self.host_facts
-        return Access.of(self.config.access, facts.publish if facts else None)
+        return Access(self.config.ports, facts.publish if facts else None)
 
     @cached_property
     def langfuse(self) -> Langfuse:

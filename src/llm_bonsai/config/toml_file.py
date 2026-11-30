@@ -112,3 +112,12 @@ def table_at(loc: tuple[int | str, ...], root: type[BaseModel]) -> type[BaseMode
             raise LookupError(f"{part} isn't a table")
         model = found
     return model
+
+
+def keys_set(table: BaseModel, prefix: str = "") -> set[str]:
+    """The dotted keys the file spelled out, as opposed to the ones left to their defaults."""
+    found: set[str] = set()
+    for name in table.model_fields_set:
+        value = getattr(table, name)
+        found |= keys_set(value, f"{prefix}{name}.") if isinstance(value, BaseModel) else {f"{prefix}{name}"}
+    return found

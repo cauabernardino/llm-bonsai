@@ -59,7 +59,7 @@ def export_home(lab: Lab, target: Path) -> list[str]:
     if not lab.access.network:
         raise LabError(
             "config export writes a lab home for another machine, which reaches the lab over the network: "
-            "add [publish] to the lab host's host.toml first (docs/configuration.md#network-access)"
+            "add [publish] to the lab host's host.toml first (docs/install.md#a-lab-host-and-a-workstation)"
         )
     home = lab.location.home
     lab.location.require_lab_host("config export")

@@ -66,6 +66,13 @@ def cluster(ctx: typer.Context) -> None:
     infra.create_cluster(lab.location.minikube_profile, host)
     found = installer_of(ctx).record_host(host)
     report.line(("✓ lab host: ", "bold green"), found.describe())
+    if found.publish is None:
+        report.note("Next: `llm-bonsai setup all`.")
+    else:
+        report.note(
+            "Next: `llm-bonsai setup all`, then `llm-bonsai config export` to drive the lab from a workstation "
+            "(docs/install.md)."
+        )
 
 
 @app.command("namespaces")

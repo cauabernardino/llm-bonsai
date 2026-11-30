@@ -5,7 +5,6 @@ import pytest
 from llm_bonsai.config import host_config
 from llm_bonsai.config.access import Access
 from llm_bonsai.config.host_config import Cluster, HostConfig, HostSettings, Publish
-from llm_bonsai.config.lab_config import AccessSettings
 from llm_bonsai.errors import LabError
 
 
@@ -25,18 +24,28 @@ def test_the_starter_spells_out_the_defaults(tmp_path: Path) -> None:
     assert host.cluster == Cluster() and host.publish is None  # [publish] is an example, commented out
 
 
+LAN = "Bonsai.LAN"  # names are case-insensitive: read as bonsai.lan
+
+
 def test_publish_turns_on_network_exposure(tmp_path: Path) -> None:
-    host = load(tmp_path, "version = 1\n[cluster]\nmemory_gib = 12\n[publish]\nhttps = 9443\n")
+    host = load(tmp_path, f'version = 1\n[cluster]\nmemory_gib = 12\n[publish]\ndomain = "{LAN}"\nhttps = 9443\n')
     assert host.cluster == Cluster(memory_gib=12)
-    assert host.publish == Publish(https=9443, kubernetes=16443)
-    assert "publishes HTTPS on 9443 and the Kubernetes API on 16443" in host.describe()
+    assert host.publish == Publish(domain="bonsai.lan", https=9443, kubernetes=16443)
+    assert "publishes HTTPS on 9443 and the Kubernetes API on 16443, as bonsai.lan" in host.describe()
+    assert host.set_in_file == {"cluster.memory_gib", "publish.domain", "publish.https"}
 
 
 @pytest.mark.parametrize(
     ("text", "complaint"),
     [
-        ("version = 1\n[publish]\nhttps = 16443\n", "must be two different ports"),
-        ("version = 1\n[publish]\nhttps = 443\n", "publish.https must be between 1024 and 65535"),
+        ('version = 1\n[publish]\ndomain = "a.lan"\nhttps = 16443\n', "must be two different ports"),
+        ('version = 1\n[publish]\ndomain = "a.lan"\nhttps = 443\n', "publish.https must be between 1024 and 65535"),
+        ("version = 1\n[publish]\nhttps = 9443\n", "publish.domain"),  # no default: it names this machine
+        ('version = 1\n[publish]\ndomain = "localhost"\n', "every machine resolves it to itself"),
+        ('version = 1\n[publish]\ndomain = "lab.localhost"\n', "every machine resolves it to itself"),
+        ('version = 1\n[publish]\ndomain = "192.168.1.20"\n', "such as 192-168-1-20.sslip.io"),
+        ('version = 1\n[publish]\ndomain = "under_score.lan"\n', "must be a host name"),
+        (f'version = 1\n[publish]\ndomain = "{".".join(["a" * 60] * 5)}"\n', "must be a host name"),  # > 253
         ("version = 1\n[cluster]\nmemory_gib = 2\n", "cluster.memory_gib should be greater than or equal to 4"),
         ("version = 1\n[cluster]\ncpu = 4\n", "unknown key cluster.cpu"),
         ("[cluster]\ncpus = 4\n", "add `version = 1`"),
@@ -55,7 +64,8 @@ def test_init_never_overwrites_host_toml(tmp_path: Path) -> None:
 
 
 def test_the_recorded_facts_read_back_as_the_host_config_that_wrote_them() -> None:
-    for host in (HostSettings(), HostSettings(cluster=Cluster(cpus=8), publish=Publish(https=9443))):
+    published = HostSettings(cluster=Cluster(cpus=8), publish=Publish(domain="bonsai.lan", https=9443))
+    for host in (HostSettings(), published):
         configmap = host_config.facts_configmap(host)
         assert configmap["metadata"] == {"name": "llm-bonsai-host", "namespace": "kube-system"}
         assert host_config.facts_from(configmap["data"]) == host
@@ -63,36 +73,28 @@ def test_the_recorded_facts_read_back_as_the_host_config_that_wrote_them() -> No
 
 
 def test_when_the_lab_host_publishes_every_page_is_https_on_its_own_host() -> None:
-    access = Access.of(AccessSettings(domain="bonsai.lan"), Publish())
+    access = Access(publish=Publish(domain="bonsai.lan"))
     assert access.network and access.langfuse_url == "https://langfuse.bonsai.lan:8443"
     assert access.url("gateway", "/ui") == "https://gateway.bonsai.lan:8443/ui"
     assert access.kubernetes_url == "https://bonsai.lan:16443"
-    local = Access.of(AccessSettings(domain="bonsai.lan"), None)
-    assert not local.network and local.url("prometheus") == "http://bonsai.lan:9090"
+    local = Access()
+    assert not local.network and local.url("prometheus") == "http://localhost:9090"
     with pytest.raises(LabError, match="publishes nothing"):
         _ = local.kubernetes_url
 
 
-@pytest.mark.parametrize(
-    ("domain", "complaint"),
-    [
-        ("localhost", "every machine resolves it to itself"),
-        ("lab.localhost", "every machine resolves it to itself"),
-        ("192.168.1.20", "such as 192-168-1-20.sslip.io"),
-    ],
-)
-def test_a_published_lab_needs_a_domain_other_machines_can_resolve(domain: str, complaint: str) -> None:
-    with pytest.raises(LabError, match=complaint):
-        Access(domain=domain, publish=Publish())
-    Access(domain=domain)  # fine for local exposure
+CLUSTER = HostSettings().values()  # a whole [cluster], as recorded
 
 
 @pytest.mark.parametrize(
     "data",
     [
         {"cluster.cpus": "six"},  # not a number
-        {"publish.https": "8443"},  # half of [publish]
-        {"cluster.gpus": "1"},  # not a key
+        {**CLUSTER, "publish.https": "8443", "publish.kubernetes": "16443"},  # before [publish] had a domain
+        {**CLUSTER, "publish.domain": "localhost", "publish.https": "8443", "publish.kubernetes": "16443"},
+        {**CLUSTER, "cluster.gpus": "1"},  # not a key
+        {},  # empty
+        {"cluster.cpus": "6", "cluster.disk_gb": "40"},  # part of [cluster]
     ],
 )
 def test_an_unreadable_record_says_to_write_it_again(data: dict[str, str]) -> None:

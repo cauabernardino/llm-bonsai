@@ -15,13 +15,13 @@ Everything except creating the cluster already works over the Kubernetes API: ev
 
 | Fact | Owner | Where | Applied by |
 |---|---|---|---|
-| The machine: the cluster's CPUs, memory and disk; the ports it publishes | lab host | `host.toml` | `setup cluster`, on the lab host only |
-| The lab: domain, model groups, Ollama's memory, teams, eval suites | workstation | `bonsai.toml`, `evals/` | `setup …` from anywhere, over the API |
+| The machine: the cluster's CPUs, memory and disk; the domain and ports it publishes on | lab host | `host.toml` | `setup cluster`, on the lab host only |
+| The lab: model groups, Ollama's memory, teams, eval suites; `ui`'s local ports | workstation | `bonsai.toml`, `evals/` | `setup …` from anywhere, over the API |
 | What the lab host actually runs | the cluster | ConfigMap `kube-system/llm-bonsai-host` | written by `setup cluster` |
 
-**Some facts matter to both sides.** The workstation needs the HTTPS port to build every URL, but the lab host decides it. So it isn't written in both places, where the copies could disagree. `setup cluster` records in a ConfigMap what the cluster really runs, as Docker shows it: the memory cap and the published ports. The CPUs and disk are minikube settings its docker driver doesn't enforce on Linux, so they're recorded as `host.toml` asks. Every workstation builds its URLs from that (`lab.access`). When `host.toml` asks for something an existing cluster doesn't have, `setup cluster` warns: it applies to a new cluster only. The ConfigMap lives in `kube-system`: it lasts as long as the cluster, and `teardown` doesn't touch it. A cluster without the ConfigMap is treated as local exposure.
+**Some facts matter to both sides.** The workstation needs the domain and the HTTPS port to build every URL, but the lab host decides them: the domain must resolve to it. So it isn't written in both places, where the copies could disagree. `setup cluster` records in a ConfigMap what the cluster really runs, as Docker shows it: the memory cap and the published ports. The domain, and the CPUs and disk, which minikube's docker driver doesn't enforce on Linux, are recorded as `host.toml` asks. Every workstation builds its URLs from that (`lab.access`). When `host.toml` asks for something an existing cluster doesn't have, `setup cluster` warns: it applies to a new cluster only. The ConfigMap lives in `kube-system`: it lasts as long as the cluster, and `teardown` doesn't touch it. A cluster without the ConfigMap is treated as local exposure.
 
-**The cost:** on a workstation, the HTTPS port is known only with the cluster reachable. Nearly everything a workstation does needs the cluster anyway, and `config show` says when it can't reach it. We rejected keeping exposure and the HTTPS port in `bonsai.toml`: "how this machine publishes the lab" would then be configured on another machine.
+**The cost:** on a workstation, the domain and the HTTPS port are known only with the cluster reachable. Nearly everything a workstation does needs the cluster anyway, and `config show` says when it can't reach it. We rejected keeping exposure, the domain and the HTTPS port in `bonsai.toml`: "how this machine publishes the lab" would then be configured on another machine. The domain first stayed there, and setting a lab host up then needed a `bonsai.toml` on it just for that. With local exposure the domain is always `localhost`.
 
 **On one machine,** both files sit in the same lab home, and nothing changes in practice.
 

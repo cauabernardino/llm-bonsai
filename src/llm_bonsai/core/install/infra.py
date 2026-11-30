@@ -161,7 +161,11 @@ def observed(wanted: HostSettings, memory_gib: int | None, https: set[int], kube
     https_port = pick(https, asked.https if asked else None)
     kubernetes_port = pick(kubernetes, asked.kubernetes if asked else None)
     cluster = wanted.cluster.model_copy(update={"memory_gib": memory_gib or wanted.cluster.memory_gib})
-    publish = Publish(https=https_port, kubernetes=kubernetes_port) if https_port and kubernetes_port else None
+    publish = (
+        Publish(domain=asked.domain, https=https_port, kubernetes=kubernetes_port)
+        if asked and https_port and kubernetes_port
+        else None  # without [publish], there's no domain to reach published ports on
+    )
     return HostSettings(cluster=cluster, publish=publish)
 
 
@@ -318,12 +322,16 @@ class Installer:
         """Record what the lab host's cluster runs and publishes, as Docker shows it, for every workstation to
         read; on the lab host. What host.toml asks for and an existing cluster lacks is a warning, not a fact."""
         profile = self._kube.location.minikube_profile
-        found = observed(
-            host,
-            memory_cap_gib(profile),
-            published_on(profile, ingress.NODE_PORT),
-            published_on(profile, APISERVER_PORT),
-        )
+        https, kubernetes = published_on(profile, ingress.NODE_PORT), published_on(profile, APISERVER_PORT)
+        found = observed(host, memory_cap_gib(profile), https, kubernetes)
+        if host.publish is None and (https or kubernetes):
+            ports = " and ".join(str(port) for port in sorted(https | kubernetes))
+            report.line(
+                ("warning: ", "bold yellow"),
+                f"host.toml has no [publish], but the cluster still publishes {ports} on every interface. "
+                "Nothing is served there once `setup all` removes the Ingresses, but the Kubernetes API still "
+                "answers: `llm-bonsai teardown --cluster`, `setup cluster` and `setup all` close them.",
+            )
         for difference in differences(host, found):
             report.line(
                 ("warning: ", "bold yellow"),

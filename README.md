@@ -41,7 +41,7 @@ You need:
 `setup preflight` checks everything but `uv`, and says what to fix.
 
 ```bash
-brew install kubernetes-cli helm minikube uv                       # on Linux, see the note below
+brew install kubernetes-cli helm minikube uv                       # on Linux, see Installing
 uv tool install git+https://github.com/cauabernardino/llm-bonsai   # puts `llm-bonsai` on your PATH
 
 llm-bonsai setup preflight   # read-only machine check
@@ -64,12 +64,11 @@ all smoke checks passed
 
 Every step is safe to re-run, and each runs on its own (`llm-bonsai setup --help`). When you're done, `llm-bonsai teardown` removes the lab and its data but keeps the cluster, and `teardown --cluster` deletes the cluster too. Both ask first.
 
-- **Upgrading:** `uv tool upgrade llm-bonsai`, then `llm-bonsai setup all`. The [release notes](https://github.com/cauabernardino/llm-bonsai/releases) say when a release needs more; `uv tool install git+…@v0.2.0` pins a release instead of the latest commit.
-- **Uninstalling:** `llm-bonsai teardown --cluster`, `uv tool uninstall llm-bonsai`, then delete the [lab home](docs/configuration.md#lab-home) (`~/.config/llm-bonsai/`), which holds `.env` and your own files.
-
-- **On Linux:** install [Docker Engine](https://docs.docker.com/engine/install/), [kubectl](https://kubernetes.io/docs/tasks/tools/install-kubectl-linux/), [helm](https://helm.sh/docs/intro/install/), [minikube](https://minikube.sigs.k8s.io/docs/start/) and [uv](https://docs.astral.sh/uv/getting-started/installation/). Preflight's Linux rules are unit-tested, but nobody has run the whole lab on Linux yet; a [run report](https://github.com/cauabernardino/llm-bonsai/issues/new?template=run-report.yml) is welcome.
+- **On a spare machine:** the lab can run on a lab host on your network, a 16 GB Linux notebook for instance, and you use it from your laptop. [Installing](docs/install.md#a-lab-host-and-a-workstation) walks through it, from preparing the lab host to trusting its CA.
+- **On Linux:** tested end to end on Debian 13 on a 16 GB notebook without a desktop (Docker Engine 29.10, kubectl 1.37, helm 4.3, minikube 1.39). [Installing](docs/install.md#1-prepare-a-linux-lab-host) lists what to install.
 - **On macOS:** use Homebrew's `kubectl`; the one Docker Desktop ships can be too old. Tested end to end on macOS 26 on Apple Silicon (24 GB, Docker Engine 29.9, kubectl 1.37, helm 4.3, minikube 1.39).
-- **Your other clusters are safe:** the lab has its own kube context, and every command names it. See [Configuration](docs/configuration.md) for that, for where `.env` lives, and for changing the domain or ports.
+- **Upgrading and uninstalling:** see [Installing](docs/install.md#upgrading-and-uninstalling).
+- **Your other clusters are safe:** the lab has its own kube context, and every command names it. See [Configuration](docs/configuration.md) for that, for where `.env` lives, and for changing the models, teams or ports.
 
 ## What to try
 
@@ -113,7 +112,7 @@ Every command takes `--help`, and `llm-bonsai -v <command>` echoes each `kubectl
 
 ## Where to look
 
-`llm-bonsai ui` opens the web pages until Ctrl-C, on these default URLs (`llm-bonsai config show` has yours). With [network exposure](docs/configuration.md#network-access), an ingress serves them over HTTPS to other machines instead, and `ui` lists where. The passwords are in `.env` in the [lab home](docs/configuration.md#lab-home), `~/.config/llm-bonsai/.env`.
+`llm-bonsai ui` opens the web pages until Ctrl-C, on these default URLs (`llm-bonsai config show` has yours). With [network exposure](docs/install.md#a-lab-host-and-a-workstation), an ingress serves them over HTTPS to other machines instead, and `ui` lists where. The passwords are in `.env` in the [lab home](docs/configuration.md#lab-home), `~/.config/llm-bonsai/.env`.
 
 | Page | URL | Log in with |
 |---|---|---|
@@ -148,7 +147,8 @@ The lab works at small scale. A platform for many teams and real traffic keeps t
 - [How it's built](docs/how-its-built.md): the path of one request, then phase by phase with real output and the lessons, from why the node overstates its size to why model servers scale on queue depth.
 - [At scale](docs/at-scale.md): what each piece would change on a bigger platform, and which probe shows why.
 - [Using the lab yourself](docs/using-the-lab.md): `chat`, `curl` and the OpenAI SDK against the gateway, `usage` per team, member and model, your own eval suites, and PromQL for its metrics.
-- [Configuration](docs/configuration.md): the lab home, `bonsai.toml` (domain, ports, models, teams), network access from other machines, and how the lab stays in its own cluster.
+- [Installing](docs/install.md): step by step, on one machine, or on a lab host on your network used from a workstation.
+- [Configuration](docs/configuration.md): the lab home, every setting in `bonsai.toml` (ports, models, teams) and `host.toml` (the cluster's size, what it publishes), and how the lab stays in its own cluster.
 - [Memory budget](docs/memory.md): what each piece uses, idle and at peak.
 - [Troubleshooting](docs/troubleshooting.md): known symptoms, causes and fixes.
 - [Pinned versions](docs/pinned-versions.md): every chart, image and tool version.
@@ -157,7 +157,7 @@ The lab works at small scale. A platform for many teams and real traffic keeps t
 
 ## Security
 
-All credentials are random, dev-only values in a gitignored `.env`, and no real provider keys are ever needed. By default nothing listens beyond this machine: the web pages are reached only through `kubectl port-forward` on loopback. With [network exposure](docs/configuration.md#network-access), which you turn on, other machines on your network reach the pages over HTTPS through an ingress, each page behind a login, and the Kubernetes API with the cluster's client certificate. Inside the cluster, the gateway's Valkey runs without auth.
+All credentials are random, dev-only values in a gitignored `.env`, and no real provider keys are ever needed. By default nothing listens beyond this machine: the web pages are reached only through `kubectl port-forward` on loopback. With [network exposure](docs/install.md#a-lab-host-and-a-workstation), which you turn on, other machines on your network reach the pages over HTTPS through an ingress, each page behind a login, and the Kubernetes API with the cluster's client certificate. Inside the cluster, the gateway's Valkey runs without auth.
 
 ## License
 

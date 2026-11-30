@@ -17,7 +17,7 @@ The machine you work from: it holds the lab config and drives the lab over the K
 _Avoid_: controller (that's Kubernetes'), client, remote
 
 **Host config**:
-The lab host's `host.toml`: how big its cluster is and what it publishes to the network. Only `setup cluster` on the lab host applies it, and records what it ran in the cluster for workstations.
+The lab host's `host.toml`: how big its cluster is, and what it publishes to the network on which domain. Only `setup cluster` on the lab host applies it, and records what it ran in the cluster for workstations.
 _Avoid_: machine config, cluster config
 
 **Lab home**:
@@ -25,7 +25,7 @@ The directory holding a lab's credentials, its lab config and its eval suites.
 _Avoid_: config dir, workspace
 
 **Lab config**:
-The user's hand-written description of their lab: its model groups, teams, domain and ports. When it is absent, the built-in defaults apply.
+The user's hand-written description of their lab: its model groups, teams, and the local ports `ui` serves pages on. When it is absent, the built-in defaults apply.
 _Avoid_: settings, values
 
 **Component**:
@@ -33,7 +33,7 @@ One installable piece of the lab, such as the gateway, Ollama or Langfuse, and t
 _Avoid_: app, release
 
 **Domain**:
-The host name users reach the lab's web pages on. The default is `localhost`. With network exposure, each page has a host under it, such as `langfuse.<domain>`.
+The host name other machines reach a published lab on, set in the host config's `[publish]`; each page has a host under it, such as `langfuse.<domain>`. With local exposure it is `localhost`.
 _Avoid_: hostname, URL, base URL
 
 **Exposure**:
