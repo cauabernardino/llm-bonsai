@@ -65,8 +65,6 @@ def export_home(lab: Lab, target: Path) -> list[str]:
     lab.location.require_lab_host("config export")
     if target.exists() and (not target.is_dir() or any(target.iterdir())):
         raise LabError(f"{target} exists and isn't an empty directory; pick a new one")
-    if not (home / CA_FILE).is_file():
-        raise LabError(f"no {CA_FILE} in {home} yet; run `llm-bonsai setup ingress` first")
     view = lab.kube.kubectl_json("config", "view", "--minify", "--flatten")
     target.mkdir(parents=True, exist_ok=True)
     target.chmod(0o700)  # mkdir's mode doesn't apply to a directory that was already there

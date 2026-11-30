@@ -101,17 +101,16 @@ kubernetes = 16443   # the Kubernetes API, for workstations
 
 `config show` prints it.
 
-### 4. On the lab host: the cluster and the lab
+### 4. On the lab host: the cluster
 
 ```bash
 llm-bonsai setup preflight    # read-only: says what to fix
 llm-bonsai setup cluster      # creates the cluster, publishes both ports, and records them in the cluster
-llm-bonsai setup all          # the lab, plus `setup ingress`: Traefik, the lab's CA, an Ingress per page
-llm-bonsai probe smoke
 ```
 
-- **Docker publishes the ports only when minikube creates the cluster.** On an existing cluster, `setup cluster` warns about what `host.toml` asks for and the cluster lacks, and records what it really has. To publish, start over: `teardown --cluster`, `setup cluster`, `setup all`. The lab's data is lost.
-- **`setup ingress`** installs Traefik in the `ingress` namespace, serving the HTTPS port only. It adds the lab's CA in cert-manager, which signs a certificate for the three pages, and an Ingress per page. Prometheus has no login of its own, so it gets basic auth, with a password generated into `.env` as `PROMETHEUS_PASSWORD`. The CA is saved as `ca.crt` in the lab home. `teardown` keeps Traefik and the CA, so clients go on trusting the same CA after a rebuild.
+That's all the lab host runs: everything else goes through the Kubernetes API, from the workstation.
+
+**Docker publishes the ports only when minikube creates the cluster.** On an existing cluster, `setup cluster` warns about what `host.toml` asks for and the cluster lacks, and records what it really has. To publish, start over: `teardown --cluster`, then `setup cluster`, then `setup all` from the workstation. The lab's data is lost.
 
 ### 5. On the lab host: start the cluster at boot
 
@@ -141,12 +140,12 @@ WantedBy=multi-user.target
 sudo systemctl daemon-reload && sudo systemctl enable --now llm-bonsai-cluster.service
 ```
 
-### 6. On the workstation: the lab home
+### 6. The workstation's lab home
 
-Install the CLI, `kubectl` and `helm` (`brew install kubernetes-cli helm uv` on macOS). Then, on the lab host, write a lab home for the workstation:
+Install the CLI, `kubectl` and `helm` on the workstation (`brew install kubernetes-cli helm uv` on macOS). Then, on the lab host, write a lab home for it:
 
 ```bash
-llm-bonsai config export ~/bonsai-workstation   # kubeconfig, .env, bonsai.toml, evals/, ca.crt
+llm-bonsai config export ~/bonsai-workstation   # a kubeconfig that reaches the cluster from your network
 ```
 
 On the workstation, copy it over as its own lab home, where it has none yet:
@@ -154,13 +153,23 @@ On the workstation, copy it over as its own lab home, where it has none yet:
 ```bash
 mkdir -p ~/.config
 scp -r you@<lab host>:bonsai-workstation ~/.config/llm-bonsai
-ssh you@<lab host> rm -r bonsai-workstation                     # it holds the cluster's admin key
-llm-bonsai status && llm-bonsai probe smoke && llm-bonsai ui    # ui lists the pages' URLs
+ssh you@<lab host> rm -r bonsai-workstation      # it holds the cluster's admin key
+llm-bonsai status                                # names the lab host, and shows the cluster
 ```
 
-From now on the workstation is where you work. `bonsai.toml` there is the lab config, applied with `setup …` over the Kubernetes API.
+### 7. On the workstation: the lab
 
-### 7. Trust the CA
+```bash
+llm-bonsai config init        # optional: bonsai.toml, to change the model groups, teams or ports
+llm-bonsai setup all          # the lab, plus `setup ingress`: Traefik, the lab's CA, an Ingress per page
+llm-bonsai probe smoke
+llm-bonsai ui                 # lists the pages' URLs
+```
+
+- **The workstation holds the lab.** `setup all` generates the lab's credentials into its `.env`, and saves the lab's CA as `ca.crt`, both in its lab home. The lab host has neither.
+- **`setup ingress`** installs Traefik in the `ingress` namespace, serving the HTTPS port only. It adds the lab's CA in cert-manager, which signs a certificate for the three pages, and an Ingress per page. Prometheus has no login of its own, so it gets basic auth, with a password generated into `.env` as `PROMETHEUS_PASSWORD`. `teardown` keeps Traefik and the CA, so clients go on trusting the same CA after a rebuild.
+
+### 8. Trust the CA
 
 The pages' certificate is signed by the lab's CA, `ca.crt` in the lab home. The CA may only sign names under your domain, but it's still safer to trust it in one browser profile, or per program, than system-wide:
 
@@ -185,15 +194,15 @@ A browser on macOS that says "Unable to connect" while `curl` works needs the Lo
 - **Only the lab host drives minikube and Docker:** `setup preflight`, `setup cluster` and `teardown --cluster` run there. `teardown` works from anywhere, but only on the lab host can it delete what the cluster leaves on its node.
 - **The kubeconfig holds the cluster's admin certificate.** Every kubectl and helm call goes through it, and so do the probes' port-forwards. It can't be revoked: if a machine holding it is lost, only a new cluster shuts it out. Copy it only to machines you'd trust with the whole lab.
 - **The context keeps its name.** If the lab host sets `LLM_BONSAI_CONTEXT`, set the same on the workstation.
-- **Each lab home has its own `.env`.** Keys that `setup teams` creates from the workstation are saved in its `.env`, not the lab host's, and the command ends by naming what it changed there.
+- **The lab's credentials are in the workstation's `.env`.** A second workstation needs a copy of it, along with its own export from the lab host. If the lab host has a `.env` too (it ran `setup` itself), keys that `setup teams` creates elsewhere aren't in it: the command ends by naming what it changed, and where.
 
 ### Changing the domain
 
-Edit `domain` in the lab host's `host.toml`. No new cluster is needed. On the lab host, run `setup cluster` to record it, then `setup all`: the CA, the certificate, Langfuse's login and the gateway's URL all follow the domain. The workstation's kubeconfig names the old domain, so export its lab home again, and trust the new `ca.crt`.
+Edit `domain` in the lab host's `host.toml`, and run `setup cluster` there to record it. No new cluster is needed. The workstation's kubeconfig names the old domain, so export again on the lab host and copy only the new `kubeconfig` into the workstation's lab home. Then `setup all` from the workstation: the CA, the certificate, Langfuse's login and the gateway's URL all follow the domain. Trust the new `ca.crt`.
 
 ### Back to local
 
-Remove `[publish]` from `host.toml`, then `teardown --cluster`, `setup cluster` and `setup all` on the lab host. The new cluster publishes nothing. Its ingress step removes the Ingresses, and Langfuse and the gateway go back to their local URLs.
+Remove `[publish]` from `host.toml`, then `teardown --cluster`, `setup cluster` and `setup all` on the lab host: with nothing published, it's also the only machine that reaches the lab. The new cluster publishes nothing. Its ingress step removes the Ingresses, and Langfuse and the gateway go back to their local URLs.
 
 ### Tip: manage the lab host from a browser
 

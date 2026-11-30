@@ -468,6 +468,11 @@ def test_export_writes_a_private_lab_home_for_another_machine(monkeypatch: pytes
         == "https://bonsai.lan:16443"
     )
     assert (target / "evals" / "capitals.toml").is_file()
+    # Right after `setup cluster`, a lab host has only its host.toml: the workstation sets the lab up itself.
+    bare = tmp_path / "bare"
+    bare.mkdir()
+    (bare / "host.toml").write_text("version = 1\n")
+    assert remote.export_home(Lab(LabLocation(home=bare, kube_context="lab-ctx")), tmp_path / "out2") == ["kubeconfig"]
 
 
 def remote_location(tmp_path: Path) -> LabLocation:

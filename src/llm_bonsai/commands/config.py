@@ -157,10 +157,11 @@ def export(
     ctx: typer.Context,
     directory: Annotated[Path, typer.Argument(help="A new or empty directory to write the lab home into.")],
 ) -> None:
-    """With network exposure: write a lab home for another machine, so the CLI there drives this lab.
+    """With network exposure: write a lab home for a workstation, so the CLI there drives this lab.
 
-    It holds the lab's credentials, its lab config and eval suites, its CA, and a kubeconfig with the
-    cluster's admin certificate. That certificate can't be revoked short of a new cluster, so copy it only
+    Run it right after `setup cluster`: the workstation then runs `setup all` itself. The lab home holds a
+    kubeconfig with the cluster's admin certificate, plus whichever of .env, the lab config, the CA and the
+    eval suites this lab home has. That certificate can't be revoked short of a new cluster, so copy it only
     to machines you'd trust with the lab.
     """
     written = export_home(lab_of(ctx), directory)
@@ -169,5 +170,5 @@ def export(
         "On the other machine, make it the lab home: "
         f"`mkdir -p ~/.config && scp -r <lab host>:{directory.resolve()} ~/.config/llm-bonsai` "
         "(where it has none yet), "
-        "then `llm-bonsai status`."
+        "then there `llm-bonsai setup all`, or `llm-bonsai status` if the lab is already set up."
     )

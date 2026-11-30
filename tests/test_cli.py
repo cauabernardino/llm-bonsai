@@ -200,8 +200,6 @@ def test_config_export_needs_network_exposure_and_a_new_directory(
     (tmp_path / "taken" / "file").touch()
     taken = CliRunner().invoke(app, ["config", "export", str(tmp_path / "taken")])
     assert isinstance(taken.exception, LabError) and "isn't an empty directory" in str(taken.exception)
-    no_ca = CliRunner().invoke(app, ["config", "export", str(tmp_path / "out")])
-    assert isinstance(no_ca.exception, LabError) and "setup ingress" in str(no_ca.exception)
 
 
 def test_ui_warns_when_langfuse_was_installed_for_another_url() -> None:

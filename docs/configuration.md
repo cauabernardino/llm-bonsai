@@ -141,6 +141,6 @@ On an existing cluster, `setup cluster` warns about what `host.toml` asks for an
 
 - **Its own cluster.** The lab runs in its own minikube profile and kube context, both named `llm-bonsai`. Every `kubectl` and `helm` call the CLI makes names that context, so your other clusters are never touched.
 - **Another context.** `LLM_BONSAI_CONTEXT` points the CLI at another context, and at the minikube profile of the same name, which is the one `setup cluster` creates and `teardown --cluster` deletes.
-- **Another machine's lab.** A lab home with a `kubeconfig` in it (from [`config export`](install.md#6-on-the-workstation-the-lab-home)) makes every call use that file instead of kubectl's own, so it never reaches the clusters in your `~/.kube/config`.
+- **Another machine's lab.** A lab home with a `kubeconfig` in it (from [`config export`](install.md#6-the-workstations-lab-home)) makes every call use that file instead of kubectl's own, so it never reaches the clusters in your `~/.kube/config`.
 - **Plain `kubectl` works too.** `setup cluster` makes `llm-bonsai` kubectl's current context, which the `kubectl` commands in these docs assume.
 - **Only its own namespaces.** `teardown` won't empty a namespace the lab didn't create.

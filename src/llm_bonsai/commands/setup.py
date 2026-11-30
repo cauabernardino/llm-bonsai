@@ -70,7 +70,7 @@ def cluster(ctx: typer.Context) -> None:
         report.note("Next: `llm-bonsai setup all`.")
     else:
         report.note(
-            "Next: `llm-bonsai setup all`, then `llm-bonsai config export` to drive the lab from a workstation "
+            "Next: `llm-bonsai config export` for your workstation, then `llm-bonsai setup all` from there "
             "(docs/install.md)."
         )
 
