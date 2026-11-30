@@ -218,9 +218,11 @@ def test_join_writes_a_private_kubeconfig_named_after_this_machines_context(
     assert (tmp_path / "ca.crt").read_text() == "PAGES CA"
     assert (tmp_path / "bonsai.toml").read_text() == "version = 1\n"  # a new workstation gets the shared one
 
+    (tmp_path / "bonsai.toml").write_text("version = 1\n# this machine's own\n")
     again = CliRunner().invoke(app, ["join", "you@192.168.1.20", "--name", "mac", "--yes"])
     assert again.exit_code == 0, again.output
     assert ("ssh", "you@192.168.1.20", "sh -lc 'llm-bonsai workstations add mac --renew'") in sent  # its own name
+    assert (tmp_path / "bonsai.toml").read_text() == "version = 1\n# this machine's own\n"  # never replaced
     declined = CliRunner().invoke(app, ["join", "you@192.168.1.20", "--name", "mac"], input="n\n")
     assert declined.exit_code == 1 and "Replace" in declined.output
 

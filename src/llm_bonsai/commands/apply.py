@@ -9,12 +9,19 @@ from llm_bonsai import report
 from llm_bonsai.commands.context import confirm_lab_config, installer_of, lab_of, on_lab_host
 from llm_bonsai.commands.setup import recorded_access
 from llm_bonsai.core import apply, teams
+from llm_bonsai.core.install import applied
 from llm_bonsai.errors import LabError
 
 
 def command(
     ctx: typer.Context,
     dry_run: Annotated[bool, typer.Option("--dry-run", help="Say which steps would run, and run none.")] = False,
+    yes: Annotated[
+        bool,
+        typer.Option(
+            "--yes", "-y", help="Apply this machine's lab config even if another machine applied a different one."
+        ),
+    ] = False,
 ) -> None:
     """Rerun only the setup steps whose part of the lab config changed since they last ran.
 
@@ -28,13 +35,15 @@ def command(
     changes = apply.changes(lab.kube, config, access.publish)
     if changes is None:
         raise LabError("the lab isn't set up yet: `llm-bonsai setup all` installs it")
-    if not dry_run:
-        confirm_lab_config(lab)
     if not changes:
+        # Nothing runs, so nothing to ask: the shared copy changes only if it's this machine's to change.
         report.line(("✓ up to date: ", "bold green"), f"the lab{on_lab_host(lab)} runs its lab config as it is")
-        if not dry_run:
+        shared = applied.shared_config(lab.kube)
+        if not dry_run and (shared is None or shared.by == apply.this_machine(lab.kube)):
             apply.share(lab.kube, config)
         return
+    if not dry_run:
+        confirm_lab_config(lab, yes)
     report.line(("Steps to rerun", "bold"), f"{on_lab_host(lab)}:")
     for change in changes:
         report.line(("  • ", "bold"), change.describe())

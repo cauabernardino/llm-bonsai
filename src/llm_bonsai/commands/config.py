@@ -1,6 +1,7 @@
 """`llm-bonsai config`: write a starter bonsai.toml, and show the effective lab config."""
 
 import contextlib
+import shutil
 import sys
 from enum import StrEnum
 from typing import Annotated
@@ -114,7 +115,9 @@ def show_shared(lab: Lab) -> None:
         report.line(("Shared ", "bold"), "not yet: the next `llm-bonsai apply` or `setup` shares this one")
         return
     origin = f"the one {shared.by} applied on {shared.at[:10]}"
-    if apply.same_config(lab.config, shared):
+    if apply.shared_config(shared.text) is None:
+        report.line(("Shared ", "bold yellow"), f"{origin}, written by a newer llm-bonsai: upgrade to read it")
+    elif apply.same_config(lab.config, shared):
         report.line(("Shared ", "bold"), f"this file is {origin}")
     else:
         report.line(
@@ -140,19 +143,22 @@ def pull(
     if shared is None:
         raise LabError("no lab config is shared yet: `llm-bonsai apply` from the workstation that has it shares it")
     path = lab.location.home / lab_config.FILE_NAME
-    lab_config.parse(shared.text, path)  # one this llm-bonsai can't read would only fail later
+    lab_config.parse(shared.text, path, notice=False)  # one this llm-bonsai can't read would only fail later
     if path.exists() and path.read_text() == shared.text:
         report.line(("✓ ", "bold green"), f"{path} is already the lab config {shared.by} applied")
         return
     if path.exists():
         if not yes:
             typer.confirm(f"Replace {path} with the lab config {shared.by} applied on {shared.at[:10]}?", abort=True)
-        path.replace(path.with_name(f"{lab_config.FILE_NAME}.before-pull"))
+        shutil.copy2(path, path.with_name(f"{lab_config.FILE_NAME}.before-pull"))
     if shared.text:
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        path.write_text(shared.text)
+        pulling = path.with_name(f".{lab_config.FILE_NAME}.pulling")
+        pulling.write_text(shared.text)
+        pulling.replace(path)  # all at once: a failed write never leaves the lab home without its file
         report.line(("✓ wrote ", "bold green"), f"{path}: the lab config {shared.by} applied on {shared.at[:10]}")
     else:
+        path.unlink(missing_ok=True)
         report.line(
             ("✓ ", "bold green"), f"{shared.by} applied the built-in defaults: this lab home has no bonsai.toml"
         )

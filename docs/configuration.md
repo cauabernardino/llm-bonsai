@@ -53,7 +53,7 @@ The file starts with `version = 1`, its schema version. Then come its tables, ea
 
 - **`config show` says whether this file is the shared one.** Comments and layout don't count, only what the file sets.
 - **`llm-bonsai config pull`** takes the shared one into this lab home, keeping the old file as `bonsai.toml.before-pull`. `join` does it for a new workstation that has no `bonsai.toml` yet.
-- **Applying a different one asks first.** When another machine applied the shared one and this machine's file differs, `apply` and those `setup` steps ask before going on, so a stale copy doesn't undo what another workstation set up.
+- **Applying a different one asks first.** When another machine applied the shared one and this machine's file differs, `apply` and those `setup` steps ask before going on, so a stale copy doesn't undo what another workstation set up. `apply --yes` skips the question, for scripts.
 - **Eval suites aren't shared.** Copy `evals/` between workstations yourself.
 
 ### Ports

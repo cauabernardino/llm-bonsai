@@ -163,6 +163,7 @@ def ingress(ctx: typer.Context) -> None:
 def all_steps(ctx: typer.Context) -> None:
     """Run every step from namespaces to teams, in order: the whole lab but its cluster. Safe to re-run."""
     lab = lab_of(ctx)
+    matched: list[bool] = []
 
     def ensure_teams() -> None:
         lab.gateway.after_redeploy()  # the litellm step may have just replaced the gateway's pod
@@ -171,9 +172,11 @@ def all_steps(ctx: typer.Context) -> None:
                 admin, lab.credentials, teams.planned(lab.config), prune=False, confirm=lambda what: None
             )
         apply.record_teams(lab.kube, lab.config, matches)
+        matched.append(matches)
 
     installer_of(ctx).install_all(lab.config, recorded_access(lab), then=[("teams", ensure_teams)])
-    apply.share(lab.kube, lab.config)
+    if all(matched):  # teams beyond the file left on the gateway: the lab doesn't run it as it is
+        apply.share(lab.kube, lab.config)
 
 
 @app.command("teams")
@@ -201,7 +204,8 @@ def teams_command(
     with lab.gateway.admin() as admin:
         matches = teams.ensure_teams(admin, lab.credentials, teams.planned(lab.config), prune=prune, confirm=confirm)
     apply.record_teams(lab.kube, lab.config, matches)
-    apply.share(lab.kube, lab.config)
+    if matches:  # with teams beyond the file left on the gateway, the lab doesn't run it as it is
+        apply.share(lab.kube, lab.config)
 
 
 @app.command("prometheus")

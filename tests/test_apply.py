@@ -1,3 +1,4 @@
+import contextlib
 import json
 from collections.abc import Callable
 from pathlib import Path
@@ -257,7 +258,7 @@ def test_a_step_asks_before_applying_a_lab_config_other_than_the_shared_one(
     cli_lab(monkeypatch, tmp_path, cluster)  # this machine has no bonsai.toml: the defaults
     declined = CliRunner().invoke(app, ["setup", "ollama"], input="n\n", terminal_width=200)
     assert declined.exit_code == 1
-    assert "differs from the one machine applied on 2026-12-01 (`llm-bonsai config pull` takes theirs)" in (
+    assert "differs from the one machine applied on 2026-12-01 (`llm-bonsai config pull` takes theirs;" in (
         declined.output
     )
     assert not any("helm" in call for call in cluster.calls)
@@ -297,3 +298,80 @@ def test_pull_takes_the_shared_lab_config_and_keeps_this_ones(monkeypatch: pytes
     shared_by_the_mac(cluster, "version = 1\n[[models]]\n")  # one this llm-bonsai can't read: nothing changes
     broken = CliRunner().invoke(app, ["config", "pull", "--yes"])
     assert isinstance(broken.exception, LabError) and (tmp_path / "bonsai.toml").read_text() == MAC_CONFIG
+
+
+def nothing(*args: object, **kwargs: object) -> None:
+    return None
+
+
+def matches(*args: object, **kwargs: object) -> bool:
+    return True
+
+
+def no_admin(self: object) -> contextlib.nullcontext[None]:
+    return contextlib.nullcontext(None)
+
+
+def admin_kubeconfig(*cmd: str, **kwargs: object) -> str:
+    return "lab-ctx\n" if "get-contexts" in cmd else "lab-ctx"  # its user: minikube's admin, named after the context
+
+
+def test_apply_yes_and_dry_run_never_ask(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    cluster = FakeCluster()
+    shared_by_the_mac(cluster)
+    cli_lab(monkeypatch, tmp_path, cluster)  # the defaults here: teams differ from the Mac's, so a step would run
+    dry = CliRunner().invoke(app, ["apply", "--dry-run"], terminal_width=200)
+    assert dry.exit_code == 0 and "Apply this machine's" not in dry.output
+    monkeypatch.setattr(infra.Installer, "install_ollama", nothing)
+    monkeypatch.setattr(infra.Installer, "install_langfuse", nothing)
+    monkeypatch.setattr(infra.Installer, "install_litellm", nothing)
+    monkeypatch.setattr(infra.Installer, "install_ingress", nothing)
+    monkeypatch.setattr("llm_bonsai.commands.apply.teams.ensure_teams", matches)
+    monkeypatch.setattr("llm_bonsai.clients.gateway.Gateway.admin", no_admin)
+    monkeypatch.setattr("llm_bonsai.clients.gateway.Gateway.after_redeploy", nothing)
+    applied_anyway = CliRunner().invoke(app, ["apply", "--yes"], terminal_width=200)
+    assert applied_anyway.exit_code == 0, applied_anyway.output
+    assert cluster.maps[applied.CONFIG_CONFIGMAP]["applied-by"] == "the lab host"  # now this machine's is shared
+
+
+def test_the_machine_that_applied_it_isnt_asked(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    cluster = FakeCluster()
+    shared_by_the_mac(cluster)
+    cluster.maps[applied.CONFIG_CONFIGMAP]["applied-by"] = "the lab host"  # this machine, editing its own file
+    cli_lab(monkeypatch, tmp_path, cluster)
+    monkeypatch.setattr(infra.Installer, "install_ollama", nothing)
+    assert CliRunner().invoke(app, ["setup", "ollama"]).exit_code == 0
+
+
+def test_a_machine_on_an_exported_admin_kubeconfig_is_named_by_its_host(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    (tmp_path / "kubeconfig").write_text("{}")  # minikube's admin user, not a workstation's
+    monkeypatch.setattr("llm_bonsai.core.apply.socket.gethostname", lambda: "old-laptop")
+    monkeypatch.setattr("llm_bonsai.clients.kube.run", admin_kubeconfig)
+    kube = Kube(LabLocation(home=tmp_path, kube_context="lab-ctx"))
+    assert apply.this_machine(kube) == "old-laptop (admin kubeconfig)"
+
+
+def test_a_shared_config_from_a_newer_llm_bonsai_differs_and_says_so(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    newer = applied.SharedConfig(f"version = {lab_config.VERSION + 1}\n", "machine", "2026-12-01T00:20:00+00:00")
+    assert not apply.same_config(LabConfig(), newer) and apply.shared_config(newer.text) is None
+    cluster = FakeCluster()
+    shared_by_the_mac(cluster, newer.text)
+    cli_lab(monkeypatch, tmp_path, cluster)
+    shown = CliRunner().invoke(app, ["config", "show"], terminal_width=200)
+    assert shown.exit_code == 0 and "written by a newer llm-bonsai: upgrade to read it" in shown.output
+    asked = CliRunner().invoke(app, ["setup", "ollama"], input="n\n", terminal_width=200)
+    assert "applied on 2026-12-01, with a newer llm-bonsai" in asked.output
+
+
+def test_what_is_shared_is_the_text_read_before_the_steps_ran(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    cluster = FakeCluster()
+    kube = kube_on(monkeypatch, tmp_path, cluster)
+    (tmp_path / "bonsai.toml").write_text(MAC_CONFIG)
+    config = lab_config.load(tmp_path)
+    (tmp_path / "bonsai.toml").write_text("version = 1\n# edited while setup all ran\n")
+    apply.share(kube, config)
+    assert cluster.maps[applied.CONFIG_CONFIGMAP]["bonsai.toml"] == MAC_CONFIG
