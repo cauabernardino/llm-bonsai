@@ -2,7 +2,7 @@
 
 `setup` builds the lab, `status` shows its pods, `usage` its traffic, `probe` pokes it, `eval` scores
 your own suites, `ui` serves its web pages, `config` shows how it's configured, `credentials` its passwords
-and keys, `teardown` removes it.
+and keys, `join` drives it from another machine, `teardown` removes it.
 """
 
 import signal
@@ -17,12 +17,25 @@ import typer
 from llm_bonsai import __version__, report
 from llm_bonsai.clients import shell
 from llm_bonsai.clients.lab import Lab
-from llm_bonsai.commands import chat, config, credentials, evals, probe, setup, status, teardown, ui, usage
+from llm_bonsai.commands import (
+    chat,
+    config,
+    credentials,
+    evals,
+    probe,
+    setup,
+    status,
+    teardown,
+    ui,
+    usage,
+    workstations,
+)
 from llm_bonsai.config.location import LabLocation
 from llm_bonsai.errors import LabError
 
 EPILOG = """\
-New lab: `llm-bonsai setup preflight`, `setup cluster`, `setup all`, then `probe smoke`.
+New lab: `llm-bonsai setup preflight`, `setup cluster`, `setup all`, then `probe smoke`. To drive a lab on another
+machine: `llm-bonsai join you@<lab host>`.
 
 `LLM_BONSAI_HOME` moves the lab home (`bonsai.toml`, `evals/`, `kubeconfig`); `LLM_BONSAI_CONTEXT` picks another kube
 context. Docs: https://github.com/cauabernardino/llm-bonsai
@@ -40,6 +53,8 @@ BUILD, LOOK, TRY = "Build the lab", "Look at it", "Try things"
 app.add_typer(setup.app, name="setup", rich_help_panel=BUILD)
 app.add_typer(config.app, name="config", rich_help_panel=BUILD)
 app.add_typer(credentials.app, name="credentials", rich_help_panel=BUILD)
+app.command("join", rich_help_panel=BUILD)(workstations.join)
+app.add_typer(workstations.app, name="workstations", rich_help_panel=BUILD)
 app.command("teardown", rich_help_panel=BUILD)(teardown.command)
 app.command("status", rich_help_panel=LOOK)(status.command)
 app.command("usage", rich_help_panel=LOOK)(usage.command)

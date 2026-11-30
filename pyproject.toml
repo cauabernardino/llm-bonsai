@@ -27,6 +27,7 @@ classifiers = [
 ]
 # Capped below the next breaking release: the next major, or the next minor while still 0.x.
 dependencies = [
+    "cryptography>=50.0.2,<51",
     "httpx>=0.29.0,<0.30",
     "langfuse>=5.2,<6",
     "openai>=3.60.0,<4",

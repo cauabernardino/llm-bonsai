@@ -3,7 +3,6 @@
 import contextlib
 import sys
 from enum import StrEnum
-from pathlib import Path
 from typing import Annotated
 
 import tomli_w
@@ -18,13 +17,13 @@ from llm_bonsai.config.access import Access
 from llm_bonsai.config.host_config import HostSettings
 from llm_bonsai.core.ollama import undeclared_downloads
 from llm_bonsai.core.pages import domain_warning
-from llm_bonsai.core.remote import describe_lab_host, export_home
+from llm_bonsai.core.remote import describe_lab_host
 from llm_bonsai.errors import LabError
 
 app = typer.Typer(
     rich_markup_mode="markdown",
     help="The lab config (bonsai.toml: ports, model groups, Ollama's memory, teams), the lab host's host config "
-    "(host.toml: the cluster's size, what it publishes), and lab homes for other machines.",
+    "(host.toml: the cluster's size, what it publishes).",
     no_args_is_help=True,
 )
 
@@ -150,25 +149,3 @@ def show_host(lab: Lab) -> HostSettings | None:
             "The cluster has no record of its lab host yet: `llm-bonsai setup cluster` on the lab host adds it."
         )
     return facts
-
-
-@app.command("export")
-def export(
-    ctx: typer.Context,
-    directory: Annotated[Path, typer.Argument(help="A new or empty directory to write the lab home into.")],
-) -> None:
-    """With network exposure: write a lab home for a workstation, so the CLI there drives this lab.
-
-    Run it right after `setup cluster`: the workstation then runs `setup all` itself. The lab home holds a
-    kubeconfig with the cluster's admin certificate, plus whichever of the lab config, the CA and the
-    eval suites this lab home has. That certificate can't be revoked short of a new cluster, so copy it only
-    to machines you'd trust with the lab.
-    """
-    written = export_home(lab_of(ctx), directory)
-    report.line(("wrote ", "bold green"), f"{directory}: {', '.join(written)}")
-    report.note(
-        "On the other machine, make it the lab home: "
-        f"`mkdir -p ~/.config && scp -r <lab host>:{directory.resolve()} ~/.config/llm-bonsai` "
-        "(where it has none yet), "
-        "then there `llm-bonsai setup all`, or `llm-bonsai status` if the lab is already set up."
-    )

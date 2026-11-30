@@ -110,7 +110,7 @@ def domain_warning(access: Access) -> str | None:
     """Why the lab's pages can't be reached from this machine, if they can't."""
     if not access.network:
         return None  # localhost, where `ui` forwards
-    # The pages are on their hosts, and the Kubernetes API that `config export` points at is on the domain.
+    # The pages are on their hosts, and the Kubernetes API that workstations join through is on the domain.
     names = [access.host(page) for page in PAGES] + [access.domain]
     unresolved = [name for name in names if not resolves(name)]
     if not unresolved:

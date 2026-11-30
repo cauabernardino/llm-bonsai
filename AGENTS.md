@@ -15,7 +15,7 @@ Use the vocabulary in [GLOSSARY.md](GLOSSARY.md) in code, output and docs. In co
 - **Keep the CLI a layer.** `core/` holds the domains and never imports `commands/` or Typer; a command parses options, asks for confirmation, calls `core` and renders what it returns.
 - **Get clients from the `Lab`**: `lab_of(ctx)` in a command (`commands/context.py`), then `lab.kube`, `lab.gateway`, `lab.langfuse`, `lab.tunnels`; `installer_of(ctx)` for setup steps. Closing the Lab when the command ends is what stops its port-forwards, even on Ctrl-C or SIGTERM.
 - **Run kubectl and helm through `Kube`.** It pins every call to the lab's kube context, and to the lab home's `kubeconfig` when there is one (a lab on another machine), so the CLI never touches another cluster.
-- **Commands that drive minikube or Docker call `location.require_lab_host(...)` first.** From a lab home made by `config export`, the cluster runs on another machine.
+- **Commands that drive minikube or Docker call `location.require_lab_host(...)` first.** From a workstation's lab home, written by `join`, the cluster runs on another machine.
 - **Say where the lab is when an action deletes, writes credentials, measures or reports state.** Use `kube.remote_host()` (None on the lab host) or `on_lab_host(lab)` in a prompt, and don't add a banner to every command. `Kube` turns "can't reach the API" into one lab-host error, so callers don't need to.
 - **Read credentials through `lab.credentials` (`Credentials`), never `os.environ`.** They live in the cluster, in one Secret every machine shares; a key exported for another Langfuse must not reach the lab.
 - **Pass secrets on stdin** (`kube.apply_objects`, `kubectl apply -f -`): `shell.run` prints the full argv when a command fails.
@@ -39,7 +39,7 @@ When a cluster is up (`kubectl --context "${LLM_BONSAI_CONTEXT:-llm-bonsai}" get
 | anything on the request path | `uv run llm-bonsai probe smoke` (~20 s): chat, streaming, embeddings, model access, both traces |
 | a values file or manifest under `src/llm_bonsai/infra/` | the matching `setup <step>`, then `status` and `probe smoke`; a new or relabelled workload also needs its entry in `catalog.COMPONENTS` |
 | a probe | that probe, end to end, and read its summary against its own numbers |
-| `[ports]`, `host.toml`, the ingress or `config export` | with `[publish]` in the lab host's `host.toml` (a new cluster: `teardown --cluster`, `setup cluster`, `setup all`): `curl --cacert ca.crt` each page through the domain, and `status` and `probe smoke` from a lab home made by `config export` |
+| `[ports]`, `host.toml`, the ingress, `join` or `workstations` | with `[publish]` in the lab host's `host.toml` (a new cluster: `teardown --cluster`, `setup cluster`, `setup all`): `curl --cacert ca.crt` each page through the domain, and `status` and `probe smoke` from a workstation that ran `join` |
 | a probe that redeploys (`setup litellm --set …`) | that probe, then check the lab is back to one replica: its overrides last until the next plain `setup litellm` |
 | eval suites or scorers | `eval init` a suite, `eval run` it twice with an edit in between (the second links a comparison), then `probe eval` |
 | teams or keys | `setup teams` twice (the second run must change nothing), then `probe smoke`; for `--prune`, a team and a member in `bonsai.toml`, removed again |

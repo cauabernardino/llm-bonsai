@@ -64,7 +64,7 @@ At scale, three things change:
 
 - **The certificate** comes from a public CA, or from a company CA every laptop already trusts. The lab's own CA has to be trusted by hand.
 - **Single sign-on** sits in front of every page, backed by the company's identity provider. In the lab, each page has its own login.
-- **People get their own access to the cluster,** through OIDC and RBAC, instead of sharing one admin certificate.
+- **People get their own access to the cluster,** through OIDC and RBAC, from the company's identity provider. The lab issues each workstation a certificate of its own, which is as far as a lab without an identity provider goes.
 
 Widening the port-forwards to `0.0.0.0` would have been one flag, and it would have put unauthenticated admin pages on the network. [ADR 0001](adr/0001-local-first-network-later.md) records why the lab didn't.
 

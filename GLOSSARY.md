@@ -13,7 +13,7 @@ The machine that runs a lab's cluster. With network exposure, other machines use
 _Avoid_: server, node (that is Kubernetes')
 
 **Workstation**:
-The machine you work from: it holds the lab config and drives the lab over the Kubernetes API. On one machine, the lab host is its own workstation.
+The machine you work from: it holds the lab config and drives the lab over the Kubernetes API, with a certificate of its own that `join` issues and `workstations remove` revokes. On one machine, the lab host is its own workstation.
 _Avoid_: controller (that's Kubernetes'), client, remote
 
 **Host config**:

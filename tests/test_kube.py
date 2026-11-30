@@ -10,8 +10,6 @@ from fakes import credentials as held
 from llm_bonsai.catalog import LAB_NAMESPACES
 from llm_bonsai.clients.credentials import Credentials
 from llm_bonsai.clients.kube import Kube
-from llm_bonsai.clients.lab import Lab
-from llm_bonsai.config import host_config
 from llm_bonsai.config.access import Access
 from llm_bonsai.config.host_config import Cluster, HostSettings, Publish
 from llm_bonsai.config.lab_config import LabConfig, ModelGroup, Ollama, Ports, Price
@@ -485,42 +483,6 @@ def test_only_an_unpublished_port_reads_as_nothing_published(monkeypatch: pytest
     assert infra.published_on("lab", ingress.NODE_PORT) == set()
 
 
-def test_export_writes_a_private_lab_home_for_another_machine(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    home = tmp_path / "home"
-    (home / "evals").mkdir(parents=True)
-    (home / "evals" / "capitals.toml").write_text("version = 1\n")
-    (home / "bonsai.toml").write_text("version = 1\n")
-    (home / "ca.crt").write_text("CA")
-    (home / ".env").write_text("LITELLM_MASTER_KEY=sk-x\n")  # a stray .env: never exported
-    view = {"clusters": [{"name": "lab", "cluster": {"server": "https://127.0.0.1:1"}}], "users": []}
-    published = host_config.facts_configmap(HostSettings(publish=LAN))  # what `setup cluster` recorded
-
-    def run(*cmd: str, **kwargs: object) -> str:
-        if "get-contexts" in cmd:
-            return "lab-ctx\n"
-        return json.dumps(published if "configmap" in cmd else view)
-
-    monkeypatch.setattr("llm_bonsai.clients.kube.run", run)
-    target = tmp_path / "out"
-    target.mkdir(mode=0o755)  # an existing empty directory is fine, and gets made private
-    written = remote.export_home(Lab(LabLocation(home=home, kube_context="lab-ctx")), target)
-    assert written == ["kubeconfig", "bonsai.toml", "ca.crt", "evals/"]
-    assert {path: (target / path).stat().st_mode & 0o777 for path in ("", "kubeconfig")} == {
-        "": 0o700,
-        "kubeconfig": 0o600,
-    }
-    assert (
-        json.loads((target / "kubeconfig").read_text())["clusters"][0]["cluster"]["server"]
-        == "https://bonsai.lan:16443"
-    )
-    assert (target / "evals" / "capitals.toml").is_file()
-    # Right after `setup cluster`, a lab host has only its host.toml: the workstation sets the lab up itself.
-    bare = tmp_path / "bare"
-    bare.mkdir()
-    (bare / "host.toml").write_text("version = 1\n")
-    assert remote.export_home(Lab(LabLocation(home=bare, kube_context="lab-ctx")), tmp_path / "out2") == ["kubeconfig"]
-
-
 def remote_location(tmp_path: Path) -> LabLocation:
     (tmp_path / "kubeconfig").write_text("{}")
     return LabLocation(home=tmp_path, kube_context="lab-ctx")
@@ -602,19 +564,3 @@ def test_away_from_the_lab_host_leftover_data_directories_are_reported_not_delet
     monkeypatch.setattr(infra, "run", run)
     said = infra.Installer(Kube(remote_location(tmp_path)), held()).delete_orphaned_volumes()
     assert "stay on the node" in said and not any(call[0] == "minikube" for call in calls)
-
-
-def test_the_exported_kubeconfig_reaches_the_published_api_by_a_name_in_minikubes_certificate() -> None:
-    view = {
-        "clusters": [
-            {"name": "lab", "cluster": {"server": "https://127.0.0.1:49946", "certificate-authority-data": "x"}}
-        ],
-        "users": [{"name": "lab", "user": {"client-key-data": "y"}}],
-    }
-    exported = remote.remote_kubeconfig(view, NETWORK)
-    assert exported["clusters"][0]["cluster"] == {
-        "server": "https://bonsai.lan:16443",
-        "certificate-authority-data": "x",
-        "tls-server-name": "control-plane.minikube.internal",
-    }
-    assert exported["users"] == view["users"]

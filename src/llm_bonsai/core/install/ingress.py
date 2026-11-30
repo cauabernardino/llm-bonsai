@@ -7,7 +7,16 @@ header that the gateway's keys and Langfuse's API keys travel in. See docs/adr/0
 
 from typing import Any
 
-from llm_bonsai.catalog import GATEWAY, INGRESS_NAMESPACE, LANGFUSE, PART_OF, PART_OF_LABEL, PROMETHEUS, PROMETHEUS_USER
+from llm_bonsai.catalog import (
+    COMPONENT_LABEL,
+    GATEWAY,
+    INGRESS_NAMESPACE,
+    LANGFUSE,
+    PART_OF,
+    PART_OF_LABEL,
+    PROMETHEUS,
+    PROMETHEUS_USER,
+)
 from llm_bonsai.clients.credentials import secret
 from llm_bonsai.config.access import Access
 from llm_bonsai.config.lab_config import PAGES, PageName
@@ -34,7 +43,7 @@ CA_ISSUER = "llm-bonsai-ca"
 CA_FILE = "ca.crt"  # in the lab home: what browsers and clients on other machines trust
 BASIC_AUTH = "prometheus-basic-auth"
 # On what `setup ingress` creates in the lab's namespaces, so `teardown` and local exposure can find it.
-LABELS = {PART_OF_LABEL: PART_OF, "app.kubernetes.io/component": "ingress"}
+LABELS = {PART_OF_LABEL: PART_OF, COMPONENT_LABEL: "ingress"}
 SELECTOR = ",".join(f"{key}={value}" for key, value in LABELS.items())
 MIDDLEWARE_CRD = "middlewares.traefik.io"
 
