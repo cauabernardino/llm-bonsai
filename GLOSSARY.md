@@ -24,6 +24,10 @@ _Avoid_: machine config, cluster config
 The directory holding a machine's files for a lab: its lab config, eval suites, host config on the lab host, and kubeconfig on a workstation.
 _Avoid_: config dir, workspace
 
+**Shared lab config**:
+The `bonsai.toml` last applied to the lab, from whichever workstation, kept in the cluster with who applied it. `config pull` takes it into a lab home.
+_Avoid_: remote config, synced config
+
 **Apply**:
 Rerunning only the setup steps whose part of the lab config changed since they last ran (`llm-bonsai apply`). Each step records what it applied in the cluster.
 _Avoid_: sync, deploy, reconcile (in output)

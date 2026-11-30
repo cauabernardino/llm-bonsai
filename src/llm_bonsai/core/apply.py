@@ -5,14 +5,18 @@ steps install. Each step records them in the cluster when it succeeds (core/inst
 machine ran it.
 """
 
+import socket
 from collections.abc import Mapping
 from dataclasses import dataclass
+from pathlib import Path
 
 from llm_bonsai.catalog import GATEWAY_NAMESPACE, GATEWAY_POD_LABELS
 from llm_bonsai.clients.kube import Kube
+from llm_bonsai.config import lab_config
 from llm_bonsai.config.access import Access
 from llm_bonsai.config.host_config import Publish
 from llm_bonsai.config.lab_config import LabConfig
+from llm_bonsai.core import workstations
 from llm_bonsai.core.install import applied
 from llm_bonsai.core.install.infra import (
     LANGFUSE,
@@ -25,6 +29,7 @@ from llm_bonsai.core.install.infra import (
     release_inputs,
 )
 from llm_bonsai.core.teams import planned
+from llm_bonsai.errors import LabError
 
 # The steps that follow the lab config, in the order `setup all` runs them; and what each one applies.
 STEPS: dict[str, str] = {
@@ -89,3 +94,32 @@ def record_teams(kube: Kube, config: LabConfig, matches: bool) -> None:
         applied.record(kube, "teams", teams_inputs(config))
     else:
         applied.forget(kube, "teams")
+
+
+def this_machine(kube: Kube) -> str:
+    """Who applies from here, as the shared lab config names it: the lab host, a workstation by its name, or
+    a machine on an older exported admin kubeconfig by its host name."""
+    if kube.location.on_lab_host:
+        return "the lab host"
+    return workstations.this_workstation(kube) or f"{socket.gethostname()} (admin kubeconfig)"
+
+
+def shared_config(text: str) -> LabConfig | None:
+    """The shared lab config, read; None when this llm-bonsai can't read it (written by a newer one)."""
+    try:
+        return lab_config.parse(text, Path(f"{applied.NAMESPACE}/{applied.CONFIG_CONFIGMAP}"), notice=False)
+    except LabError:
+        return None
+
+
+def same_config(config: LabConfig, shared: applied.SharedConfig) -> bool:
+    """Whether a lab config means what the shared one does: comments and layout aside. One this llm-bonsai
+    can't read differs."""
+    theirs = shared_config(shared.text)
+    return theirs is not None and lab_config.document(config) == lab_config.document(theirs)
+
+
+def share(kube: Kube, config: LabConfig) -> None:
+    """After a step applied `config`: it becomes the lab config every workstation compares its own with. Its
+    text as read when the command started, so an edit made while a step ran isn't shared as applied."""
+    applied.share_config(kube, config.text, this_machine(kube))

@@ -17,8 +17,10 @@ from llm_bonsai.catalog import INGRESS_NAMESPACE
 from llm_bonsai.clients.lab import Lab
 from llm_bonsai.clients.shell import run
 from llm_bonsai.commands.context import lab_of, on_lab_host
+from llm_bonsai.config import lab_config
 from llm_bonsai.config.location import KUBECONFIG
-from llm_bonsai.core import workstations
+from llm_bonsai.core import apply, workstations
+from llm_bonsai.core.install import applied
 from llm_bonsai.core.install.ingress import CA_CERTIFICATE, CA_FILE
 from llm_bonsai.errors import LabError
 
@@ -66,6 +68,14 @@ def join(
         ("✓ joined ", "bold green"),
         f"as {name}, through {issued.server}; the certificate expires {issued.expires[:10]}",
     )
+    config_path = lab.location.home / lab_config.FILE_NAME
+    shared = applied.shared_config(lab.kube)
+    if shared is not None and shared.text and not config_path.exists():
+        if apply.shared_config(shared.text) is None:
+            report.note(f"The lab config {shared.by} applied needs a newer llm-bonsai: upgrade, then `config pull`.")
+        else:
+            config_path.write_text(shared.text)
+            report.note(f"The lab config {shared.by} applied is in {config_path}: edit it, then `llm-bonsai apply`.")
     pages_ca = lab.kube.secret_data(INGRESS_NAMESPACE, CA_CERTIFICATE)
     if pages_ca is not None:
         (lab.location.home / CA_FILE).write_text(pages_ca["tls.crt"])

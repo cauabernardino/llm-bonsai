@@ -6,7 +6,7 @@ import typer
 
 from llm_bonsai import report
 from llm_bonsai.clients.lab import Lab
-from llm_bonsai.commands.context import installer_of, lab_of, on_lab_host
+from llm_bonsai.commands.context import confirm_lab_config, installer_of, lab_of, on_lab_host
 from llm_bonsai.config.access import Access
 from llm_bonsai.core import apply, teams
 from llm_bonsai.core.install import infra, preflight, prometheus
@@ -22,15 +22,20 @@ app = typer.Typer(
 
 # The steps that only run on the lab host refuse by themselves.
 ON_LAB_HOST_ONLY = {"preflight", "cluster"}
+# The steps that apply the lab config: they check it against the shared one first, and share it after.
+APPLY_LAB_CONFIG = {"ollama", "langfuse", "litellm", "teams", "all"}
 
 
 @app.callback()
 def where(ctx: typer.Context) -> None:
     if ctx.invoked_subcommand in ON_LAB_HOST_ONLY:
         return
-    host = lab_of(ctx).kube.remote_host()
+    lab = lab_of(ctx)
+    host = lab.kube.remote_host()
     if host:
         report.note(f"Setting up the lab on the lab host {host}, through its Kubernetes API.")
+    if ctx.invoked_subcommand in APPLY_LAB_CONFIG:
+        confirm_lab_config(lab)
 
 
 def recorded_access(lab: Lab) -> Access:
@@ -95,7 +100,9 @@ def secrets(
 @app.command("ollama")
 def ollama(ctx: typer.Context) -> None:
     """Install Ollama and pull the lab config's models (first run: a few minutes)."""
-    installer_of(ctx).install_ollama(lab_of(ctx).config)
+    lab = lab_of(ctx)
+    installer_of(ctx).install_ollama(lab.config)
+    apply.share(lab.kube, lab.config)
 
 
 @app.command("postgres")
@@ -125,7 +132,9 @@ def clickhouse_operator(ctx: typer.Context) -> None:
 @app.command("langfuse")
 def langfuse(ctx: typer.Context) -> None:
     """Install Langfuse v4 with ClickHouse, Postgres, Valkey and SeaweedFS (first run: up to 15 min)."""
-    installer_of(ctx).install_langfuse(recorded_access(lab_of(ctx)))
+    lab = lab_of(ctx)
+    installer_of(ctx).install_langfuse(recorded_access(lab))
+    apply.share(lab.kube, lab.config)
 
 
 @app.command("litellm")
@@ -137,7 +146,10 @@ def litellm(
     ] = None,
 ) -> None:
     """Install the LiteLLM gateway (needs Postgres and Valkey). Re-run without --set to undo overrides."""
-    installer_of(ctx).install_litellm(lab_of(ctx).config, set_values or [])
+    lab = lab_of(ctx)
+    installer_of(ctx).install_litellm(lab.config, set_values or [])
+    if not set_values:
+        apply.share(lab.kube, lab.config)
 
 
 @app.command("ingress")
@@ -151,6 +163,7 @@ def ingress(ctx: typer.Context) -> None:
 def all_steps(ctx: typer.Context) -> None:
     """Run every step from namespaces to teams, in order: the whole lab but its cluster. Safe to re-run."""
     lab = lab_of(ctx)
+    matched: list[bool] = []
 
     def ensure_teams() -> None:
         lab.gateway.after_redeploy()  # the litellm step may have just replaced the gateway's pod
@@ -159,8 +172,11 @@ def all_steps(ctx: typer.Context) -> None:
                 admin, lab.credentials, teams.planned(lab.config), prune=False, confirm=lambda what: None
             )
         apply.record_teams(lab.kube, lab.config, matches)
+        matched.append(matches)
 
     installer_of(ctx).install_all(lab.config, recorded_access(lab), then=[("teams", ensure_teams)])
+    if all(matched):  # teams beyond the file left on the gateway: the lab doesn't run it as it is
+        apply.share(lab.kube, lab.config)
 
 
 @app.command("teams")
@@ -188,6 +204,8 @@ def teams_command(
     with lab.gateway.admin() as admin:
         matches = teams.ensure_teams(admin, lab.credentials, teams.planned(lab.config), prune=prune, confirm=confirm)
     apply.record_teams(lab.kube, lab.config, matches)
+    if matches:  # with teams beyond the file left on the gateway, the lab doesn't run it as it is
+        apply.share(lab.kube, lab.config)
 
 
 @app.command("prometheus")

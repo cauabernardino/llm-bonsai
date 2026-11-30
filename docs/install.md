@@ -153,7 +153,7 @@ llm-bonsai status                 # names the lab host, and shows the cluster
 - **The name** defaults to this machine's host name; `--name` picks another.
 - **The certificate lasts a year.** `join` again issues a new one; `llm-bonsai workstations list` shows when each expires. The old one stays valid until it expires, since both name the same user: to cut off a lost machine, use `workstations remove`.
 - **Each workstation needs a name of its own.** A name another machine already holds is refused; `--name` picks another.
-- **`join` brings the cluster, not the lab config.** On a lab that another workstation customised, copy its `bonsai.toml` and `evals/` over before running `setup` from here.
+- **`join` brings the lab config too.** When this lab home has no `bonsai.toml`, `join` writes the one last applied, from whichever workstation ([shared](configuration.md#the-lab-config)). Eval suites aren't shared: copy `evals/` yourself.
 - **On the lab host, `llm-bonsai` must be on the PATH of a login shell.** `uv tool install` puts it in `~/.local/bin`, which Debian's `~/.profile` adds.
 
 ### 7. On the workstation: the lab

@@ -235,6 +235,7 @@ class LabConfig(Settings):
 
     path: Path | None = None  # None when there is no file and every value is a default
     set_in_file: frozenset[str] = frozenset()  # the dotted keys the file sets
+    text: str = ""  # the file as it was read, comments and all: what gets shared once it's applied
 
 
 def settings_of(model: Settings) -> dict[str, Any]:
@@ -265,16 +266,24 @@ def load(home: Path) -> LabConfig:
     path = home / FILE_NAME
     if not path.is_file():
         return LabConfig()
+    return parse(path.read_text(), path)
+
+
+def parse(text: str, path: Path, notice: bool = True) -> LabConfig:
+    """A lab config's text, as strictly as a file: `path` names it in errors, and in the result. Empty text is
+    the defaults, as a lab home without the file. `notice`: say when the file is in an older schema version."""
+    if not text.strip():
+        return LabConfig()
     try:
-        raw = tomllib.loads(path.read_text())
+        raw = tomllib.loads(text)
     except tomllib.TOMLDecodeError as error:
         raise LabError(f"{path}: {error}") from error
     try:
-        document = Document.model_validate(upgrade(path, raw))
+        document = Document.model_validate(upgrade(path, raw, notice))
     except ValidationError as error:
         raise problem(path, error, Document) from None
     set_in_file = keys_set(document) - {"version"}
-    return LabConfig(**settings_of(document), path=path, set_in_file=frozenset(set_in_file))
+    return LabConfig(**settings_of(document), path=path, set_in_file=frozenset(set_in_file), text=text)
 
 
 def write_starter(home: Path) -> Path:
@@ -287,10 +296,10 @@ def write_starter(home: Path) -> Path:
     return path
 
 
-def upgrade(path: Path, document: dict[str, Any]) -> dict[str, Any]:
+def upgrade(path: Path, document: dict[str, Any], notice: bool = True) -> dict[str, Any]:
     """The document in the current schema version, with a notice when the file is older."""
     current, read_as = upgraded(path, document, VERSION, UPGRADES)
-    if read_as < VERSION:
+    if notice and read_as < VERSION:
         # On stderr: `config show --format toml > bonsai.toml` is how the file gets upgraded.
         report.err_console.print(
             f"{path} uses schema version {read_as}; read as version {VERSION}. "

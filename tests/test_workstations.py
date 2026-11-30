@@ -189,6 +189,8 @@ def join_cluster(monkeypatch: pytest.MonkeyPatch, home: Path, lab_host_says: str
             return "my-lab\n" if "--kubeconfig" in cmd else "minikube\n"
         if "jsonpath={.users[0].name}" in cmd:
             return "llm-bonsai-workstation-mac"
+        if "llm-bonsai-lab-config" in cmd:  # the lab config another workstation applied
+            return json.dumps({"data": {"bonsai.toml": "version = 1\n", "applied-by": "other", "applied-at": "?"}})
         return json.dumps({"data": {"tls.crt": base64.b64encode(b"PAGES CA").decode()}})  # the ingress's CA Secret
 
     monkeypatch.setattr("llm_bonsai.commands.workstations.run", run)
@@ -214,10 +216,13 @@ def test_join_writes_a_private_kubeconfig_named_after_this_machines_context(
     certificate = x509.load_pem_x509_certificate(base64.b64decode(user["client-certificate-data"]))
     assert key.public_key() == certificate.public_key()  # the key made here, for the certificate signed there
     assert (tmp_path / "ca.crt").read_text() == "PAGES CA"
+    assert (tmp_path / "bonsai.toml").read_text() == "version = 1\n"  # a new workstation gets the shared one
 
+    (tmp_path / "bonsai.toml").write_text("version = 1\n# this machine's own\n")
     again = CliRunner().invoke(app, ["join", "you@192.168.1.20", "--name", "mac", "--yes"])
     assert again.exit_code == 0, again.output
     assert ("ssh", "you@192.168.1.20", "sh -lc 'llm-bonsai workstations add mac --renew'") in sent  # its own name
+    assert (tmp_path / "bonsai.toml").read_text() == "version = 1\n# this machine's own\n"  # never replaced
     declined = CliRunner().invoke(app, ["join", "you@192.168.1.20", "--name", "mac"], input="n\n")
     assert declined.exit_code == 1 and "Replace" in declined.output
 
