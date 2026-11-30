@@ -25,6 +25,18 @@ def missing_context(context: str, kubeconfig: Path | None) -> str:
     )
 
 
+def revoked(detail: str) -> LabError | None:
+    """A clear error when this workstation's certificate still says who it is, but grants nothing any more."""
+    if f'is forbidden: User "{WORKSTATION_USER_PREFIX}' not in detail:
+        return None
+    return LabError(
+        "this workstation's certificate no longer grants access to the lab: it was revoked with "
+        "`llm-bonsai workstations remove`. `llm-bonsai join you@<lab host>` restores it."
+    )
+
+
+# The user every workstation's certificate names, before its name (core/workstations.py).
+WORKSTATION_USER_PREFIX = "llm-bonsai:workstation:"
 # How kubectl and helm say they couldn't reach the API server at all.
 UNREACHABLE = ("Unable to connect to the server", "The connection to the server", "Kubernetes cluster unreachable")
 
@@ -56,7 +68,7 @@ class Kube:
         try:
             return run(*self.kubectl_argv(namespace), *args, stdin=stdin)
         except LabError as error:
-            raise self.lab_host_unreachable(str(error)) or error from error
+            raise self.lab_host_unreachable(str(error)) or revoked(str(error)) or error from error
 
     def api_server(self) -> str:
         """The Kubernetes API the lab's context points at, read from the kubeconfig: no request is made."""
@@ -151,7 +163,7 @@ class Kube:
         try:
             return run(*argv, capture=capture, stdin=stdin)
         except LabError as error:
-            raise self.lab_host_unreachable(str(error)) or error from error
+            raise self.lab_host_unreachable(str(error)) or revoked(str(error)) or error from error
 
     def upgrade_args(self, chart: Chart, set_values: Iterable[str] = (), values_on_stdin: bool = False) -> list[str]:
         """The `helm upgrade --install` arguments (after `helm --kube-context …`) for a chart.

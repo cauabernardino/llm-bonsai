@@ -2,6 +2,7 @@ import base64
 import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import pytest
 from cryptography import x509
@@ -10,7 +11,7 @@ from cryptography.x509.oid import NameOID
 from typer.testing import CliRunner
 
 from llm_bonsai.cli import app
-from llm_bonsai.clients.kube import Kube
+from llm_bonsai.clients.kube import Kube, revoked
 from llm_bonsai.config.access import Access
 from llm_bonsai.config.host_config import Publish
 from llm_bonsai.config.location import LabLocation
@@ -24,7 +25,6 @@ EXPIRES = datetime(2027, 11, 30, 12, tzinfo=UTC)
 def signed(request_pem: str) -> bytes:
     """What the cluster's CA would issue for a request: here, signed by a throwaway CA."""
     request = x509.load_pem_x509_csr(request_pem.encode())
-    ca_key = workstations.new_key()
     ca = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "minikubeCA")])
     certificate = (
         x509.CertificateBuilder()
@@ -34,15 +34,25 @@ def signed(request_pem: str) -> bytes:
         .serial_number(x509.random_serial_number())
         .not_valid_before(EXPIRES - timedelta(days=365))
         .not_valid_after(EXPIRES)
-        .sign(ca_key, hashes.SHA256())
+        .sign(workstations.new_key(), hashes.SHA256())
     )
     return certificate.public_bytes(serialization.Encoding.PEM)
 
 
-class FakeCluster:
-    """Answers `issue`'s kubectl calls, and records them with what they sent on stdin."""
+def binding_item(name: str, address: str, expires: str = EXPIRES.isoformat()) -> dict[str, Any]:
+    notes = {
+        "llm-bonsai/address": address,
+        "llm-bonsai/joined": "2026-11-30T12:00:00+00:00",
+        "llm-bonsai/expires": expires,
+    }
+    return {"metadata": {"name": f"llm-bonsai-workstation-{name}", "annotations": notes}}
 
-    def __init__(self) -> None:
+
+class FakeCluster:
+    """Answers `issue`'s and the list's kubectl calls, and records them with what they sent on stdin."""
+
+    def __init__(self, *bindings: dict[str, Any]) -> None:
+        self.bindings = list(bindings)
         self.calls: list[tuple[tuple[str, ...], str | None]] = []
         self.request_pem = ""
 
@@ -50,16 +60,21 @@ class FakeCluster:
         self.calls.append((cmd, stdin))
         if "get-contexts" in cmd:
             return "lab-ctx\n"
+        if "clusterrolebindings" in cmd:
+            return json.dumps({"items": self.bindings})
         if "apply" in cmd and stdin and "CertificateSigningRequest" in stdin:
             spec = json.loads(stdin)["items"][0]["spec"]
             self.request_pem = base64.b64decode(spec["request"]).decode()
         if "jsonpath={.status.certificate}" in cmd:
             return base64.b64encode(signed(self.request_pem)).decode()
-        if "view" in cmd:
-            return json.dumps({"clusters": [{"cluster": {"certificate-authority-data": "Q0E="}}]})
+        if "kube-root-ca.crt" in cmd:
+            return json.dumps({"data": {"ca.crt": "CLUSTER CA"}})
         return ""
 
-    def applied(self, kind: str) -> dict[str, object]:
+    def kubectl(self) -> list[tuple[str, ...]]:
+        return [cmd[cmd.index("lab-ctx") + 1 :] for cmd, _ in self.calls if "lab-ctx" in cmd]
+
+    def applied(self, kind: str) -> dict[str, Any]:
         return next(
             json.loads(stdin)["items"][0] for cmd, stdin in self.calls if "apply" in cmd and stdin and kind in stdin
         )
@@ -72,7 +87,7 @@ def lab_kube(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, cluster: FakeClust
 
 def test_names_are_checked_and_a_host_name_becomes_one(monkeypatch: pytest.MonkeyPatch) -> None:
     assert workstations.checked_name("mac-1") == "mac-1"
-    for wrong in ("Mac", "-mac", "mac_1", "a" * 41, ""):
+    for wrong in ("Mac", "-mac", "mac_1", "a" * 41, "", "mac;rm"):
         with pytest.raises(LabError, match="can't name a workstation"):
             workstations.checked_name(wrong)
     monkeypatch.setattr("llm_bonsai.core.workstations.socket.gethostname", lambda: "Caua's MacBook-Pro.local")
@@ -83,39 +98,48 @@ def test_issuing_signs_the_request_and_binds_only_that_user_to_cluster_admin(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     cluster = FakeCluster()
-    key = workstations.new_key()
-    issued = workstations.issue(
-        lab_kube(monkeypatch, tmp_path, cluster), NETWORK, "mac", workstations.signing_request(key, "mac"), "10.0.0.7"
-    )
-    kubectl = [cmd[cmd.index("lab-ctx") + 1 :] for cmd, _ in cluster.calls if "lab-ctx" in cmd]
-    assert kubectl[:3] == [
+    request = workstations.signing_request(workstations.new_key(), "mac")
+    issued = workstations.issue(lab_kube(monkeypatch, tmp_path, cluster), NETWORK, "mac", request, "10.0.0.7")
+    calls = cluster.kubectl()
+    approve = calls.index(("certificate", "approve", "llm-bonsai-workstation-mac"))
+    assert calls[approve - 2 : approve] == [
         ("delete", "csr", "llm-bonsai-workstation-mac", "--ignore-not-found"),  # one left from an earlier join
         ("apply", "-f", "-"),
-        ("certificate", "approve", "llm-bonsai-workstation-mac"),
     ]
-    request = cluster.applied("CertificateSigningRequest")
-    assert request["spec"] == {
-        "request": request["spec"]["request"],  # type: ignore[index]
+    spec = cluster.applied("CertificateSigningRequest")["spec"]
+    assert {key: value for key, value in spec.items() if key != "request"} == {
         "signerName": "kubernetes.io/kube-apiserver-client",
         "expirationSeconds": 365 * 24 * 3600,
         "usages": ["client auth"],
     }
     binding = cluster.applied("ClusterRoleBinding")
-    assert binding["roleRef"] == {
-        "apiGroup": "rbac.authorization.k8s.io",
-        "kind": "ClusterRole",
-        "name": "cluster-admin",
-    }
+    assert binding["roleRef"]["name"] == "cluster-admin"
     assert binding["subjects"] == [
         {"apiGroup": "rbac.authorization.k8s.io", "kind": "User", "name": "llm-bonsai:workstation:mac"}
     ]
-    notes = binding["metadata"]["annotations"]  # type: ignore[index]
+    notes = binding["metadata"]["annotations"]
     assert notes["llm-bonsai/address"] == "10.0.0.7" and notes["llm-bonsai/expires"] == EXPIRES.isoformat()
     assert issued.server == "https://bonsai.lan:16443" and issued.tls_server_name == "control-plane.minikube.internal"
-    assert issued.cluster_ca == "Q0E=" and issued.expires == EXPIRES.isoformat()
+    assert base64.b64decode(issued.cluster_ca) == b"CLUSTER CA" and issued.expires == EXPIRES.isoformat()
+    assert not any("--raw" in call for call in calls)  # the admin's own key is never read
 
 
-def test_a_request_for_another_user_or_a_group_is_refused(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def test_a_name_another_workstation_holds_is_refused_unless_it_renews(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    cluster = FakeCluster(binding_item("macbook-pro", "192.168.1.104"))
+    kube = lab_kube(monkeypatch, tmp_path, cluster)
+    request = workstations.signing_request(workstations.new_key(), "macbook-pro")
+    with pytest.raises(LabError, match=r"named macbook-pro already joined, from 192\.168\.1\.104: pick another"):
+        workstations.issue(kube, NETWORK, "macbook-pro", request, "192.168.1.110")
+    assert not any("approve" in call for call in cluster.kubectl())
+    renewed = workstations.issue(kube, NETWORK, "macbook-pro", request, "192.168.1.104", renew=True)
+    assert renewed.name == "macbook-pro"
+
+
+def test_a_request_for_another_user_a_group_or_nothing_is_refused(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     kube = lab_kube(monkeypatch, tmp_path, FakeCluster())
     key = workstations.new_key()
     with pytest.raises(LabError, match="must name the user llm-bonsai:workstation:mac"):
@@ -129,103 +153,138 @@ def test_a_request_for_another_user_or_a_group_is_refused(monkeypatch: pytest.Mo
     pem = x509.CertificateSigningRequestBuilder().subject_name(masters).sign(key, hashes.SHA256())
     with pytest.raises(LabError, match="and nothing else"):
         workstations.issue(kube, NETWORK, "mac", pem.public_bytes(serialization.Encoding.PEM).decode(), "?")
+    with pytest.raises(LabError, match="no certificate signing request on stdin"):
+        workstations.issue(kube, NETWORK, "mac", "", "?")
     with pytest.raises(LabError, match="publishes nothing"):
         workstations.issue(kube, Access(), "mac", workstations.signing_request(key, "mac"), "?")
 
 
-def test_the_kubeconfig_holds_the_key_made_on_this_machine() -> None:
-    key = workstations.new_key()
+def answer(request_pem: str) -> str:
+    """What `workstations add` prints on the lab host."""
     issued = workstations.Issued(
         name="mac",
-        context="llm-bonsai",
         server="https://bonsai.lan:16443",
         tls_server_name="control-plane.minikube.internal",
-        cluster_ca="Q0E=",
-        certificate="Q0VSVA==",
+        cluster_ca=base64.b64encode(b"CLUSTER CA").decode(),
+        certificate=base64.b64encode(signed(request_pem)).decode(),
         expires=EXPIRES.isoformat(),
     )
-    config = workstations.kubeconfig(issued, key)
-    assert config["contexts"] == [
-        {"name": "llm-bonsai", "context": {"cluster": "llm-bonsai", "user": "llm-bonsai-workstation-mac"}}
-    ]
-    user = config["users"][0]["user"]
-    loaded = serialization.load_pem_private_key(base64.b64decode(user["client-key-data"]), password=None)
-    assert loaded.public_key().public_numbers() == key.public_key().public_numbers()  # type: ignore[union-attr]
-    assert config["clusters"][0]["cluster"]["tls-server-name"] == "control-plane.minikube.internal"
+    return issued.model_dump_json() + "\n"
 
 
-def test_join_writes_a_private_kubeconfig_and_the_labs_ca(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    monkeypatch.setenv("LLM_BONSAI_HOME", str(tmp_path))
-    monkeypatch.setenv("LLM_BONSAI_CONTEXT", "llm-bonsai")
-    sent: list[tuple[tuple[str, ...], str | None]] = []
+def join_cluster(monkeypatch: pytest.MonkeyPatch, home: Path, lab_host_says: str = "") -> list[tuple[str, ...]]:
+    """A workstation whose lab context is `my-lab`, a lab host whose login shell prints `lab_host_says` first,
+    and a cluster whose ingress has a CA."""
+    monkeypatch.setenv("LLM_BONSAI_HOME", str(home))
+    monkeypatch.setenv("LLM_BONSAI_CONTEXT", "my-lab")
+    sent: list[tuple[str, ...]] = []
 
     def run(*cmd: str, stdin: str | None = None, **kwargs: object) -> str:
-        sent.append((cmd, stdin))
+        sent.append(cmd)
         if cmd[0] == "ssh":
             assert stdin is not None and "PRIVATE KEY" not in stdin  # only the request leaves this machine
-            certificate = base64.b64encode(signed(stdin)).decode()
-            return json.dumps(
-                {
-                    "name": "mac",
-                    "context": "llm-bonsai",
-                    "server": "https://bonsai.lan:16443",
-                    "tls_server_name": "control-plane.minikube.internal",
-                    "cluster_ca": "Q0E=",
-                    "certificate": certificate,
-                    "expires": EXPIRES.isoformat(),
-                }
-            )
+            return lab_host_says + answer(stdin)
         if "get-contexts" in cmd:
-            return "llm-bonsai\n"
+            # The workstation's kubeconfig, once written, has its context; kubectl's own has none (not a lab host).
+            return "my-lab\n" if "--kubeconfig" in cmd else "minikube\n"
+        if "jsonpath={.users[0].name}" in cmd:
+            return "llm-bonsai-workstation-mac"
         return json.dumps({"data": {"tls.crt": base64.b64encode(b"PAGES CA").decode()}})  # the ingress's CA Secret
 
     monkeypatch.setattr("llm_bonsai.commands.workstations.run", run)
     monkeypatch.setattr("llm_bonsai.clients.kube.run", run)
+    return sent
+
+
+def test_join_writes_a_private_kubeconfig_named_after_this_machines_context(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    sent = join_cluster(monkeypatch, tmp_path, lab_host_says="Welcome to homelab!\n")  # a chatty ~/.profile
     result = CliRunner().invoke(app, ["join", "you@192.168.1.20", "--name", "mac"], terminal_width=200)
     assert result.exit_code == 0, result.output
-    assert sent[0][0] == ("ssh", "you@192.168.1.20", "sh -lc 'llm-bonsai workstations add mac'")
+    assert ("ssh", "you@192.168.1.20", "sh -lc 'llm-bonsai workstations add mac'") in sent
     assert "joined as mac, through https://bonsai.lan:16443; the certificate expires 2027-11-30" in result.output
-    kubeconfig = tmp_path / "kubeconfig"
-    assert kubeconfig.stat().st_mode & 0o777 == 0o600
-    assert json.loads(kubeconfig.read_text())["users"][0]["name"] == "llm-bonsai-workstation-mac"
+    path = tmp_path / "kubeconfig"
+    assert path.stat().st_mode & 0o777 == 0o600
+    config = json.loads(path.read_text())
+    assert config["current-context"] == "my-lab" and config["contexts"][0]["context"]["cluster"] == "my-lab"
+    cluster, user = config["clusters"][0]["cluster"], config["users"][0]["user"]
+    assert cluster["tls-server-name"] == "control-plane.minikube.internal"
+    key = serialization.load_pem_private_key(base64.b64decode(user["client-key-data"]), password=None)
+    certificate = x509.load_pem_x509_certificate(base64.b64decode(user["client-certificate-data"]))
+    assert key.public_key() == certificate.public_key()  # the key made here, for the certificate signed there
     assert (tmp_path / "ca.crt").read_text() == "PAGES CA"
-    again = CliRunner().invoke(app, ["join", "you@192.168.1.20", "--name", "mac"], input="n\n")
-    assert again.exit_code == 1 and "Replace" in again.output  # asks before replacing a kubeconfig
+
+    again = CliRunner().invoke(app, ["join", "you@192.168.1.20", "--name", "mac", "--yes"])
+    assert again.exit_code == 0, again.output
+    assert ("ssh", "you@192.168.1.20", "sh -lc 'llm-bonsai workstations add mac --renew'") in sent  # its own name
+    declined = CliRunner().invoke(app, ["join", "you@192.168.1.20", "--name", "mac"], input="n\n")
+    assert declined.exit_code == 1 and "Replace" in declined.output
 
 
-def test_list_reads_the_bindings_and_remove_revokes_one(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    bindings = {
-        "items": [
-            {
-                "metadata": {
-                    "name": "llm-bonsai-workstation-mac",
-                    "annotations": {
-                        "llm-bonsai/address": "192.168.1.104",
-                        "llm-bonsai/joined": "2026-11-30T12:00:00+00:00",
-                        "llm-bonsai/expires": EXPIRES.isoformat(),
-                    },
-                }
-            }
-        ]
-    }
-    calls: list[tuple[str, ...]] = []
+def test_join_explains_what_the_lab_host_got_wrong(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    join_cluster(monkeypatch, tmp_path)
+
+    def missing(*cmd: str, **kwargs: object) -> str:
+        raise LabError(f"`{' '.join(cmd)}` exited with 127:\nsh: 1: llm-bonsai: not found")
+
+    def chatty(*cmd: str, **kwargs: object) -> str:
+        return "Last login: today\n"
+
+    monkeypatch.setattr("llm_bonsai.commands.workstations.run", missing)
+    result = CliRunner().invoke(app, ["join", "you@lab", "--name", "mac"])
+    assert "isn't on the PATH of a login shell on you@lab" in str(result.exception)
+    monkeypatch.setattr("llm_bonsai.commands.workstations.run", chatty)
+    result = CliRunner().invoke(app, ["join", "you@lab", "--name", "mac"])
+    assert isinstance(result.exception, LabError)
+    assert "answered something other than a certificate" in str(result.exception)
+    assert not (tmp_path / "kubeconfig").exists()
+
+
+def test_join_refuses_on_the_lab_host(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("LLM_BONSAI_HOME", str(tmp_path))
+    monkeypatch.setenv("LLM_BONSAI_CONTEXT", "llm-bonsai")
+
+    def minikube(*cmd: str, **kwargs: object) -> str:
+        return "llm-bonsai\n"  # kubectl's own config has the lab's context
+
+    monkeypatch.setattr("llm_bonsai.clients.kube.run", minikube)
+    result = CliRunner().invoke(app, ["join", "you@lab", "--name", "mac"])
+    assert isinstance(result.exception, LabError) and "this machine is the lab host" in str(result.exception)
+
+
+def test_list_marks_expired_certificates_and_remove_revokes(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    cluster = FakeCluster(
+        binding_item("mac", "192.168.1.104"), binding_item("old", "192.168.1.9", "2025-01-01T00:00:00+00:00")
+    )
+    kube = lab_kube(monkeypatch, tmp_path, cluster)
+    found = workstations.joined(kube)
+    assert [workstation.name for workstation in found] == ["mac", "old"]
+    now = datetime(2026, 12, 1, tzinfo=UTC)
+    assert [workstation.expired(now) for workstation in found] == [False, True]
+    selector = "app.kubernetes.io/part-of=llm-bonsai,app.kubernetes.io/component=workstation"
+    assert ("get", "clusterrolebindings", "-l", selector, "-o", "json") in cluster.kubectl()
+
+    deleted = {"llm-bonsai-workstation-mac"}
 
     def run(*cmd: str, **kwargs: object) -> str:
-        calls.append(cmd)
         if "get-contexts" in cmd:
             return "lab-ctx\n"
-        if "delete" in cmd:
-            return (
-                'clusterrolebinding.rbac.authorization.k8s.io "llm-bonsai-workstation-mac" deleted\n'
-                if ("llm-bonsai-workstation-mac" in cmd)
-                else ""
-            )
-        return json.dumps(bindings)
+        name = cmd[cmd.index("clusterrolebinding") + 1]
+        return f'clusterrolebinding.rbac.authorization.k8s.io "{name}" deleted\n' if name in deleted else ""
 
     monkeypatch.setattr("llm_bonsai.clients.kube.run", run)
-    kube = Kube(LabLocation(home=tmp_path, kube_context="lab-ctx"))
-    assert workstations.joined(kube) == [
-        workstations.Workstation("mac", "192.168.1.104", "2026-11-30T12:00:00+00:00", EXPIRES.isoformat())
-    ]
-    assert "app.kubernetes.io/part-of=llm-bonsai,app.kubernetes.io/component=workstation" in calls[-1]
     assert workstations.remove(kube, "mac") and not workstations.remove(kube, "gone")
+    with pytest.raises(LabError, match="can't name a workstation"):
+        workstations.remove(kube, "../all")
+
+
+def test_this_workstation_is_none_on_the_lab_host(tmp_path: Path) -> None:
+    assert workstations.this_workstation(Kube(LabLocation(home=tmp_path, kube_context="lab-ctx"))) is None
+
+
+def test_a_revoked_workstation_is_told_so_and_how_to_come_back() -> None:
+    forbidden = 'Error from server (Forbidden): nodes is forbidden: User "llm-bonsai:workstation:mac" cannot list'
+    error = revoked(forbidden)
+    assert error is not None and "revoked with `llm-bonsai workstations remove`" in str(error)
+    assert revoked('nodes is forbidden: User "someone-else" cannot list') is None

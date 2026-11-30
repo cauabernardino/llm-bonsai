@@ -3,7 +3,9 @@
 `join`, on the workstation, makes a private key that never leaves it and sends only a certificate signing
 request, over SSH, to `workstations add` on the lab host. That submits it to the cluster's
 CertificateSigningRequest API, approves it, and binds the certificate's user to cluster-admin. Deleting the
-binding revokes the workstation, and the certificate expires after a year: `join` again renews it.
+binding revokes the workstation, and the certificate expires after a year. `join` again issues a new one; the
+old one stays valid until it expires, since both name the same user, so only `workstations remove` cuts off a
+lost machine.
 """
 
 import base64
@@ -20,16 +22,15 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 from pydantic import BaseModel, ConfigDict
 
-from llm_bonsai.catalog import PART_OF, PART_OF_LABEL
+from llm_bonsai.catalog import COMPONENT_LABEL, PART_OF, PART_OF_LABEL
+from llm_bonsai.clients.kube import WORKSTATION_USER_PREFIX as USER_PREFIX
 from llm_bonsai.clients.kube import Kube
 from llm_bonsai.config.access import Access
 from llm_bonsai.errors import LabError
 
 # What minikube's API server certificate names: the published port is reached by the lab's domain instead.
 TLS_SERVER_NAME = "control-plane.minikube.internal"
-USER_PREFIX = "llm-bonsai:workstation:"  # the certificate's common name: Kubernetes' user
 OBJECT_PREFIX = "llm-bonsai-workstation-"  # the CertificateSigningRequest and the ClusterRoleBinding
-COMPONENT_LABEL = "app.kubernetes.io/component"
 LABELS = {PART_OF_LABEL: PART_OF, COMPONENT_LABEL: "workstation"}
 ADDRESS, JOINED, EXPIRES = "llm-bonsai/address", "llm-bonsai/joined", "llm-bonsai/expires"
 VALID_SECONDS = 365 * 24 * 3600
@@ -65,10 +66,9 @@ def signing_request(key: ec.EllipticCurvePrivateKey, name: str) -> str:
 class Issued(BaseModel):
     """What `workstations add` prints for `join`: everything a kubeconfig needs but the private key."""
 
-    model_config = ConfigDict(frozen=True, extra="forbid")
+    model_config = ConfigDict(frozen=True, extra="ignore")  # a newer lab host may say more
 
     name: str
-    context: str
     server: str
     tls_server_name: str
     cluster_ca: str  # base64 PEM, as kubeconfig's certificate-authority-data
@@ -76,7 +76,8 @@ class Issued(BaseModel):
     expires: str  # ISO 8601, UTC
 
 
-def kubeconfig(issued: Issued, key: ec.EllipticCurvePrivateKey) -> dict[str, Any]:
+def kubeconfig(issued: Issued, key: ec.EllipticCurvePrivateKey, context: str) -> dict[str, Any]:
+    """Named after this machine's kube context for the lab, which may not be the lab host's."""
     key_pem = key.private_bytes(
         serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
     )
@@ -86,7 +87,7 @@ def kubeconfig(issued: Issued, key: ec.EllipticCurvePrivateKey) -> dict[str, Any
         "kind": "Config",
         "clusters": [
             {
-                "name": issued.context,
+                "name": context,
                 "cluster": {
                     "server": issued.server,
                     "tls-server-name": issued.tls_server_name,
@@ -103,35 +104,45 @@ def kubeconfig(issued: Issued, key: ec.EllipticCurvePrivateKey) -> dict[str, Any
                 },
             }
         ],
-        "contexts": [{"name": issued.context, "context": {"cluster": issued.context, "user": user}}],
-        "current-context": issued.context,
+        "contexts": [{"name": context, "context": {"cluster": context, "user": user}}],
+        "current-context": context,
     }
 
 
 # On the lab host, or any machine with the lab's admin rights.
 
 
-def issue(kube: Kube, access: Access, name: str, request_pem: str, address: str) -> Issued:
-    """Sign the workstation's request with the cluster's CA, and bind its user to cluster-admin."""
+def issue(kube: Kube, access: Access, name: str, request_pem: str, address: str, renew: bool = False) -> Issued:
+    """Sign the workstation's request with the cluster's CA, and bind its user to cluster-admin. A name another
+    workstation already holds is refused unless `renew`: two machines would share one identity."""
     if not access.network:
         raise LabError(
             "the lab host publishes nothing to the network, so no other machine can reach its Kubernetes API: "
             "add [publish] to its host.toml first (docs/install.md#a-lab-host-and-a-workstation)"
         )
-    requested = x509.load_pem_x509_csr(request_pem.encode())
+    try:
+        requested = x509.load_pem_x509_csr(request_pem.encode())
+    except ValueError:
+        raise LabError("no certificate signing request on stdin: `llm-bonsai join` sends one") from None
     common_names = requested.subject.get_attributes_for_oid(NameOID.COMMON_NAME)
     if [attribute.value for attribute in common_names] != [USER_PREFIX + name] or len(requested.subject) != 1:
         raise LabError(f"the signing request must name the user {USER_PREFIX}{name}, and nothing else")
+    holder = next((workstation for workstation in joined(kube) if workstation.name == name), None)
+    if holder is not None and not renew:
+        raise LabError(
+            f"a workstation named {name} already joined, from {holder.address}: pick another with `--name`, "
+            "or revoke it first with `llm-bonsai workstations remove`"
+        )
     certificate = signed_certificate(kube, OBJECT_PREFIX + name, request_pem)
     expires = x509.load_pem_x509_certificate(certificate).not_valid_after_utc
     kube.apply_objects([binding(name, address, expires)])
-    view = kube.kubectl_json("config", "view", "--minify", "--flatten", "--raw")
+    # Every namespace has the cluster's CA in this ConfigMap: no admin key needs reading to get it.
+    cluster_ca = (kube.configmap_data("kube-public", "kube-root-ca.crt") or {}).get("ca.crt", "")
     return Issued(
         name=name,
-        context=kube.location.kube_context,
         server=access.kubernetes_url,
         tls_server_name=TLS_SERVER_NAME,
-        cluster_ca=view["clusters"][0]["cluster"]["certificate-authority-data"],
+        cluster_ca=base64.b64encode(cluster_ca.encode()).decode(),
         certificate=base64.b64encode(certificate).decode(),
         expires=expires.isoformat(),
     )
@@ -186,7 +197,13 @@ class Workstation:
     name: str
     address: str
     joined: str
-    expires: str
+    expires: str  # ISO 8601, or "?" for a binding without the annotation
+
+    def expired(self, now: datetime) -> bool:
+        try:
+            return datetime.fromisoformat(self.expires) <= now
+        except ValueError:
+            return False
 
 
 def joined(kube: Kube) -> list[Workstation]:

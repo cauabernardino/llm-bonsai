@@ -1,15 +1,20 @@
 """`llm-bonsai join` and `llm-bonsai workstations`: the machines that drive the lab, each with its own identity."""
 
+import contextlib
 import json
 import os
 import shlex
 import sys
+from datetime import UTC, datetime
 from typing import Annotated
 
 import typer
+from pydantic import ValidationError
+from rich.text import Text
 
 from llm_bonsai import report
 from llm_bonsai.catalog import INGRESS_NAMESPACE
+from llm_bonsai.clients.lab import Lab
 from llm_bonsai.clients.shell import run
 from llm_bonsai.commands.context import lab_of, on_lab_host
 from llm_bonsai.config.location import KUBECONFIG
@@ -38,21 +43,25 @@ def join(
 
     Over SSH, the lab host signs a request whose private key never leaves this machine, and binds it to the
     lab's admin rights. This writes the kubeconfig, and the lab's CA if it has one, into the lab home.
-    Joining again renews the certificate, which lasts a year; `workstations remove` revokes it.
+    The certificate lasts a year: joining again issues a new one. `workstations remove` revokes it.
     """
     lab = lab_of(ctx)
     name = workstations.checked_name(name or workstations.default_name())
+    if lab.location.on_lab_host and runs_the_lab(lab):
+        raise LabError("this machine is the lab host: it drives the lab already, without joining")
     path = lab.location.home / KUBECONFIG
-    if path.exists() and not yes:
-        typer.confirm(f"Replace {path} with this workstation's own?", abort=True)
+    renew = False
+    if path.exists():
+        with contextlib.suppress(LabError):  # a kubeconfig that no longer works is replaced all the same
+            renew = workstations.this_workstation(lab.kube) == name
+        if not yes:
+            typer.confirm(f"Replace {path}?", abort=True)
     key = workstations.new_key()
-    remote = f"llm-bonsai workstations add {name}"  # a login shell: ~/.local/bin, where uv puts tools, is on PATH
-    answer = run("ssh", lab_host, f"sh -lc {shlex.quote(remote)}", stdin=workstations.signing_request(key, name))
-    issued = workstations.Issued.model_validate_json(answer)
+    issued = ask_lab_host(lab_host, name, workstations.signing_request(key, name), renew)
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     path.touch(mode=0o600)
     path.chmod(0o600)  # it holds this workstation's private key
-    path.write_text(json.dumps(workstations.kubeconfig(issued, key), indent=2))
+    path.write_text(json.dumps(workstations.kubeconfig(issued, key, lab.location.kube_context), indent=2))
     report.line(
         ("✓ joined ", "bold green"),
         f"as {name}, through {issued.server}; the certificate expires {issued.expires[:10]}",
@@ -66,10 +75,43 @@ def join(
         report.note("Next: `llm-bonsai setup all`, which sets the lab up from here and saves its CA.")
 
 
+def runs_the_lab(lab: Lab) -> bool:
+    """Whether kubectl's own config on this machine has the lab's context: the lab host's minikube does."""
+    try:
+        lab.kube.require_context()
+    except LabError:
+        return False
+    return True
+
+
+def ask_lab_host(lab_host: str, name: str, request_pem: str, renew: bool) -> workstations.Issued:
+    """Run `workstations add` on the lab host over SSH, in a login shell: uv puts tools in ~/.local/bin, which
+    a login shell's profile puts on PATH."""
+    remote = f"llm-bonsai workstations add {name}" + (" --renew" if renew else "")  # the name is checked: safe
+    try:
+        answer = run("ssh", lab_host, f"sh -lc {shlex.quote(remote)}", stdin=request_pem)
+    except LabError as error:
+        if "exited with 127" in str(error):
+            raise LabError(
+                f"llm-bonsai isn't on the PATH of a login shell on {lab_host}: install it there with "
+                f"`uv tool install` (into ~/.local/bin), and check `ssh {lab_host} sh -lc 'command -v llm-bonsai'`"
+            ) from None
+        raise
+    # A login shell's profile may print lines of its own before the answer, which is always the last.
+    lines = [line for line in answer.splitlines() if line.strip()]
+    try:
+        return workstations.Issued.model_validate_json(lines[-1] if lines else "")
+    except ValidationError:
+        raise LabError(
+            f"`{remote}` on {lab_host} answered something other than a certificate: {answer[-300:]!r}"
+        ) from None
+
+
 @app.command("add", hidden=True)
 def add(
     ctx: typer.Context,
     name: Annotated[str, typer.Argument(help="The workstation's name.")],
+    renew: Annotated[bool, typer.Option("--renew", help="The workstation holding the name asks again.")] = False,
 ) -> None:
     """Sign a workstation's certificate request, read on stdin, and print what `join` needs as JSON.
 
@@ -78,7 +120,7 @@ def add(
     lab = lab_of(ctx)
     request_pem = sys.stdin.read()
     address = os.environ.get("SSH_CLIENT", "").split(" ")[0] or "unknown"
-    issued = workstations.issue(lab.kube, lab.access, workstations.checked_name(name), request_pem, address)
+    issued = workstations.issue(lab.kube, lab.access, workstations.checked_name(name), request_pem, address, renew)
     sys.stdout.write(issued.model_dump_json() + "\n")  # stdout carries only this: `join` parses it
 
 
@@ -91,10 +133,14 @@ def list_command(ctx: typer.Context) -> None:
         report.note("No workstation has joined yet: `llm-bonsai join you@<lab host>` on one.")
         return
     this = workstations.this_workstation(lab.kube)
+    now = datetime.now(UTC)
     table = report.table("workstation", "address", "joined", "expires")
     for workstation in found:
         label = f"{workstation.name} (this machine)" if workstation.name == this else workstation.name
-        table.add_row(label, workstation.address, workstation.joined[:10], workstation.expires[:10])
+        expires: str | Text = workstation.expires[:10]
+        if workstation.expired(now):
+            expires = Text(f"{workstation.expires[:10]}, expired: `join` again", style="yellow")
+        table.add_row(label, workstation.address, workstation.joined[:10], expires)
     report.show(table)
 
 
@@ -106,6 +152,7 @@ def remove(
 ) -> None:
     """Revoke a workstation: its certificate no longer grants anything. `join` from it again to restore it."""
     lab = lab_of(ctx)
+    name = workstations.checked_name(name)
     if not yes:
         itself = (
             " This is the workstation you're on: you'll lose access from here."
