@@ -29,8 +29,12 @@ flowchart LR
 
 You need:
 
-- macOS or Linux, on arm64 or amd64, with **about 21 GiB of memory**: Docker's share below plus 4 GiB for everything else (a 24 GB machine works);
-- Docker, usable without `sudo`, with 6 CPUs and **at least 16.5 GiB of memory in Docker Desktop** (Settings → Resources → Memory ≥ 17 GB), or **15 GiB on native Linux** (a 16 GB machine);
+- macOS or Linux, on arm64 or amd64, with enough memory:
+  - **macOS:** about 21 GiB, Docker Desktop's share below plus 4 GiB for everything else (a 24 GB Mac works);
+  - **native Linux:** a 16 GB machine run without a desktop, where Docker shares the machine's RAM;
+- Docker, usable without `sudo`, with 6 CPUs and memory:
+  - **Docker Desktop:** at least 16.5 GiB (Settings → Resources → Memory ≥ 17 GB);
+  - **native Linux:** 15 GiB visible to Docker (`free -g`), 14 at the least;
 - 40 GiB of free disk where Docker keeps its data;
 - `kubectl` ≥ 1.36, `helm` ≥ 3.8, `minikube` ≥ 1.39, and [`uv`](https://docs.astral.sh/uv/) to install the CLI.
 

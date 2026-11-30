@@ -42,14 +42,20 @@ def test_host_headroom_is_what_docker_desktops_vm_leaves() -> None:
     assert by_name(checks(replace(MAC, ram_gib=18.0)))["RAM left for the host"].status is Status.WARN
 
 
-def test_a_16_gb_linux_machine_runs_the_lab() -> None:
-    # A 16 GB notebook shows ~15.4 GiB. The cluster's 14 GiB is a cap, not a reservation: minikube only
-    # needs it to fit with 1 GiB to spare, and the lab peaks around 9.5 GiB, so nothing is left to warn about.
-    native = by_name(checks(replace(LINUX, ram_gib=15.4, docker=replace(LINUX_DOCKER, memory_gib=15.4))))
-    assert native["Memory for Docker"].status is Status.OK
-    assert "RAM left for the host" not in native
-    small = by_name(checks(replace(LINUX, ram_gib=14.9, docker=replace(LINUX_DOCKER, memory_gib=14.9))))
-    assert small["Memory for Docker"].status is Status.FAIL and small["Memory for Docker"].needed == "≥ 15 GiB"
+def test_native_linux_needs_the_cluster_plus_a_gib_to_spare() -> None:
+    def memory(gib: float, wsl: bool = False) -> Check:
+        machine = replace(LINUX, ram_gib=gib, wsl=wsl, docker=replace(LINUX_DOCKER, memory_gib=gib))
+        found = by_name(checks(machine))
+        assert "RAM left for the host" not in found  # the machine's RAM is Docker's: nothing more to judge
+        return found["Memory for Docker"]
+
+    assert memory(15.4).status is Status.OK  # a 16 GB notebook
+    assert memory(14.5).status is Status.WARN  # minikube warns, but starts
+    refused = memory(13.9)
+    assert refused.status is Status.FAIL and refused.needed == "≥ 14 GiB" and "more RAM" in (refused.fix or "")
+    # Docker Engine inside a WSL2 distro: the distro's VM is the machine Docker sees.
+    assert memory(15.4, wsl=True).status is Status.OK
+    assert ".wslconfig" in (memory(13.0, wsl=True).fix or "")
 
 
 def test_wsl_skips_the_headroom_check_and_points_at_wslconfig() -> None:
@@ -71,7 +77,7 @@ def test_too_little_docker_memory_fails_with_a_fix_for_that_setup() -> None:
     in_vm = by_name(checks(replace(MAC, docker=replace(MAC_DOCKER, memory_gib=14.6))))
     assert in_vm["Memory for Docker"].status is Status.FAIL
     assert "Docker Desktop" in (in_vm["Memory for Docker"].fix or "")
-    native = by_name(checks(replace(LINUX, docker=replace(LINUX_DOCKER, memory_gib=14.5))))
+    native = by_name(checks(replace(LINUX, docker=replace(LINUX_DOCKER, memory_gib=13.5))))
     assert "more RAM" in (native["Memory for Docker"].fix or "")
 
 

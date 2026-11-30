@@ -187,7 +187,7 @@ llm-bonsai status && llm-bonsai probe smoke
 sudo apt install cockpit     # then open https://<lab host>:9090 and log in with your Linux user
 ```
 
-- It uses about 50 MB, and only while open: systemd starts it when you connect.
+- **What it costs.** Cockpit itself runs only while a page is open: systemd starts it when you connect, and it took ~80 MB on the test notebook. Debian's `cockpit` package also installs its recommended modules for disks, network and updates, and their daemons run all the time: udisks2 and NetworkManager took ~35 MB together. NetworkManager leaves the interfaces in `/etc/network/interfaces` alone and shows them as "unmanaged".
 - It has its own login and its own self-signed certificate.
 - It listens on port 9090, Prometheus's default port for `ui`. That doesn't matter with network exposure, where `ui` forwards nothing. With local exposure on the same machine, move one of them: `[access.ports] prometheus = 9091`.
 

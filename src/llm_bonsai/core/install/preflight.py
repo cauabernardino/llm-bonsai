@@ -24,11 +24,11 @@ from llm_bonsai.core.install.infra import CLUSTER_CPUS, CLUSTER_DISK_GB, CLUSTER
 GIB = 1024**3
 SUPPORTED_SYSTEMS = {"Darwin": "macOS", "Linux": "Linux"}
 SUPPORTED_ARCHS = {"arm64": "arm64", "aarch64": "arm64", "x86_64": "amd64", "amd64": "amd64"}
-# Docker Desktop's VM holds the cluster's limit and Docker itself, with room for unpacking images.
+# Docker needs room for its own processes and image unpacking on top of the cluster's limit.
 MIN_DOCKER_MEMORY_GIB = CLUSTER_MEMORY_GIB + 2.5
-# Native Docker shares the machine's RAM. The cluster's limit is a cap, not a reservation (the lab peaks
-# around 9.5 GiB, docs/memory.md), and minikube refuses one bigger than the machine and warns when it leaves
-# under 1 GiB for the system: so a 16 GB machine, which shows ~15.4 GiB, is enough.
+# Native Docker shares the machine's RAM, and the cluster's limit is a cap, not a reservation (the lab peaks
+# around 9.5 GiB, docs/memory.md). minikube refuses a limit bigger than the machine, and only warns when it
+# leaves under 1 GiB for the system, so preflight does the same.
 MIN_NATIVE_MEMORY_GIB = CLUSTER_MEMORY_GIB + 1
 # Docker Desktop's memory setting in GB shows up as a bit less MemTotal: 17 GB reads as ~16.6 GiB.
 DOCKER_DESKTOP_MEMORY_GB = 17
@@ -263,12 +263,24 @@ def resources_fix(host: Host, docker: Docker, memory: bool) -> str:
     return f"use a machine with more {'RAM' if memory else 'CPUs'}"
 
 
+def memory_check(host: Host, docker: Docker) -> Check:
+    found, fix = f"{docker.memory_gib:.1f} GiB", resources_fix(host, docker, memory=True)
+    if docker.in_vm:
+        return requirement("Memory for Docker", found, f"≥ {MIN_DOCKER_MEMORY_GIB:g} GiB",
+                           docker.memory_gib >= MIN_DOCKER_MEMORY_GIB, fix)  # fmt: skip
+    if docker.memory_gib < CLUSTER_MEMORY_GIB:  # minikube refuses to start the cluster
+        return requirement("Memory for Docker", found, f"≥ {CLUSTER_MEMORY_GIB} GiB", False, fix)
+    return requirement(
+        "Memory for Docker", found, f"≥ {MIN_NATIVE_MEMORY_GIB:g} GiB",
+        docker.memory_gib >= MIN_NATIVE_MEMORY_GIB,
+        "minikube warns that under 1 GiB is left for the system; run this machine without a desktop", soft=True,
+    )  # fmt: skip
+
+
 def docker_checks(host: Host, docker: Docker) -> list[Check]:
-    need_memory = MIN_DOCKER_MEMORY_GIB if docker.in_vm else MIN_NATIVE_MEMORY_GIB
     results = [
         requirement("Docker", docker.version, "running", True),
-        requirement("Memory for Docker", f"{docker.memory_gib:.1f} GiB", f"≥ {need_memory:g} GiB",
-                    docker.memory_gib >= need_memory, resources_fix(host, docker, memory=True)),
+        memory_check(host, docker),
         requirement("CPUs for Docker", str(docker.cpus), f"≥ {CLUSTER_CPUS}", docker.cpus >= CLUSTER_CPUS,
                     resources_fix(host, docker, memory=False)),
     ]  # fmt: skip
