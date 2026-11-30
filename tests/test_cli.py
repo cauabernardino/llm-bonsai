@@ -149,6 +149,13 @@ def test_ui_reads_the_url_langfuse_was_installed_for() -> None:
     assert pages.nextauth_url('{"langfuse": {"nextauth": {"url": 3000}}}') is None
 
 
+def test_config_init_creates_the_lab_home(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    home = tmp_path / "config" / "llm-bonsai"  # not there yet, like ~/.config/llm-bonsai on a new machine
+    monkeypatch.setenv("LLM_BONSAI_HOME", str(home))
+    assert CliRunner().invoke(app, ["config", "init"]).exit_code == 0
+    assert (home / "bonsai.toml").is_file() and home.stat().st_mode & 0o777 == 0o700
+
+
 def test_config_init_writes_the_starter_once(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("LLM_BONSAI_HOME", str(tmp_path))
     assert CliRunner().invoke(app, ["config", "init"]).exit_code == 0

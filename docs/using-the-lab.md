@@ -31,7 +31,7 @@ Replies stream token by token. The gateway and the model are stateless, so the C
 With `llm-bonsai ui` running in another terminal:
 
 ```bash
-set -a; . ~/.config/llm-bonsai/.env; set +a   # load the keys (./.env in a checkout); sourcing strips their quotes
+set -a; . ~/.config/llm-bonsai/.env; set +a   # load the keys from the lab home; sourcing strips their quotes
 
 curl localhost:4000/v1/chat/completions \
   -H "Authorization: Bearer $LITELLM_KEY_SUPPORT_BOT" -H 'Content-Type: application/json' \

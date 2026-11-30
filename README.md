@@ -113,7 +113,7 @@ Every command takes `--help`, and `llm-bonsai -v <command>` echoes each `kubectl
 
 ## Where to look
 
-`llm-bonsai ui` opens the web pages until Ctrl-C, on these default URLs (`llm-bonsai config show` has yours). With [network exposure](docs/configuration.md#network-access), an ingress serves them over HTTPS to other machines instead, and `ui` lists where. The passwords are in `.env` in the [lab home](docs/configuration.md#lab-home): `~/.config/llm-bonsai/.env` for the installed CLI.
+`llm-bonsai ui` opens the web pages until Ctrl-C, on these default URLs (`llm-bonsai config show` has yours). With [network exposure](docs/configuration.md#network-access), an ingress serves them over HTTPS to other machines instead, and `ui` lists where. The passwords are in `.env` in the [lab home](docs/configuration.md#lab-home), `~/.config/llm-bonsai/.env`.
 
 | Page | URL | Log in with |
 |---|---|---|
