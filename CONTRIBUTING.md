@@ -57,8 +57,10 @@ src/llm_bonsai/           the package behind the `llm-bonsai` command
   clients/                shell, Kube (pinned kubectl/helm), port-forward tunnels, Gateway, Langfuse, and
                           Lab: the clients one command uses, closed (with its port-forwards) when it ends
   core/                   the domains, free of the CLI: chat, status, usage, teams, pages, ollama, assistant,
-                          remote (where the lab runs), workstations (`join`: certificates of their own)
-    install/              host checks, cluster, secrets, Helm releases, the ingress, the Prometheus scrape key
+                          remote (where the lab runs), workstations (`join`: certificates of their own),
+                          apply (which steps a lab config change needs)
+    install/              host checks, cluster, secrets, Helm releases, the ingress, the Prometheus scrape key,
+                          applied (what each step last applied, recorded in the cluster)
     evals/                eval suites: the file schema, scorers, runs; `probe eval` is a built-in suite
     probes/               one module per probe
   commands/               the CLI layer: one module per command or group

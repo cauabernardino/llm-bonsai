@@ -117,9 +117,30 @@ class Kube:
             self.apply_objects([secret(name, namespace, created)])
             return
         data = {key: None if value is None else encoded({key: value})[key] for key, value in changes.items()}
+        self._merge_patch("secret", name, namespace, data)
+
+    def patch_configmap(self, namespace: str, name: str, changes: Mapping[str, str | None]) -> None:
+        """Set keys of a ConfigMap, or remove them (None), creating it if needed. Only the change is sent, and a
+        first write that finds another machine's just created merges into it rather than replacing it."""
+        try:
+            self._merge_patch("configmap", name, namespace, changes)
+            return
+        except LabError as error:
+            if "NotFound" not in str(error):
+                raise
+        data = {key: value for key, value in changes.items() if value is not None}
+        created = {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": name, "namespace": namespace}}
+        try:
+            self.kubectl("create", "-f", "-", stdin=json.dumps({**created, "data": data}))
+        except LabError as error:
+            if "AlreadyExists" not in str(error):
+                raise
+            self._merge_patch("configmap", name, namespace, changes)
+
+    def _merge_patch(self, kind: str, name: str, namespace: str, data: Mapping[str, str | None]) -> None:
         patch = json.dumps({"data": data})
         self.kubectl(
-            "patch", "secret", name, "--type", "merge", "--patch-file", "/dev/stdin", namespace=namespace, stdin=patch
+            "patch", kind, name, "--type", "merge", "--patch-file", "/dev/stdin", namespace=namespace, stdin=patch
         )
 
     def kubectl_json(self, *args: str, namespace: str | None = None) -> Any:

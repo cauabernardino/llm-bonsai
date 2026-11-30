@@ -14,7 +14,8 @@ from llm_bonsai.clients.lab import Lab
 from llm_bonsai.commands.context import lab_of
 from llm_bonsai.config import host_config, lab_config
 from llm_bonsai.config.access import Access
-from llm_bonsai.config.host_config import HostSettings
+from llm_bonsai.config.host_config import HostSettings, Publish
+from llm_bonsai.core import apply
 from llm_bonsai.core.ollama import undeclared_downloads
 from llm_bonsai.core.pages import domain_warning
 from llm_bonsai.core.remote import describe_lab_host
@@ -95,10 +96,24 @@ def show(
             f"Ollama also has {', '.join(undeclared)} on disk, from model groups no longer declared. "
             "They stay until `llm-bonsai teardown`."
         )
-    if facts is not None and facts.publish is not None:
-        warning = domain_warning(Access(config.ports, facts.publish))
+    if facts is not None:
+        access = Access(config.ports, facts.publish)
+        show_drift(lab, facts.publish)
+        warning = domain_warning(access)
         if warning:
             report.line(("warning: ", "bold yellow"), warning)
+
+
+def show_drift(lab: Lab, publish: Publish | None) -> None:
+    """Which setup steps haven't applied the lab config as it is now: what `apply` would run."""
+    changes = apply.changes(lab.kube, lab.config, publish)
+    if changes is None:
+        return
+    if not changes:
+        report.line(("Applied ", "bold"), "the lab runs this lab config")
+        return
+    steps = ", ".join(change.step for change in changes)
+    report.line(("Not applied ", "bold yellow"), f"to {steps} yet: `llm-bonsai apply` runs what changed")
 
 
 def show_host(lab: Lab) -> HostSettings | None:

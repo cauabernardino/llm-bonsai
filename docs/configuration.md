@@ -35,10 +35,19 @@ Write a commented starter with every default, then edit it:
 
 ```bash
 llm-bonsai config init    # writes bonsai.toml in the lab home; never overwrites one
-llm-bonsai config show    # each setting, whether the file sets it, and which step applies a change
+llm-bonsai config show    # each setting, whether the file sets it, which step applies it, and what isn't applied yet
+llm-bonsai apply          # reruns only the steps whose part of the file changed; --dry-run says which
 ```
 
 The file starts with `version = 1`, its schema version. Then come its tables, each optional.
+
+**Applying a change.** Each setup step that follows the lab config (`ollama`, `langfuse`, `litellm`, `ingress`, `teams`) records what it applied in the cluster, in the ConfigMap `kube-system/llm-bonsai-applied`, whichever machine ran it. `apply` compares that with the file, and with the domain the lab host publishes, and reruns only the steps that differ, in `setup all`'s order. A new memory limit reruns `ollama`; new model groups rerun `ollama` and `litellm`, and `teams` too when the default chat group changes, since the probe teams follow it; a new domain on the lab host reruns `langfuse` and `ingress`.
+
+- **A lab set up before this** has no record yet: its first `apply` runs all five steps once.
+- **`setup litellm --set …`** overrides the lab config, so it drops the gateway's record: the next `apply` puts the gateway back.
+- **A new llm-bonsai counts too.** Each Helm step records its chart's version and its values file, so after an upgrade `apply` reruns the steps whose charts or values moved.
+- **Teams beyond the file keep `teams` pending.** `apply` doesn't delete teams; while the gateway has one the file no longer declares, `teams` stays not applied, and `setup teams --prune` removes it.
+- **`teardown` drops the whole record.** `apply` sets up nothing: `setup all` installs a lab, and repairs one.
 
 ### Ports
 

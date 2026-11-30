@@ -1,5 +1,5 @@
 ---
-status: accepted (2026-11-30); the split of host.toml from bonsai.toml shipped first, then credentials in the cluster and workstation identities; `apply` follows
+status: accepted (2026-11-30); shipped in order: the split of host.toml from bonsai.toml, credentials in the cluster, workstation identities, and `apply`
 ---
 
 # Lab host and workstation: each fact has one owner
@@ -28,5 +28,5 @@ Everything except creating the cluster already works over the Kubernetes API: ev
 **To follow, under this decision:**
 
 - **Workstations join with an identity of their own.** `join` issues each workstation a client certificate through the CertificateSigningRequest API, bound to cluster-admin by a ClusterRoleBinding. Deleting the binding revokes it, and the certificate expires. This replaces copying minikube's `system:masters` certificate with `config export`, which can't be revoked. The workstation makes its private key and sends only a signing request, over SSH: the lab host already trusts SSH, so the first contact needs nothing new, and no key ever travels. The certificate lasts a year (`join` again renews it), and the binding records the workstation's address and dates for `workstations list`.
-- **`apply` reconciles.** It compares `bonsai.toml` with the config last applied, kept in the cluster, and runs only the steps the change needs. `config show` shows the drift.
+- **`apply` reconciles.** It compares `bonsai.toml` with the config last applied, kept in the cluster, and runs only the steps the change needs. `config show` shows the drift. Each step records the inputs it applied, under its own name, rather than one copy of the whole file: running `setup teams` by hand keeps the record true, and a domain the lab host changed shows up as `langfuse` and `ingress` needing a rerun.
 - **Credentials live in the cluster.** They move to one Secret, so the workstation keeps only its kubeconfig and no `.env`. A second workstation needs nothing more. The cluster becomes what to back up (`credentials backup`). They live in `kube-system` with the lab host's facts: `teardown` keeps them, so a rebuilt lab keeps its passwords and keys, and `teardown --cluster` deletes them.

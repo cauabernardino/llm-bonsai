@@ -24,6 +24,10 @@ _Avoid_: machine config, cluster config
 The directory holding a machine's files for a lab: its lab config, eval suites, host config on the lab host, and kubeconfig on a workstation.
 _Avoid_: config dir, workspace
 
+**Apply**:
+Rerunning only the setup steps whose part of the lab config changed since they last ran (`llm-bonsai apply`). Each step records what it applied in the cluster.
+_Avoid_: sync, deploy, reconcile (in output)
+
 **Credentials**:
 The lab's passwords and keys: one Secret in the cluster, `kube-system/llm-bonsai-credentials`, shared by every machine that drives the lab. `credentials backup` copies them to a file.
 _Avoid_: secrets (those are Kubernetes'), .env

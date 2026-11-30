@@ -31,6 +31,7 @@ def subcommands(*path: str) -> set[str]:
 def test_command_tree() -> None:
     assert subcommands() == {
         "setup",
+        "apply",
         "status",
         "usage",
         "probe",

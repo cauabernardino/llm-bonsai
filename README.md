@@ -62,7 +62,7 @@ PASS  failed call traced in Langfuse (4.2s): ERROR generation: litellm.APIConnec
 all smoke checks passed
 ```
 
-Every step is safe to re-run, and each runs on its own (`llm-bonsai setup --help`). When you're done, `llm-bonsai teardown` removes the lab and its data but keeps the cluster, and `teardown --cluster` deletes the cluster too. Both ask first.
+Every step is safe to re-run, and each runs on its own (`llm-bonsai setup --help`). After editing the [lab config](docs/configuration.md#the-lab-config), `llm-bonsai apply` reruns only the steps the change needs. When you're done, `llm-bonsai teardown` removes the lab and its data but keeps the cluster, and `teardown --cluster` deletes the cluster too. Both ask first.
 
 - **On a spare machine:** the lab can run on a lab host on your network, a 16 GB Linux notebook for instance, and you use it from your laptop. [Installing](docs/install.md#a-lab-host-and-a-workstation) walks through it, from preparing the lab host to trusting its CA.
 - **On Linux:** tested end to end on Debian 13 on a 16 GB notebook without a desktop (Docker Engine 29.10, kubectl 1.37, helm 4.3, minikube 1.39). [Installing](docs/install.md#1-prepare-a-linux-lab-host) lists what to install.
