@@ -37,7 +37,8 @@ def test_mentions_matches_whole_words_ignoring_case(answer: str, expected: bool)
 
 def test_every_case_mentions_its_own_reference_answer() -> None:
     for case in CASES:
-        assert mentions(case.answer, list(case.must_mention)), case.id
+        assert case.expected is not None and case.must_mention is not None
+        assert mentions(case.expected, list(case.must_mention)), case.id
 
 
 @pytest.mark.parametrize(

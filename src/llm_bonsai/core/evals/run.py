@@ -5,7 +5,7 @@ its dataset (`eval-<suite>`) is written only where cases changed: removed cases 
 earlier runs keep their items. Each run is compared with the suite's previous one.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, cast
@@ -78,18 +78,14 @@ def judge_warnings(model: str, judge_model: str | None, chat_groups: list[str]) 
     return [f"the judge is the target's own model group, {model}, so it grades its own answers; {fix}."]
 
 
-def name_in_langfuse(suite: SuiteFile) -> str:
-    return f"eval-{suite.name}"
-
-
 def item_id(suite: SuiteFile, case: Case) -> str:
-    # Dataset item ids are unique across the project, not just within a dataset. Neither a suite name nor
-    # a case id may hold a dot, so no two suites' items can share an id.
-    return f"{name_in_langfuse(suite)}.{case.id}"
+    # Dataset item ids are unique across the project, not just within a dataset. Neither a suite's name in
+    # Langfuse nor a case id may hold a dot, so no two suites' items can share an id.
+    return f"{suite.langfuse_name}.{case.id}"
 
 
 def case_id(suite: SuiteFile, item_id: str) -> str:
-    return item_id.removeprefix(f"{name_in_langfuse(suite)}.")
+    return item_id.removeprefix(f"{suite.langfuse_name}.")
 
 
 def expected_output(case: Case) -> dict[str, Any]:
@@ -110,7 +106,7 @@ class Changes:
 
 def ensure_dataset(sdk: lf.Langfuse, suite: SuiteFile) -> tuple["DatasetClient", Changes]:
     """The suite's dataset with exactly its cases active, in the file's order; only changed items are written."""
-    name = name_in_langfuse(suite)
+    name = suite.langfuse_name
     try:
         existing = {item.id: item for item in sdk.get_dataset(name).items}
     except NotFoundError:
@@ -163,7 +159,7 @@ def ensure_suite_prompt(
 ) -> tuple[ChatPromptClient, bool]:
     """The latest version of the suite's prompt, or a new one if the file's messages or settings differ;
     and whether it is new."""
-    name = name_in_langfuse(suite)
+    name = suite.langfuse_name
     wanted = prompt_messages(prompt)
     config = {"model": model, "max_tokens": prompt.max_tokens, "temperature": 0}
     current = find_prompt(sdk, name, LATEST)
@@ -241,11 +237,12 @@ def judge_with(client: openai.OpenAI, model: str, rubric: str) -> Callable[..., 
 
 
 def evaluators(suite: SuiteFile, client: openai.OpenAI, judge_model: str | None) -> list[Callable[..., Any]]:
-    """One Langfuse evaluator per listed scorer, each reading its field of the item's expected output."""
+    """One Langfuse evaluator per listed scorer, each reading its field of the item's expected output.
+    Without a judge model group, the judge is left out."""
     available: dict[str, Callable[..., Any]] = {"keyword": keyword, "exact": exact, "regex": regex}
     if judge_model is not None:
         available["judge"] = judge_with(client, judge_model, suite.suite.rubric or scorers.DEFAULT_RUBRIC)
-    return [available[scorer] for scorer in suite.suite.scorers]
+    return [available[scorer] for scorer in suite.suite.scorers if scorer in available]
 
 
 @dataclass(frozen=True)
@@ -266,11 +263,18 @@ class RunResult:
     cases: int  # how many cases ran
 
 
-def previous_experiment(sdk: lf.Langfuse, dataset: "DatasetClient") -> str | None:
-    """The dataset's most recently started experiment. The API orders by latest activity, which a late
-    score on an old run would change, so the start time decides."""
-    found = sdk.api.experiments.list(from_start_time=dataset.created_at, dataset_id=dataset.id, limit=100).data
-    return max(found, key=lambda experiment: experiment.start_time).id if found else None
+def previous_experiment(
+    sdk: lf.Langfuse, dataset: "DatasetClient", where: Mapping[str, str] | None = None
+) -> str | None:
+    """The dataset's most recently started experiment, of those whose metadata has `where`'s values.
+    The API orders by latest activity, which a late score on an old run would change, so the start time
+    decides."""
+    found = sdk.api.experiments.list(
+        from_start_time=dataset.created_at, dataset_id=dataset.id, fields="core,metadata", limit=100
+    ).data
+    wanted = where or {}
+    matching = [e for e in found if all((e.metadata or {}).get(k) == v for k, v in wanted.items())]
+    return max(matching, key=lambda experiment: experiment.start_time).id if matching else None
 
 
 def case_result(suite: SuiteFile, result: ExperimentItemResult) -> CaseResult:
@@ -301,7 +305,8 @@ class Prepared:
     changes: Changes
 
 
-def prepare(lab: Lab, planned_run: Plan) -> Prepared:
+def prepare(lab: Lab, planned_run: Plan, compare_with: Mapping[str, str] | None = None) -> Prepared:
+    """`compare_with` picks the previous run by its metadata (see `run`); by default, the latest one."""
     suite, s = planned_run.suite, planned_run.suite.suite
     lab.gateway.require()
     sdk = lab.langfuse.sdk
@@ -324,7 +329,7 @@ def prepare(lab: Lab, planned_run: Plan) -> Prepared:
         target = f"prompt {prompt.name} v{prompt.version} on {planned_run.model}"
         answer = model_target(sdk, client, prompt, planned_run.model, planned_run.as_)
     dataset, changes = ensure_dataset(sdk, suite)
-    previous = previous_experiment(sdk, dataset)
+    previous = previous_experiment(sdk, dataset, compare_with)
     changes = Changes(new_version, changes.added, changes.changed, changes.restored, changes.archived)
     return Prepared(planned_run, target, answer, client, dataset, previous, changes)
 
@@ -335,8 +340,10 @@ def run(prepared: Prepared, on_case: Callable[[Case], None]) -> RunResult:
     suite, s = planned_run.suite, planned_run.suite.suite
     by_id = {item_id(suite, case): case for case in s.cases}
     # Unique per run: runs with the same name on one dataset merge into one experiment.
-    run_name = f"{suite.name} ({datetime.now():%m-%d %H:%M:%S})"
+    variant = f" {s.target.assistant}" if s.target.assistant else ""
+    run_name = f"{suite.name}{variant} ({datetime.now():%m-%d %H:%M:%S})"
     experiment_id = lf.Langfuse.create_trace_id()
+    without_judge = [scorer for scorer in s.scorers if scorer != "judge"]
 
     def task(*, item: Any, **kwargs: Any) -> str:
         on_case(by_id[item.id])
@@ -346,7 +353,7 @@ def run(prepared: Prepared, on_case: Callable[[Case], None]) -> RunResult:
     result = prepared.dataset.run_experiment(
         name=f"{suite.name} eval",
         run_name=run_name,
-        description=f"{prepared.target}; scored by {', '.join(s.scorers)}"
+        description=f"{prepared.target}; scored by {', '.join(s.scorers if planned_run.judge_model else without_judge)}"
         + (f" ({planned_run.judge_model} judge)" if planned_run.judge_model else ""),
         task=task,
         evaluators=evaluators(suite, prepared.client, planned_run.judge_model),
@@ -356,6 +363,7 @@ def run(prepared: Prepared, on_case: Callable[[Case], None]) -> RunResult:
             "suite": suite.name,
             "target": prepared.target,
             "as": planned_run.as_,
+            **({"assistant": s.target.assistant} if s.target.assistant else {}),
             "experiment_id": experiment_id,
         },
     )
