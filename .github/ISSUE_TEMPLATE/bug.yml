@@ -18,6 +18,12 @@ body:
     validations:
       required: true
   - type: textarea
+    id: status
+    attributes:
+      label: llm-bonsai status
+      description: Its full output, if the cluster is up. It shows which pieces are ready, their restarts and memory.
+      render: text
+  - type: textarea
     id: preflight
     attributes:
       label: llm-bonsai setup preflight

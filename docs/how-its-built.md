@@ -24,7 +24,7 @@ The lab was built in phases. Each one adds a piece of a real GenAI platform. Thi
 
 ## The path of one request
 
-Everything below hangs off this path. A chat request from any client (the probes, `chat`, the demo app, your own code) goes through the gateway, and the gateway alone talks to the model:
+Everything below hangs off this path. A chat request from any client (the probes, `chat`, the support assistant, your own code) goes through the gateway, and the gateway alone talks to the model:
 
 ```mermaid
 sequenceDiagram
@@ -69,7 +69,7 @@ kubectl -n models exec -it deploy/ollama -- ollama run qwen2.5:1.5b
 - **CPU only.** The model runs inside Docker's Linux VM, which can't see Apple's GPU. Ollama decides how much it can load from its container's memory limit, not from the node's.
 - **Two requests at a time** (`OLLAMA_NUM_PARALLEL=2`). The rest wait in a queue, which is what `probe load` shows.
 - **The model stays loaded** for 24 hours (`OLLAMA_KEEP_ALIVE=24h`), so cold starts don't skew latency.
-- **Memory grows with context and parallel requests.** The context window defaults to 4096 tokens on CPU. Loaded, the model takes ~1.3 GiB; serving two requests, ~1.9 GiB.
+- **Memory grows with context and parallel requests.** The context window defaults to 4096 tokens on CPU. Serving two requests takes more than idling with the model loaded; the [memory budget](memory.md) has both.
 
 ## Phase 2: The LiteLLM gateway
 
@@ -115,7 +115,7 @@ On first start, Langfuse creates the organisation, the `llm-bonsai` project, its
 - **The gateway sets the team tags** (`langfuse_default_tags`). Clients can add their own tags but can't remove or fake these. That's what makes per-team views trustworthy.
 - **Failures are traced; refused requests aren't.** A 403 for a forbidden model never reaches the callback. The gateway's logs and spend tables cover those.
 - **Read observations, not traces.** In v4, `GET /api/public/traces` answers "not available in v4 events_only mode"; use `/api/public/v2/observations`. Its `tags` filter is silently ignored, so the probes find their traces by a unique user id instead.
-- **ClickHouse caps itself below its container limit:** 1.5 GiB (`max_server_memory_usage`) under 2.5 GiB. Under pressure it refuses a query instead of being OOM-killed. The cap covers only ClickHouse's own allocations; its container also carries page cache and kernel memory, and idles at ~1.9 GiB ([memory budget](memory.md)). The whole stack idles at ~3.5 GiB.
+- **ClickHouse caps itself below its container limit:** 1.5 GiB (`max_server_memory_usage`) under 2.5 GiB. Under pressure it refuses a query instead of being OOM-killed. The cap covers only ClickHouse's own allocations; its container also carries page cache and kernel memory, so it idles well above that cap ([memory budget](memory.md) has the figures).
 - **Two Valkeys, two policies.** Langfuse's must never evict, because it holds job queues. The gateway's evicts the least recently used keys (`allkeys-lru`), because it only holds a cache and counters.
 - **A few restarts on first boot are normal.** `langfuse-web` and ClickHouse restart while the operator and Keeper come up, and settle within a minute or two.
 

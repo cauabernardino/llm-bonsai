@@ -1,0 +1,4 @@
+contact_links:
+  - name: Troubleshooting
+    url: https://github.com/cauabernardino/llm-bonsai/blob/main/docs/troubleshooting.md
+    about: Known symptoms, their causes and fixes. Worth a look before opening a bug.

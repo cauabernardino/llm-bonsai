@@ -16,7 +16,7 @@ llm-bonsai runs the core of a GenAI platform on your laptop, in a local Kubernet
 
 ```mermaid
 flowchart LR
-  PY["llm-bonsai CLI / demo app"] --> LL["LiteLLM (gateway)"]
+  PY["llm-bonsai CLI / support assistant"] --> LL["LiteLLM (gateway)"]
   LL --> OL["Ollama: qwen2.5:1.5b (CPU)"]
   LL --> PG[("Postgres: keys, teams, spend")]
   LL --> VK[("Valkey: cache + shared limits")]
@@ -29,7 +29,7 @@ flowchart LR
 
 You need:
 
-- macOS or Linux, on arm64 or amd64;
+- macOS or Linux, on arm64 or amd64, with **about 21 GiB of memory**: Docker's share below plus 4 GiB for everything else (a 24 GB machine works);
 - Docker, usable without `sudo`, with **at least 16.5 GiB of memory** and 6 CPUs (in Docker Desktop: Settings → Resources → Memory ≥ 17 GB);
 - 40 GiB of free disk where Docker keeps its data;
 - `kubectl` ≥ 1.36, `helm` ≥ 3.8, `minikube` ≥ 1.39, and [`uv`](https://docs.astral.sh/uv/) to install the CLI.
@@ -42,7 +42,7 @@ uv tool install git+https://github.com/cauabernardino/llm-bonsai   # puts `llm-b
 
 llm-bonsai setup preflight   # read-only machine check
 llm-bonsai setup cluster     # a minikube profile of its own: 6 CPUs, 14 GiB, 40 GB
-llm-bonsai setup all         # Ollama, Postgres, Valkey, Langfuse, LiteLLM, then the teams' keys (saved to .env): ~6 min the first time
+llm-bonsai setup all         # Ollama, Postgres, Valkey, Langfuse, LiteLLM, then the teams' keys (saved to .env): 6–15 min the first time, ~6.5 GiB of images and models
 llm-bonsai status            # every piece's pods: ready, restarts, memory
 llm-bonsai probe smoke       # end-to-end check
 llm-bonsai ui                # the web pages, until Ctrl-C (see "Where to look")
@@ -60,13 +60,36 @@ all smoke checks passed
 
 Every step is safe to re-run, and each runs on its own (`llm-bonsai setup --help`). When you're done, `llm-bonsai teardown` removes the lab and its data but keeps the cluster, and `teardown --cluster` deletes the cluster too. Both ask first.
 
+- **Upgrading:** `uv tool upgrade llm-bonsai`, then `llm-bonsai setup all`. The [release notes](https://github.com/cauabernardino/llm-bonsai/releases) say when a release needs more; `uv tool install git+…@v0.2.0` pins a release instead of the latest commit.
+- **Uninstalling:** `llm-bonsai teardown --cluster`, `uv tool uninstall llm-bonsai`, then delete the [lab home](docs/configuration.md#lab-home) (`~/.config/llm-bonsai/`), which holds `.env` and your own files.
+
 - **On Linux:** install [Docker Engine](https://docs.docker.com/engine/install/), [kubectl](https://kubernetes.io/docs/tasks/tools/install-kubectl-linux/), [helm](https://helm.sh/docs/intro/install/), [minikube](https://minikube.sigs.k8s.io/docs/start/) and [uv](https://docs.astral.sh/uv/getting-started/installation/). Preflight's Linux rules are unit-tested, but nobody has run the whole lab on Linux yet; a [run report](https://github.com/cauabernardino/llm-bonsai/issues/new?template=run-report.yml) is welcome.
 - **On macOS:** use Homebrew's `kubectl`; the one Docker Desktop ships can be too old. Tested end to end on macOS 26 on Apple Silicon (24 GB, Docker Engine 29.9, kubectl 1.37, helm 4.3, minikube 1.39).
 - **Your other clusters are safe:** the lab has its own kube context, and every command names it. See [Configuration](docs/configuration.md) for that, for where `.env` lives, and for changing the domain or ports.
 
 ## What to try
 
-Each probe opens its own connections, so nothing else needs to run. Each one prints the key and prompt it uses, what happened with real numbers, and a **"What you just saw"** summary of only what that run showed.
+Each probe opens its own connections, so nothing else needs to run. Each one prints the key and prompt it uses, what happened with real numbers, and a **"What you just saw"** summary of only what that run showed. `probe fallback`, abridged:
+
+```
+Requested model chat-broken → HTTP 200 in 3.04s
+ x-litellm-model-group           chat-small
+ x-litellm-attempted-fallbacks   1
+
+  start      took   outcome   backend
+  +0 ms     14 ms   ERROR     does-not-exist.models.svc.cluster.local:1234 [Name or service not known]
+ +40 ms   2910 ms   ok        ollama_chat/qwen2.5:1.5b
+
+╭─ What you just saw ──────────────────────────────────────────────────────────────────────────────────╮
+│ • The client asked for chat-broken and got a normal HTTP 200. Only the response headers say a        │
+│   fallback happened (attempted-fallbacks: 1, served by model group chat-small).                      │
+│ • Langfuse keeps both attempts under one user id. It records the backend, not the model group, so    │
+│   the ERROR's message (the dead host) is how you tell which deployment failed.                       │
+│ • The dead backend failed in 14 ms, so the fallback cost almost nothing. A backend that hangs        │
+│   instead costs up to `timeout` (5 s for chat-broken) × (1 + num_retries) before the fallback        │
+│   starts, which is why chat-broken has both set low.                                                 │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────╯
+```
 
 | `llm-bonsai …` | What you'll see | Takes |
 |---|---|---|
