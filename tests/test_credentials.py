@@ -41,6 +41,14 @@ def test_secrets_come_from_the_env_file_not_the_shell(tmp_path: Path, monkeypatc
     assert by_name["langfuse"]["metadata"]["namespace"] == "observability"
 
 
+def test_an_existing_env_file_is_made_private(tmp_path: Path) -> None:
+    env_file = tmp_path / ".env"
+    env_file.write_text("")
+    env_file.chmod(0o644)
+    EnvFile(env_file).fill_missing(credentials.GENERATORS)
+    assert env_file.stat().st_mode & 0o777 == 0o600
+
+
 def test_missing_value_is_a_lab_error(tmp_path: Path) -> None:
     env_file = tmp_path / ".env"
     env_file.write_text("LITELLM_MASTER_KEY=sk-x\n")

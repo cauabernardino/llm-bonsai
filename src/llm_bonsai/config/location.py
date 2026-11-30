@@ -3,9 +3,11 @@
 What the lab is made of, as the user configured it, is `lab_config.LabConfig`."""
 
 import os
+import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import cast
 
 from llm_bonsai.config.env import EnvFile
 from llm_bonsai.errors import LabError
@@ -17,8 +19,18 @@ PACKAGE = Path(__file__).resolve().parents[1]
 # which pip and uv always provide: they install wheels unzipped.
 INFRA = PACKAGE / "infra"
 # Only meaningful when running from a source checkout (src layout); in an installed
-# wheel this is the environment's lib/ directory.
+# wheel it is somewhere in the environment, such as lib/pythonX.Y.
 CHECKOUT = PACKAGE.parents[1]
+
+
+def is_checkout(directory: Path) -> bool:
+    """Whether `directory` is llm-bonsai's own source checkout, not just any project."""
+    try:
+        document = tomllib.loads((directory / "pyproject.toml").read_text())
+    except (OSError, tomllib.TOMLDecodeError):
+        return False
+    project: object = document.get("project")
+    return isinstance(project, dict) and cast(dict[str, object], project).get("name") == "llm-bonsai"
 
 
 def lab_home(environ: Mapping[str, str]) -> Path:
@@ -26,7 +38,7 @@ def lab_home(environ: Mapping[str, str]) -> Path:
     one (`uv run llm-bonsai`), else ~/.config/llm-bonsai for an installed package."""
     if explicit := environ.get("LLM_BONSAI_HOME"):
         return Path(explicit).expanduser()
-    if (CHECKOUT / "pyproject.toml").is_file():
+    if is_checkout(CHECKOUT):
         return CHECKOUT
     config_root = environ.get("XDG_CONFIG_HOME") or Path.home() / ".config"
     return Path(config_root) / "llm-bonsai"

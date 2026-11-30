@@ -56,3 +56,4 @@ class EnvFile:
     def _create(self) -> None:
         self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.path.touch(mode=0o600)
+        self.path.chmod(0o600)  # touch's mode applies only to a new file; this one holds passwords

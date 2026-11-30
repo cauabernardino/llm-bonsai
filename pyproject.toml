@@ -47,6 +47,10 @@ Changelog = "https://github.com/cauabernardino/llm-bonsai/releases"
 [project.scripts]
 llm-bonsai = "llm_bonsai.cli:main"
 
+[tool.uv]
+# Read by setup-uv too, so CI and a checkout resolve and build with the same uv.
+required-version = ">=0.13.7,<0.14"
+
 [tool.uv.build-backend]
 # The source archive also carries what's needed to run the tests and set up a lab from it.
 source-include = ["tests/**", "docs/**", ".env.example", "Makefile", "CONTRIBUTING.md"]
@@ -100,7 +104,9 @@ init_typed = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = ["--strict-markers"]
+addopts = ["--strict-markers", "--strict-config"]
+xfail_strict = true
+filterwarnings = ["error"]
 
 [tool.pyright]
 typeCheckingMode = "strict"
