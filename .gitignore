@@ -5,10 +5,9 @@ __pycache__/
 .DS_Store
 *.log
 
-# Contains host-specific details; an anonymized version may be committed later.
-SPEC.md
-# Personal lab notes (machine-specific results). README.md is the public guide.
-NOTES.md
+# Personal files that stay on this machine: the spec, lab notes, how a lab host was set up. README.md and
+# docs/ are the public guide. The lab home's own files (.env, bonsai.toml, evals/) stay at the root below.
+/local/
 
 # The lab config lives in the lab home, which is the checkout when running with `uv run`.
 bonsai.toml
