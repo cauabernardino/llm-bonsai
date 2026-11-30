@@ -74,24 +74,37 @@ def test_a_step_without_a_record_says_so() -> None:
 
 
 class FakeCluster:
-    """Keeps the record ConfigMap as the API server would, and answers the rest of what the steps ask."""
+    """Keeps the lab's own ConfigMaps as the API server would, and answers the rest of what the steps ask."""
+
+    OWN = (applied.CONFIGMAP, applied.CONFIG_CONFIGMAP)
 
     def __init__(self, gateway_running: bool = True) -> None:
-        self.record: dict[str, str] | None = None
+        self.maps: dict[str, dict[str, str]] = {}
         self.gateway_running = gateway_running
         self.calls: list[tuple[str, ...]] = []
+
+    @property
+    def record(self) -> dict[str, str] | None:
+        return self.maps.get(applied.CONFIGMAP)
+
+    @record.setter
+    def record(self, data: dict[str, str]) -> None:
+        self.maps[applied.CONFIGMAP] = data
 
     def run(self, *cmd: str, stdin: str | None = None, **kwargs: object) -> str:
         self.calls.append(cmd)
         if "get-contexts" in cmd:
             return "lab-ctx\n"
-        if "create" in cmd and stdin and applied.CONFIGMAP in stdin:
-            if self.record is not None:
-                raise LabError('Error from server (AlreadyExists): configmaps "llm-bonsai-applied" already exists')
-            self.record = dict(json.loads(stdin)["data"])
+        if "create" in cmd and stdin:
+            created = json.loads(stdin)
+            name = created["metadata"]["name"]
+            if name in self.maps:
+                raise LabError(f'Error from server (AlreadyExists): configmaps "{name}" already exists')
+            self.maps[name] = dict(created["data"])
             return ""
-        if applied.CONFIGMAP in cmd:
-            return self.record_call(cmd, stdin)
+        own = next((name for name in self.OWN if name in cmd), None)
+        if own is not None:
+            return self.configmap_call(own, cmd, stdin)
         if host_config.FACTS_CONFIGMAP in cmd:  # the lab host's record: local exposure
             return json.dumps(host_config.facts_configmap(HostSettings()))
         if "configmap" in cmd or "ingress" in cmd:
@@ -102,19 +115,20 @@ class FakeCluster:
             return '{"items": []}'
         return ""
 
-    def record_call(self, cmd: tuple[str, ...], stdin: str | None) -> str:
+    def configmap_call(self, name: str, cmd: tuple[str, ...], stdin: str | None) -> str:
+        found = self.maps.get(name)
         if "patch" in cmd:
-            if self.record is None:
-                raise LabError('Error from server (NotFound): configmaps "llm-bonsai-applied" not found')
+            if found is None:
+                raise LabError(f'Error from server (NotFound): configmaps "{name}" not found')
             for key, value in json.loads(stdin or "{}")["data"].items():
                 if value is None:
-                    self.record.pop(key, None)
+                    found.pop(key, None)
                 else:
-                    self.record[key] = value
+                    found[key] = value
         elif "delete" in cmd:
-            self.record = None
-        elif self.record is not None:
-            return json.dumps({"data": self.record})
+            self.maps.pop(name, None)
+        elif found is not None:
+            return json.dumps({"data": found})
         return ""
 
 
@@ -155,7 +169,7 @@ def test_two_first_writes_at_once_merge_rather_than_replace(monkeypatch: pytest.
 
     def other_machine_first(*cmd: str, stdin: str | None = None, **kwargs: object) -> str:
         if "create" in cmd and cluster.record is None:
-            cluster.record = {"teams": "[]"}  # another machine created it between our patch and our create
+            cluster.maps[applied.CONFIGMAP] = {"teams": "[]"}  # another machine created it between our two calls
         return real_run(*cmd, stdin=stdin, **kwargs)
 
     monkeypatch.setattr("llm_bonsai.clients.kube.run", other_machine_first)
@@ -215,3 +229,71 @@ def test_apply_needs_a_lab_to_bring_up_to_date(monkeypatch: pytest.MonkeyPatch, 
     cli_lab(monkeypatch, tmp_path, FakeCluster(gateway_running=False))
     result = CliRunner().invoke(app, ["apply"])
     assert result.exit_code == 1 and "`llm-bonsai setup all` installs it" in str(result.exception)
+
+
+MAC_CONFIG = f"version = 1\n# the search team, for the RAG experiments\n{TEAM}"
+
+
+def shared_by_the_mac(cluster: FakeCluster, text: str = MAC_CONFIG) -> None:
+    cluster.maps[applied.CONFIG_CONFIGMAP] = {
+        "bonsai.toml": text,
+        "applied-by": "machine",
+        "applied-at": "2026-12-01T00:20:00+00:00",
+    }
+
+
+def test_comments_and_layout_dont_make_a_lab_config_differ(tmp_path: Path) -> None:
+    shared = applied.SharedConfig(MAC_CONFIG, "machine", "2026-12-01T00:20:00+00:00")
+    assert apply.same_config(config_from(tmp_path, f"\n\n{TEAM}"), shared)
+    assert not apply.same_config(LabConfig(), shared)
+    assert apply.same_config(LabConfig(), applied.SharedConfig("", "the lab host", "?"))  # the defaults
+
+
+def test_a_step_asks_before_applying_a_lab_config_other_than_the_shared_one(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    cluster = FakeCluster()
+    shared_by_the_mac(cluster)
+    cli_lab(monkeypatch, tmp_path, cluster)  # this machine has no bonsai.toml: the defaults
+    declined = CliRunner().invoke(app, ["setup", "ollama"], input="n\n", terminal_width=200)
+    assert declined.exit_code == 1
+    assert "differs from the one machine applied on 2026-12-01 (`llm-bonsai config pull` takes theirs)" in (
+        declined.output
+    )
+    assert not any("helm" in call for call in cluster.calls)
+
+    shown = CliRunner().invoke(app, ["config", "show"], terminal_width=200)
+    assert "this file differs from the one machine applied on 2026-12-01: `llm-bonsai config pull`" in shown.output
+
+
+def test_applying_shares_this_lab_config_and_says_who(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    cluster = FakeCluster()
+    cluster.record = dict(apply.wanted(lab_config.parse(MAC_CONFIG, tmp_path), LOCAL))
+    cli_lab(monkeypatch, tmp_path, cluster)
+    (tmp_path / "bonsai.toml").write_text(MAC_CONFIG)
+    result = CliRunner().invoke(app, ["apply"], terminal_width=200)
+    assert result.exit_code == 0 and "up to date" in result.output
+    shared = cluster.maps[applied.CONFIG_CONFIGMAP]
+    assert shared["bonsai.toml"] == MAC_CONFIG and shared["applied-by"] == "the lab host"  # no kubeconfig here
+    shown = CliRunner().invoke(app, ["config", "show"], terminal_width=200)
+    assert "Shared this file is the one the lab host applied on" in shown.output
+
+
+def test_pull_takes_the_shared_lab_config_and_keeps_this_ones(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    cluster = FakeCluster()
+    cli_lab(monkeypatch, tmp_path, cluster)
+    nothing = CliRunner().invoke(app, ["config", "pull"])
+    assert "no lab config is shared yet" in str(nothing.exception)
+
+    shared_by_the_mac(cluster)
+    (tmp_path / "bonsai.toml").write_text("version = 1\n")
+    pulled = CliRunner().invoke(app, ["config", "pull", "--yes"], terminal_width=200)
+    assert pulled.exit_code == 0, pulled.output
+    assert (tmp_path / "bonsai.toml").read_text() == MAC_CONFIG  # comments and all
+    assert (tmp_path / "bonsai.toml.before-pull").read_text() == "version = 1\n"
+    again = CliRunner().invoke(app, ["config", "pull"], terminal_width=200)
+    assert "is already the lab config machine applied" in again.output
+
+    shared_by_the_mac(cluster, "version = 1\n[[models]]\n")  # one this llm-bonsai can't read: nothing changes
+    broken = CliRunner().invoke(app, ["config", "pull", "--yes"])
+    assert isinstance(broken.exception, LabError) and (tmp_path / "bonsai.toml").read_text() == MAC_CONFIG

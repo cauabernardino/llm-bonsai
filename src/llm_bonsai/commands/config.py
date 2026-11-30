@@ -16,6 +16,7 @@ from llm_bonsai.config import host_config, lab_config
 from llm_bonsai.config.access import Access
 from llm_bonsai.config.host_config import HostSettings, Publish
 from llm_bonsai.core import apply
+from llm_bonsai.core.install import applied
 from llm_bonsai.core.ollama import undeclared_downloads
 from llm_bonsai.core.pages import domain_warning
 from llm_bonsai.core.remote import describe_lab_host
@@ -86,6 +87,8 @@ def show(
     else:
         source = str(config.path)
     report.line(("Lab config ", "bold"), source)
+    if facts is not None:  # the cluster answers
+        show_shared(lab)
     table = report.table("setting", "value", "from", "applied by")
     for key, value, set_in_file in lab_config.settings(config):
         table.add_row(key, value, "file" if set_in_file else Text("default", style="dim"), lab_config.applied_by(key))
@@ -102,6 +105,57 @@ def show(
         warning = domain_warning(access)
         if warning:
             report.line(("warning: ", "bold yellow"), warning)
+
+
+def show_shared(lab: Lab) -> None:
+    """Whether this file is the lab config every workstation shares: the one last applied, from wherever."""
+    shared = applied.shared_config(lab.kube)
+    if shared is None:
+        report.line(("Shared ", "bold"), "not yet: the next `llm-bonsai apply` or `setup` shares this one")
+        return
+    origin = f"the one {shared.by} applied on {shared.at[:10]}"
+    if apply.same_config(lab.config, shared):
+        report.line(("Shared ", "bold"), f"this file is {origin}")
+    else:
+        report.line(
+            ("Shared ", "bold yellow"),
+            f"this file differs from {origin}: `llm-bonsai config pull` takes theirs, `llm-bonsai apply` applies "
+            "this one",
+        )
+
+
+@app.command("pull")
+def pull(
+    ctx: typer.Context,
+    yes: Annotated[
+        bool, typer.Option("--yes", "-y", help="Replace this lab home's bonsai.toml without asking.")
+    ] = False,
+) -> None:
+    """Take the shared lab config, the bonsai.toml last applied from any workstation, into this lab home.
+
+    A bonsai.toml already here is kept as bonsai.toml.before-pull.
+    """
+    lab = lab_of(ctx)
+    shared = applied.shared_config(lab.kube)
+    if shared is None:
+        raise LabError("no lab config is shared yet: `llm-bonsai apply` from the workstation that has it shares it")
+    path = lab.location.home / lab_config.FILE_NAME
+    lab_config.parse(shared.text, path)  # one this llm-bonsai can't read would only fail later
+    if path.exists() and path.read_text() == shared.text:
+        report.line(("✓ ", "bold green"), f"{path} is already the lab config {shared.by} applied")
+        return
+    if path.exists():
+        if not yes:
+            typer.confirm(f"Replace {path} with the lab config {shared.by} applied on {shared.at[:10]}?", abort=True)
+        path.replace(path.with_name(f"{lab_config.FILE_NAME}.before-pull"))
+    if shared.text:
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        path.write_text(shared.text)
+        report.line(("✓ wrote ", "bold green"), f"{path}: the lab config {shared.by} applied on {shared.at[:10]}")
+    else:
+        report.line(
+            ("✓ ", "bold green"), f"{shared.by} applied the built-in defaults: this lab home has no bonsai.toml"
+        )
 
 
 def show_drift(lab: Lab, publish: Publish | None) -> None:

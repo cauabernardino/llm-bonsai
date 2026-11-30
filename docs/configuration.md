@@ -49,6 +49,13 @@ The file starts with `version = 1`, its schema version. Then come its tables, ea
 - **Teams beyond the file keep `teams` pending.** `apply` doesn't delete teams; while the gateway has one the file no longer declares, `teams` stays not applied, and `setup teams --prune` removes it.
 - **`teardown` drops the whole record.** `apply` sets up nothing: `setup all` installs a lab, and repairs one.
 
+**One lab config for every workstation.** Each machine edits its own `bonsai.toml`, but the cluster keeps the one last applied, comments and all, with who applied it and when (the ConfigMap `kube-system/llm-bonsai-lab-config`). `apply` and the `setup` steps that follow the lab config share the file they applied.
+
+- **`config show` says whether this file is the shared one.** Comments and layout don't count, only what the file sets.
+- **`llm-bonsai config pull`** takes the shared one into this lab home, keeping the old file as `bonsai.toml.before-pull`. `join` does it for a new workstation that has no `bonsai.toml` yet.
+- **Applying a different one asks first.** When another machine applied the shared one and this machine's file differs, `apply` and those `setup` steps ask before going on, so a stale copy doesn't undo what another workstation set up.
+- **Eval suites aren't shared.** Copy `evals/` between workstations yourself.
+
 ### Ports
 
 ```toml

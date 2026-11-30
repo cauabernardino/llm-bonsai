@@ -265,8 +265,16 @@ def load(home: Path) -> LabConfig:
     path = home / FILE_NAME
     if not path.is_file():
         return LabConfig()
+    return parse(path.read_text(), path)
+
+
+def parse(text: str, path: Path) -> LabConfig:
+    """A lab config's text, as strictly as a file: `path` names it in errors, and in the result. Empty text is
+    the defaults, as a lab home without the file."""
+    if not text.strip():
+        return LabConfig()
     try:
-        raw = tomllib.loads(path.read_text())
+        raw = tomllib.loads(text)
     except tomllib.TOMLDecodeError as error:
         raise LabError(f"{path}: {error}") from error
     try:

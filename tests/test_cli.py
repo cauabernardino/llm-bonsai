@@ -47,7 +47,7 @@ def test_command_tree() -> None:
     assert subcommands("credentials") == {"show", "import", "backup"}
     assert subcommands("workstations") == {"add", "list", "remove"}
     assert subcommands("eval") == {"init", "list", "scorers", "run"}
-    assert subcommands("config") == {"init", "show"}
+    assert subcommands("config") == {"init", "show", "pull"}
     assert subcommands("setup") == {
         "preflight", "cluster", "namespaces", "secrets", "ollama", "postgres", "valkey",
         "cert-manager", "clickhouse-operator", "langfuse", "litellm", "ingress", "all", "teams", "prometheus",

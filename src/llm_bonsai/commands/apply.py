@@ -6,7 +6,7 @@ from typing import Annotated
 import typer
 
 from llm_bonsai import report
-from llm_bonsai.commands.context import installer_of, lab_of, on_lab_host
+from llm_bonsai.commands.context import confirm_lab_config, installer_of, lab_of, on_lab_host
 from llm_bonsai.commands.setup import recorded_access
 from llm_bonsai.core import apply, teams
 from llm_bonsai.errors import LabError
@@ -28,8 +28,12 @@ def command(
     changes = apply.changes(lab.kube, config, access.publish)
     if changes is None:
         raise LabError("the lab isn't set up yet: `llm-bonsai setup all` installs it")
+    if not dry_run:
+        confirm_lab_config(lab)
     if not changes:
         report.line(("✓ up to date: ", "bold green"), f"the lab{on_lab_host(lab)} runs its lab config as it is")
+        if not dry_run:
+            apply.share(lab.kube, config)
         return
     report.line(("Steps to rerun", "bold"), f"{on_lab_host(lab)}:")
     for change in changes:
@@ -58,5 +62,6 @@ def command(
     for number, change in enumerate(changes, start=1):
         report.step(number, len(changes), change.step)
         steps[change.step]()
+    apply.share(lab.kube, config)
     report.console.print()
     report.line(("✓ applied. ", "bold green"), "Next: `llm-bonsai probe smoke`.")
