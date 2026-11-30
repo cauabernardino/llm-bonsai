@@ -1,4 +1,3 @@
-import ipaddress
 import re
 from pathlib import Path
 from typing import Any
@@ -7,7 +6,9 @@ import pytest
 import tomli_w
 
 from llm_bonsai.config import lab_config, toml_file
-from llm_bonsai.config.lab_config import Access, LabConfig, Ports
+from llm_bonsai.config.access import Access
+from llm_bonsai.config.host_config import Publish
+from llm_bonsai.config.lab_config import LabConfig, Ports
 from llm_bonsai.config.location import infra_file
 from llm_bonsai.core import pages
 from llm_bonsai.errors import LabError
@@ -38,38 +39,29 @@ TEAM = '[[teams]]\nalias = "search"\nmodels = ["chat-small"]\nrpm_limit = 60\nma
 def test_no_file_means_the_defaults(tmp_path: Path) -> None:
     config = lab_config.load(tmp_path)
     assert config == LabConfig() and config.path is None
-    assert config.access.langfuse_url == "http://localhost:3000"
+    assert Access(config.ports).langfuse_url == "http://localhost:3000"
 
 
 def test_the_starter_file_spells_out_every_default(tmp_path: Path) -> None:
     config = load(tmp_path, lab_config.STARTER)
-    assert config.access == Access()
+    assert config.ports == Ports()
     # Its teams are an example, commented out: the default is none.
     assert all(set_in_file for key, _, set_in_file in lab_config.settings(config) if key != "teams")
 
 
 def test_the_file_overrides_only_what_it_sets(tmp_path: Path) -> None:
-    config = load(tmp_path, 'version = 1\n[access]\ndomain = "Bonsai.Test"\n[access.ports]\nlangfuse = 3100\n')
-    assert config.access == Access(domain="bonsai.test", ports=Ports(langfuse=3100))
-    assert config.set_in_file == {"access.domain", "access.ports.langfuse"}
+    config = load(tmp_path, "version = 1\n[ports]\nlangfuse = 3100\n")
+    assert config.ports == Ports(langfuse=3100)
+    assert config.set_in_file == {"ports.langfuse"}
     rows = {key: set_in_file for key, _, set_in_file in lab_config.settings(config)}
-    assert rows["access.domain"] and not rows["access.ports.gateway"]
-    assert config.access.url("gateway", "/ui") == "http://bonsai.test:4000/ui"
-
-
-def test_network_exposure_serves_every_page_over_https_on_its_own_host(tmp_path: Path) -> None:
-    config = load(tmp_path, 'version = 1\n[access]\nexposure = "network"\ndomain = "bonsai.lan"\n')
-    access = config.access
-    assert access.langfuse_url == "https://langfuse.bonsai.lan:8443"
-    assert access.url("gateway", "/ui") == "https://gateway.bonsai.lan:8443/ui"
-    assert access.url("prometheus") == "https://prometheus.bonsai.lan:8443"
-    assert access.kubernetes_url == "https://bonsai.lan:16443"
+    assert rows["ports.langfuse"] and not rows["ports.gateway"]
+    assert Access(config.ports).url("langfuse", "/login") == "http://localhost:3100/login"
 
 
 @pytest.mark.parametrize(
     ("text", "complaint"),
     [
-        ('version = 1\n[access]\ndomian = "x"\n', "unknown key access.domian"),
+        ("version = 1\n[ports]\nlangfsue = 3100\n", "unknown key ports.langfsue"),
         ("version = 1\nmodles = []\n", "unknown key modles"),
         ("version = 1\nmodels = []\n", 'needs at least one kind = "chat" and one kind = "embed"'),
         ('version = 1\n[[models]]\nname = "x"\nollama = "a"\nkind = "chat"\n', 'one kind = "embed"'),
@@ -104,31 +96,18 @@ def test_network_exposure_serves_every_page_over_https_on_its_own_host(tmp_path:
         ),
         ('version = 1\n[ollama]\nmemory_limit = "3G"\n', "a memory quantity such as 2560Mi"),
         (
-            'version = 1\n[access.ports]\nlangfuse = "3000"\n',
-            "access.ports.langfuse should be a valid integer, not '3000'",
+            'version = 1\n[ports]\nlangfuse = "3000"\n',
+            "ports.langfuse should be a valid integer, not '3000'",
         ),
-        ("version = 1\n[access.ports]\nlangfuse = true\n", "access.ports.langfuse should be a valid integer, not True"),
-        ('version = 1\naccess = "localhost"\n', "access must be a table"),
-        ('version = 1\n[access]\ndomain = "http://localhost"\n', "access.domain must be a host name"),
-        ("version = 1\n[access.ports]\ngateway = 70000\n", "access.ports.gateway must be between 1024 and 65535"),
-        ("version = 1\n[access.ports]\ngateway = 80\n", "access.ports.gateway must be between 1024 and 65535"),
-        (
-            f'version = 1\n[access]\ndomain = "{".".join(["a" * 60] * 5)}"\n',  # longer than 253
-            "must be a host name",
-        ),
-        ("version = 1\n[access.ports]\ngateway = 3000\n", "must all be different"),
-        ("version = 1\n[access.ports]\nhttps = 16443\n", "must all be different"),
-        ('version = 1\n[access]\nexposure = "public"\n', "access.exposure should be 'local' or 'network'"),
-        ('version = 1\n[access]\nexposure = "network"\n', "access.domain: every machine resolves localhost"),
-        (
-            'version = 1\n[access]\nexposure = "network"\ndomain = "lab.localhost"\n',
-            "access.domain: every machine resolves localhost",
-        ),
-        (
-            'version = 1\n[access]\nexposure = "network"\ndomain = "192.168.1.20"\n',
-            "such as 192-168-1-20.sslip.io",
-        ),
-        ('version = 1\n[access\ndomain = "x"\n', "line 2"),
+        ("version = 1\n[ports]\nlangfuse = true\n", "ports.langfuse should be a valid integer, not True"),
+        ("version = 1\nports = 3000\n", "ports must be a table"),
+        ("version = 1\n[ports]\ngateway = 70000\n", "ports.gateway must be between 1024 and 65535"),
+        ("version = 1\n[ports]\ngateway = 80\n", "ports.gateway must be between 1024 and 65535"),
+        ("version = 1\n[ports]\ngateway = 3000\n", "must all be different"),
+        # Whether the lab host publishes the lab is host.toml's to say now, not bonsai.toml's.
+        ('version = 1\n[access]\ndomain = "bonsai.lan"\n', "unknown key access"),  # moved to host.toml
+        ("version = 1\n[ports]\nhttps = 8443\n", "unknown key ports.https"),
+        ("version = 1\n[ports\nlangfuse = 3100\n", "line 2"),
         (
             'version = 1\n[[teams]]\nalias = "search"\nmodels = ["chat-large"]\n',
             "teams[0].models: chat-large isn't a declared",
@@ -174,7 +153,7 @@ def test_mistakes_are_refused_with_the_key_that_is_wrong(tmp_path: Path, text: s
 
 
 def test_a_file_must_state_its_schema_version(tmp_path: Path) -> None:
-    assert "add `version = 1`" in refusal(tmp_path, '[access]\ndomain = "localhost"\n')
+    assert "add `version = 1`" in refusal(tmp_path, "[ports]\nlangfuse = 3100\n")
     assert "positive integer" in refusal(tmp_path, 'version = "1"\n')
 
 
@@ -184,56 +163,41 @@ def test_a_file_from_a_newer_llm_bonsai_is_refused(tmp_path: Path) -> None:
 
 def test_older_versions_are_upgraded_one_step_at_a_time(monkeypatch: pytest.MonkeyPatch) -> None:
     def rename_host(document: dict[str, Any]) -> dict[str, Any]:  # a made-up v1 → v2 change
-        return {"access": {"domain": document["host"]}}
+        return {"ports": {"langfuse": document["langfuse_port"]}}
 
     def add_port(document: dict[str, Any]) -> dict[str, Any]:
-        return {"access": {**document["access"], "ports": {"langfuse": 3100}}}
+        return {"ports": {**document["ports"], "gateway": 4100}}
 
     monkeypatch.setattr(lab_config, "VERSION", 3)
     monkeypatch.setattr(lab_config, "UPGRADES", {1: rename_host, 2: add_port})
-    upgraded = lab_config.upgrade(Path("bonsai.toml"), {"version": 1, "host": "x.test"})
-    assert upgraded == {"version": 3, "access": {"domain": "x.test", "ports": {"langfuse": 3100}}}
+    upgraded = lab_config.upgrade(Path("bonsai.toml"), {"version": 1, "langfuse_port": 3100})
+    assert upgraded == {"version": 3, "ports": {"langfuse": 3100, "gateway": 4100}}
 
 
 def test_the_effective_document_reads_back_as_the_same_config(tmp_path: Path) -> None:
-    config = load(tmp_path, 'version = 1\n[access]\ndomain = "bonsai.test"\n')
+    config = load(tmp_path, "version = 1\n[ports]\nlangfuse = 3100\n")
     again = load(tmp_path, tomli_w.dumps(lab_config.document(config)))
-    assert again.access == config.access
+    assert again.ports == config.ports
 
 
 def test_locations_read_like_the_file() -> None:
-    assert toml_file.dotted(("access", "ports", "langfuse")) == "access.ports.langfuse"
+    assert toml_file.dotted(("ports", "langfuse")) == "ports.langfuse"
     assert toml_file.dotted(("teams", 0, "members", 1, "name")) == "teams[0].members[1].name"
 
 
 def test_config_show_knows_which_step_applies_every_setting() -> None:
     steps = {key: lab_config.applied_by(key) for key, _, _ in lab_config.settings(LabConfig())}
-    assert steps["access.ports.langfuse"] == "setup langfuse, then ui" and steps["access.ports.gateway"] == "ui"
-    assert steps["access.exposure"].startswith("to network: a new cluster") and "litellm" in steps["access.domain"]
+    assert steps["ports.langfuse"] == "setup langfuse, then ui" and steps["ports.gateway"] == "ui"
     assert steps["models[1]"].startswith("setup ollama") and steps["ollama.memory_limit"] == "setup ollama"
 
 
-def test_domains_the_lab_cant_be_reached_on_get_a_warning(monkeypatch: pytest.MonkeyPatch) -> None:
-    loopback, debian_hostname, lan = (ipaddress.ip_address(a) for a in ("127.0.0.1", "127.0.1.1", "192.0.2.1"))
-    answers = {"bonsai.test": {loopback}, "debian.test": {debian_hostname}, "lan.example": {lan}}
-    monkeypatch.setattr(pages, "addresses", answers.get)
-
-    def warning(domain: str) -> str:
-        return pages.domain_warning(Access(domain=domain)) or ""
-
-    assert not warning("localhost") and not warning("grafana.localhost") and not warning("bonsai.test")
-    # Loopback, but not an address `kubectl port-forward` listens on.
-    assert "doesn't listen on" in warning("debian.test") and "doesn't listen on" in warning("lan.example")
-    assert "doesn't resolve" in warning("nowhere.example")
-
-
 def test_with_network_exposure_the_page_hosts_must_resolve(monkeypatch: pytest.MonkeyPatch) -> None:
-    lan = {ipaddress.ip_address("192.0.2.1")}
-    resolved = {f"{name}bonsai.lan": lan for name in ("", "langfuse.", "gateway.", "prometheus.")}
-    monkeypatch.setattr(pages, "addresses", {**resolved, "langfuse.other.lan": lan}.get)
-    assert pages.domain_warning(Access(exposure="network", domain="bonsai.lan")) is None
-    warning = pages.domain_warning(Access(exposure="network", domain="other.lan")) or ""
+    resolved = {f"{name}bonsai.lan" for name in ("", "langfuse.", "gateway.", "prometheus.")}
+    monkeypatch.setattr(pages, "resolves", {*resolved, "langfuse.other.lan"}.__contains__)
+    assert pages.domain_warning(Access(publish=Publish(domain="bonsai.lan"))) is None
+    warning = pages.domain_warning(Access(publish=Publish(domain="other.lan"))) or ""
     assert warning.startswith("not resolved on this machine: gateway.other.lan, prometheus.other.lan, other.lan.")
+    assert pages.domain_warning(Access()) is None  # localhost, where `ui` forwards
 
 
 def test_declared_models_replace_the_defaults_and_the_first_of_each_kind_is_the_default(tmp_path: Path) -> None:

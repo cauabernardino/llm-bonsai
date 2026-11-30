@@ -79,6 +79,14 @@ class Kube:
             f"is it on, awake and on this network? ({last})"
         )
 
+    def configmap_data(self, namespace: str, name: str) -> dict[str, str] | None:
+        """A ConfigMap's data, or None when there's no such ConfigMap."""
+        found = self.kubectl("get", "configmap", name, "--ignore-not-found", "-o", "json", namespace=namespace)
+        if not found:
+            return None
+        data: dict[str, object] = json.loads(found).get("data") or {}
+        return {key: str(value) for key, value in data.items()}
+
     def kubectl_json(self, *args: str, namespace: str | None = None) -> Any:
         return json.loads(self.kubectl(*args, "-o", "json", namespace=namespace))
 

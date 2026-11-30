@@ -8,126 +8,39 @@ Every file states its schema `version`. A file from an older llm-bonsai is upgra
 version at a time (UPGRADES), and one from a newer llm-bonsai is refused.
 """
 
-import ipaddress
 import re
 import tomllib
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Annotated, Any, Literal, Self, cast, get_args
 
-from pydantic import AfterValidator, BaseModel, BeforeValidator, Field, ValidationError, model_validator
+from pydantic import AfterValidator, Field, ValidationError, model_validator
 
 from llm_bonsai import report
 from llm_bonsai.catalog import CHAT_BROKEN, PROBE_TEAMS, SCRAPE_KEY_ENV, key_var
-from llm_bonsai.config.toml_file import Table, Upgrades, matching, problem, upgraded
+from llm_bonsai.config.toml_file import Port, Table, Upgrades, keys_set, matching, problem, upgraded
 from llm_bonsai.errors import LabError
 
 FILE_NAME = "bonsai.toml"
 VERSION = 1
 UPGRADES: Upgrades = {}  # empty until the schema first changes
 
-# A DNS name: dot-separated labels of letters, digits and inner hyphens. An IPv4 address matches too.
-HOSTNAME = re.compile(r"(?!-)[a-z0-9-]{1,63}(?<!-)(\.(?!-)[a-z0-9-]{1,63}(?<!-))*")
-
-
-def host_name(domain: str) -> str:
-    if len(domain) > 253 or not HOSTNAME.fullmatch(domain):
-        raise ValueError("must be a host name such as localhost (or an IPv4 address)")
-    return domain
-
-
-def is_ip_address(domain: str) -> bool:
-    try:
-        ipaddress.ip_address(domain)
-    except ValueError:
-        return False
-    return True
-
-
-def lowercase(value: object) -> object:
-    return value.lower() if isinstance(value, str) else value
-
-
-Domain = Annotated[str, BeforeValidator(lowercase), AfterValidator(host_name)]
-
-
-def unprivileged_port(port: int) -> int:
-    # Below 1024 only root may listen, so `ui` couldn't forward to it.
-    if not 1024 <= port <= 65535:
-        raise ValueError("must be between 1024 and 65535")
-    return port
-
-
-Port = Annotated[int, AfterValidator(unprivileged_port)]
 PageName = Literal["langfuse", "gateway", "prometheus"]
 PAGES: tuple[PageName, ...] = get_args(PageName)
 
 
 class Ports(Table):
-    """The local ports `llm-bonsai ui` serves each page on; with network exposure, the ports the lab host
-    publishes instead: one for every page over HTTPS, and one for the Kubernetes API."""
+    """The local ports `llm-bonsai ui` forwards each page to, with local exposure."""
 
     langfuse: Port = 3000
     gateway: Port = 4000
     prometheus: Port = 9090
-    https: Port = 8443
-    kubernetes: Port = 16443
 
     @model_validator(mode="after")
     def different(self) -> Self:
         if len(set(self.model_dump().values())) < len(type(self).model_fields):
             raise ValueError(f"must all be different, not {self.model_dump()}")
         return self
-
-
-class Access(Table):
-    """How people reach the lab's web pages: port-forwards on this machine's loopback (local), or an
-    ingress with TLS on the lab host's network (network). See docs/adr/0002."""
-
-    exposure: Literal["local", "network"] = "local"
-    domain: Domain = "localhost"
-    ports: Ports = Ports()
-
-    @model_validator(mode="after")
-    def reachable_from_other_machines(self) -> Self:
-        if not self.network:
-            return self
-        if self.domain == "localhost" or self.domain.endswith(".localhost"):
-            raise ValueError(
-                "domain: every machine resolves localhost to itself; with network exposure, use a name that "
-                "resolves to the lab host on your network"
-            )
-        if is_ip_address(self.domain):
-            dashed = self.domain.replace(".", "-")
-            raise ValueError(
-                f"domain: pages are served on langfuse.<domain> and its siblings, which an IP address can't "
-                f"have; use a name, such as {dashed}.sslip.io"
-            )
-        return self
-
-    @property
-    def network(self) -> bool:
-        return self.exposure == "network"
-
-    def host(self, page: PageName) -> str:
-        """The name the ingress serves a page on, with network exposure."""
-        return f"{page}.{self.domain}"
-
-    def url(self, page: PageName, path: str = "") -> str:
-        """Where a person opens a page: every URL the lab prints or configures is built here."""
-        if self.network:
-            return f"https://{self.host(page)}:{self.ports.https}{path}"
-        return f"http://{self.domain}:{getattr(self.ports, page)}{path}"
-
-    @property
-    def langfuse_url(self) -> str:
-        """Also Langfuse's NEXTAUTH_URL: it only accepts logins on this exact URL."""
-        return self.url("langfuse")
-
-    @property
-    def kubernetes_url(self) -> str:
-        """The Kubernetes API as other machines reach it, with network exposure."""
-        return f"https://{self.domain}:{self.ports.kubernetes}"
 
 
 # A model group name clients ask for, and an Ollama model tag such as qwen2.5:1.5b-instruct-q4_K_M
@@ -251,7 +164,7 @@ class Team(Table):
 class Settings(Table):
     """Every table of the file: a new one is added here, and nowhere else."""
 
-    access: Access = Access()
+    ports: Ports = Ports()
     # TOML arrays arrive as lists; the tuple keeps the frozen config immutable, and items stay strict.
     models: Annotated[tuple[ModelGroup, ...], Field(strict=False)] = DEFAULT_MODELS
     ollama: Ollama = Ollama()
@@ -330,15 +243,9 @@ def settings_of(model: Settings) -> dict[str, Any]:
 
 
 # Which setup step applies a key once it changes, for `config show`; the longest matching prefix wins.
-# "a new cluster" is `teardown --cluster`, then `setup cluster`: minikube publishes ports only when it creates one.
 APPLIED_BY = {
-    # Back to local, the cluster keeps publishing its ports until a new one replaces it.
-    "access.exposure": "to network: a new cluster, then setup all; to local: setup all",
-    "access.domain": "setup all (ingress, langfuse, litellm), then ui or config export",
-    "access.ports.langfuse": "setup langfuse, then ui",
-    "access.ports.https": "a new cluster, then setup all",
-    "access.ports.kubernetes": "a new cluster, then config export",
-    "access.ports": "ui",
+    "ports.langfuse": "setup langfuse, then ui",
+    "ports": "ui",
     # The probe teams' models follow the default model groups, so their keys change too.
     "models": "setup ollama, setup litellm, then setup teams",
     "ollama": "setup ollama",
@@ -392,15 +299,6 @@ def upgrade(path: Path, document: dict[str, Any]) -> dict[str, Any]:
             soft_wrap=True,
         )
     return current
-
-
-def keys_set(table: BaseModel, prefix: str = "") -> set[str]:
-    """The dotted keys the file spelled out, as opposed to the ones left to their defaults."""
-    found: set[str] = set()
-    for name in table.model_fields_set:
-        value = getattr(table, name)
-        found |= keys_set(value, f"{prefix}{name}.") if isinstance(value, BaseModel) else {f"{prefix}{name}"}
-    return found
 
 
 def document(config: LabConfig) -> dict[str, Any]:
@@ -472,26 +370,14 @@ STARTER = f"""\
 # `llm-bonsai config show` prints the effective config and which setup step applies each change.
 version = {VERSION}
 
-[access]
-# "local": the web pages are forwarded to this machine's loopback by `llm-bonsai ui`, and nothing
-# listens on the network. "network": an ingress serves them over HTTPS to other machines, on
-# langfuse.<domain>, gateway.<domain> and prometheus.<domain>; see docs/configuration.md first.
-exposure = "local"
-# The host name the lab's web pages are reached on. With local exposure the name must resolve to
-# loopback: localhost, or a name you map to 127.0.0.1 in /etc/hosts (browsers resolve *.localhost to
-# loopback by themselves). With network exposure, it and its subdomains must resolve to the lab host.
-domain = "localhost"
-
-[access.ports]
-# The local ports `llm-bonsai ui` serves each page on. Langfuse only accepts logins on the exact
-# URL it was installed with, so after changing its port or the domain run `llm-bonsai setup langfuse`.
+[ports]
+# The local ports `llm-bonsai ui` serves each page on, at localhost. Langfuse only accepts logins on the
+# exact URL it was installed with, so after changing its port run `llm-bonsai setup langfuse`. When the
+# lab host publishes the lab to your network ([publish] in its host.toml), it serves the pages over
+# HTTPS instead, and these aren't used.
 langfuse = 3000
 gateway = 4000
 prometheus = 9090
-# With network exposure, the ports the lab host publishes: every page over HTTPS, and the Kubernetes
-# API that `config export` points other machines at. Published when the cluster is created.
-https = 8443
-kubernetes = 16443
 
 # The model groups the gateway offers, all served by Ollama. The list replaces the defaults below as a
 # whole, and needs at least one "chat" and one "embed" group: the first of each is the default that

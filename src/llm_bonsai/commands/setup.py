@@ -5,9 +5,13 @@ from typing import Annotated
 import typer
 
 from llm_bonsai import report
+from llm_bonsai.clients.lab import Lab
 from llm_bonsai.commands.context import installer_of, lab_of, on_lab_host
+from llm_bonsai.config.access import Access
 from llm_bonsai.core import teams
 from llm_bonsai.core.install import infra, preflight, prometheus
+from llm_bonsai.core.pages import ingress_installed
+from llm_bonsai.errors import LabError
 
 app = typer.Typer(
     rich_markup_mode="markdown",
@@ -29,24 +33,46 @@ def where(ctx: typer.Context) -> None:
         report.note(f"Setting up the lab on the lab host {host}, through its Kubernetes API.")
 
 
+def recorded_access(lab: Lab) -> Access:
+    """How people reach the pages, refusing to guess for a network lab whose cluster has no record of its lab
+    host: guessing local would remove its Ingresses and move Langfuse's login to localhost."""
+    if lab.host_facts is None and ingress_installed(lab.kube):
+        raise LabError(
+            "this cluster serves the lab through an ingress, but has no record of what its lab host publishes; "
+            "run `llm-bonsai setup cluster` on the lab host first"
+        )
+    return lab.access
+
+
 @app.command("preflight")
 def preflight_command(ctx: typer.Context) -> None:
     """Check the host against the hard requirements (OS, Docker memory and CPUs, disk, tool versions). Read-only."""
-    location = lab_of(ctx).location
-    location.require_lab_host("setup preflight")
-    if not preflight.run(location.kube_context):
+    lab = lab_of(ctx)
+    lab.location.require_lab_host("setup preflight")
+    if not preflight.run(lab.location.kube_context, lab.host_config.cluster):
         raise typer.Exit(code=1)
 
 
 @app.command("cluster")
 def cluster(ctx: typer.Context) -> None:
-    """Start the lab's own minikube profile (6 CPUs, 14 GiB, 40 GB of disk), plus metrics-server.
+    """Start the lab's own minikube profile as host.toml says (default 6 CPUs, 14 GiB, 40 GB), plus metrics-server.
 
-    With network exposure, a new cluster also publishes the HTTPS and Kubernetes API ports on this machine.
+    With [publish] in host.toml, a new cluster also publishes the HTTPS and Kubernetes API ports on this
+    machine. Either way, what it runs is recorded in the cluster, for workstations.
     """
     lab = lab_of(ctx)
     lab.location.require_lab_host("setup cluster")
-    infra.create_cluster(lab.location.minikube_profile, lab.config.access)
+    host = lab.host_config
+    infra.create_cluster(lab.location.minikube_profile, host)
+    found = installer_of(ctx).record_host(host)
+    report.line(("✓ lab host: ", "bold green"), found.describe())
+    if found.publish is None:
+        report.note("Next: `llm-bonsai setup all`.")
+    else:
+        report.note(
+            "Next: `llm-bonsai config export` for your workstation, then `llm-bonsai setup all` from there "
+            "(docs/install.md)."
+        )
 
 
 @app.command("namespaces")
@@ -99,7 +125,7 @@ def clickhouse_operator(ctx: typer.Context) -> None:
 @app.command("langfuse")
 def langfuse(ctx: typer.Context) -> None:
     """Install Langfuse v4 with ClickHouse, Postgres, Valkey and SeaweedFS (first run: up to 15 min)."""
-    installer_of(ctx).install_langfuse(lab_of(ctx).config)
+    installer_of(ctx).install_langfuse(recorded_access(lab_of(ctx)))
 
 
 @app.command("litellm")
@@ -118,7 +144,7 @@ def litellm(
 def ingress(ctx: typer.Context) -> None:
     """With network exposure: Traefik, the lab's CA, and an Ingress per page over HTTPS. With local
     exposure: removes the Ingresses."""
-    installer_of(ctx).install_ingress(lab_of(ctx).config)
+    installer_of(ctx).install_ingress(recorded_access(lab_of(ctx)))
 
 
 @app.command("all")
@@ -131,7 +157,7 @@ def all_steps(ctx: typer.Context) -> None:
         with lab.gateway.admin() as admin:
             teams.ensure_teams(admin, lab.env, teams.planned(lab.config), prune=False, confirm=lambda what: None)
 
-    installer_of(ctx).install_all(lab.config, then=[("teams", ensure_teams)])
+    installer_of(ctx).install_all(lab.config, recorded_access(lab), then=[("teams", ensure_teams)])
 
 
 @app.command("teams")
@@ -164,5 +190,5 @@ def prometheus_command(ctx: typer.Context) -> None:
     with lab.gateway.admin() as admin:
         scrape_key = prometheus.ensure_scrape_key(admin, lab.env)
     installer_of(ctx).install_prometheus(scrape_key)
-    prometheus_url = lab.config.access.url("prometheus")
+    prometheus_url = lab.access.url("prometheus")
     report.line(("✓ Prometheus is up; ", "bold green"), f"`llm-bonsai ui` lists it: {prometheus_url}")

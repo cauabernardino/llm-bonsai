@@ -7,7 +7,7 @@ Each is read into frozen pydantic models that refuse unknown keys and wrong type
 import re
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Any, get_args
+from typing import Annotated, Any, get_args
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, ValidationError
 
@@ -20,6 +20,16 @@ class Table(BaseModel):
     """A table of the file: unknown keys and wrong types are errors, never silently a default."""
 
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
+
+
+def unprivileged_port(port: int) -> int:
+    # Below 1024 only root may listen, so `ui` couldn't forward to it, nor Docker publish it for every user.
+    if not 1024 <= port <= 65535:
+        raise ValueError("must be between 1024 and 65535")
+    return port
+
+
+Port = Annotated[int, AfterValidator(unprivileged_port)]
 
 
 def matching(pattern: re.Pattern[str], described: str) -> AfterValidator:
@@ -102,3 +112,12 @@ def table_at(loc: tuple[int | str, ...], root: type[BaseModel]) -> type[BaseMode
             raise LookupError(f"{part} isn't a table")
         model = found
     return model
+
+
+def keys_set(table: BaseModel, prefix: str = "") -> set[str]:
+    """The dotted keys the file spelled out, as opposed to the ones left to their defaults."""
+    found: set[str] = set()
+    for name in table.model_fields_set:
+        value = getattr(table, name)
+        found |= keys_set(value, f"{prefix}{name}.") if isinstance(value, BaseModel) else {f"{prefix}{name}"}
+    return found

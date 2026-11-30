@@ -9,6 +9,7 @@ from rich.text import Text
 from llm_bonsai.catalog import COMPONENTS
 from llm_bonsai.clients.kube import Kube
 from llm_bonsai.commands.status import memory_cells, memory_total, show
+from llm_bonsai.config.host_config import Cluster
 from llm_bonsai.config.location import LabLocation
 from llm_bonsai.core.status import GIB, ComponentStatus, assess, capacity_note, quantity, unhealthy
 from llm_bonsai.errors import LabError
@@ -140,8 +141,12 @@ def test_the_docker_vms_capacity_is_called_out() -> None:
             {"metadata": {"name": "n"}, "status": {"allocatable": {"cpu": cpu, "memory": memory}}}
         )
 
-    assert "The node reports 14 CPUs and 16.6 GiB, the Docker host's" in (capacity_note(node("14", "17395116Ki")) or "")
-    assert capacity_note(node("6", "14Gi")) is None
+    cluster = Cluster()
+    assert "The node reports 14 CPUs and 16.6 GiB, the Docker host's" in (
+        capacity_note(node("14", "17395116Ki"), cluster) or ""
+    )
+    assert capacity_note(node("6", "14Gi"), cluster) is None
+    assert capacity_note(node("8", "15Gi"), Cluster(cpus=8, memory_gib=15)) is None  # what host.toml gave it
 
 
 def test_the_total_names_the_pods_it_couldnt_count() -> None:
@@ -200,6 +205,8 @@ class FakeKube(Kube):
             raise LabError("no kube context 'lab-ctx': create the lab's cluster with `llm-bonsai setup cluster`")
 
     def kubectl(self, *args: str, namespace: str | None = None, stdin: str | None = None) -> str:
+        if "configmap" in args:
+            return ""  # a cluster with no record of its lab host
         if "--raw" in args:
             raise LabError("metrics-server isn't there")
         if "nodes" in args:

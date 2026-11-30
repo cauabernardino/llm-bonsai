@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 import httpx
@@ -9,7 +10,10 @@ from typer.testing import CliRunner
 from llm_bonsai.cli import app, describe, unreachable
 from llm_bonsai.clients import shell
 from llm_bonsai.commands.probe import concurrency_levels
-from llm_bonsai.config.lab_config import Access, Ports
+from llm_bonsai.config import host_config
+from llm_bonsai.config.access import Access
+from llm_bonsai.config.host_config import HostSettings, Publish
+from llm_bonsai.config.lab_config import Ports
 from llm_bonsai.core import ollama, pages
 from llm_bonsai.errors import LabError
 
@@ -53,6 +57,64 @@ def test_teardown_from_another_machine_names_the_lab_host_it_would_wipe(
     monkeypatch.setattr("llm_bonsai.clients.kube.run", run)
     result = CliRunner().invoke(app, ["teardown"], input="n\n")
     assert "Delete the lab's releases and all their data on the lab host bonsai.lan?" in result.output
+
+
+def test_setup_refuses_to_guess_local_for_a_network_lab_with_no_record_of_its_host(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("LLM_BONSAI_CONTEXT", "lab-ctx")
+
+    def run(*cmd: str, **kwargs: object) -> str:
+        if "get-contexts" in cmd:
+            return "lab-ctx\n"
+        return "ingress.networking.k8s.io/langfuse\n" if "ingress" in cmd else ""  # Ingresses, but no ConfigMap
+
+    monkeypatch.setattr("llm_bonsai.clients.kube.run", run)
+    result = CliRunner().invoke(app, ["setup", "langfuse"])
+    assert isinstance(result.exception, LabError) and "setup cluster` on the lab host first" in str(result.exception)
+
+
+def test_config_show_puts_host_toml_next_to_what_the_cluster_runs(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("LLM_BONSAI_HOME", str(tmp_path))
+    monkeypatch.setenv("LLM_BONSAI_CONTEXT", "lab-ctx")
+    (tmp_path / "host.toml").write_text('version = 1\n[publish]\ndomain = "bonsai.lan"\nhttps = 9443\n')
+    recorded = host_config.facts_configmap(HostSettings(publish=Publish(domain="bonsai.lan")))  # created on 8443
+
+    def run(*cmd: str, **kwargs: object) -> str:
+        if "get-contexts" in cmd:
+            return "lab-ctx\n"
+        return json.dumps(recorded) if "configmap" in cmd else ""
+
+    monkeypatch.setattr("llm_bonsai.clients.kube.run", run)
+
+    def resolves(name: str) -> bool:
+        return True
+
+    monkeypatch.setattr(pages, "resolves", resolves)
+    result = CliRunner().invoke(app, ["config", "show"], terminal_width=200)
+    assert result.exit_code == 0, result.output
+    rows = {line.split()[0]: line.split()[1:] for line in result.output.splitlines() if line.startswith(" publish.")}
+    assert rows["publish.https"] == ["9443", "file", "8443"] and rows["publish.kubernetes"][1:] == ["default", "16443"]
+    assert "In yellow, what the cluster runs differs from host.toml" in result.output
+    assert result.output.index("Host config") < result.output.index("Lab config")
+
+
+def test_config_show_without_a_cluster_still_shows_both_files(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("LLM_BONSAI_HOME", str(tmp_path))
+    (tmp_path / "host.toml").write_text('version = 1\n[publish]\ndomain = "bonsai.lan"\n')
+
+    def no_cluster(*cmd: str, **kwargs: object) -> str:
+        raise LabError("kubectl not found on PATH")
+
+    monkeypatch.setattr("llm_bonsai.clients.kube.run", no_cluster)
+    result = CliRunner().invoke(app, ["config", "show"], terminal_width=200)
+    assert result.exit_code == 0, result.output
+    assert "Couldn't read what the lab host runs" in result.output
+    domain = next(line for line in result.output.splitlines() if "publish.domain" in line)
+    assert domain.split()[1:] == ["bonsai.lan", "file", "unknown"]
+    assert "ports.langfuse" in result.output
 
 
 def test_concurrency_levels_are_sorted_and_deduplicated() -> None:
@@ -100,18 +162,18 @@ def test_verbose_echoes_each_command_to_stderr(
     assert capsys.readouterr().err == "$ true\n"
 
 
-def test_ui_serves_each_page_on_the_lab_configs_domain_and_ports() -> None:
-    access = Access(domain="bonsai.test", ports=Ports(langfuse=3100, gateway=4100, prometheus=9100))
+def test_ui_serves_each_page_on_the_lab_configs_ports() -> None:
+    access = Access(Ports(langfuse=3100, gateway=4100, prometheus=9100))
     assert [(page.port, page.url) for page in pages.pages(access, prometheus=True)] == [
-        (3100, "http://bonsai.test:3100"),
-        (4100, "http://bonsai.test:4100/ui"),
-        (9100, "http://bonsai.test:9100"),
+        (3100, "http://localhost:3100"),
+        (4100, "http://localhost:4100/ui"),
+        (9100, "http://localhost:9100"),
     ]
     assert [page.name for page in pages.pages(Access(), prometheus=False)] == ["Langfuse", "LiteLLM UI"]
 
 
 def test_with_network_exposure_ui_lists_the_ingress_urls_and_prometheus_login() -> None:
-    network = pages.pages(Access(exposure="network", domain="bonsai.lan"), prometheus=True)
+    network = pages.pages(Access(publish=Publish(domain="bonsai.lan")), prometheus=True)
     assert [page.url for page in network] == [
         "https://langfuse.bonsai.lan:8443",
         "https://gateway.bonsai.lan:8443/ui",
@@ -124,15 +186,20 @@ def test_config_export_needs_network_exposure_and_a_new_directory(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.setenv("LLM_BONSAI_HOME", str(tmp_path))
+    monkeypatch.setenv("LLM_BONSAI_CONTEXT", "lab-ctx")
+    facts: dict[str, object] = {}  # the cluster's record of its lab host: none yet
+
+    def run(*cmd: str, **kwargs: object) -> str:
+        return "lab-ctx\n" if "get-contexts" in cmd else (json.dumps(facts) if facts else "")
+
+    monkeypatch.setattr("llm_bonsai.clients.kube.run", run)
     local = CliRunner().invoke(app, ["config", "export", str(tmp_path / "out")])
-    assert isinstance(local.exception, LabError) and 'exposure = "network"' in str(local.exception)
-    (tmp_path / "bonsai.toml").write_text('version = 1\n[access]\nexposure = "network"\ndomain = "bonsai.lan"\n')
+    assert isinstance(local.exception, LabError) and "add [publish]" in str(local.exception)
+    facts.update(host_config.facts_configmap(HostSettings(publish=Publish(domain="bonsai.lan"))))
     (tmp_path / "taken").mkdir()
     (tmp_path / "taken" / "file").touch()
     taken = CliRunner().invoke(app, ["config", "export", str(tmp_path / "taken")])
     assert isinstance(taken.exception, LabError) and "isn't an empty directory" in str(taken.exception)
-    no_ca = CliRunner().invoke(app, ["config", "export", str(tmp_path / "out")])
-    assert isinstance(no_ca.exception, LabError) and "setup ingress" in str(no_ca.exception)
 
 
 def test_ui_warns_when_langfuse_was_installed_for_another_url() -> None:
@@ -166,10 +233,10 @@ def test_config_init_writes_the_starter_once(monkeypatch: pytest.MonkeyPatch, tm
 
 def test_config_show_prints_the_effective_config_as_a_file(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("LLM_BONSAI_HOME", str(tmp_path))
-    (tmp_path / "bonsai.toml").write_text('version = 1\n[access]\ndomain = "bonsai.localhost"\n')
+    (tmp_path / "bonsai.toml").write_text("version = 1\n[ports]\nlangfuse = 3100\n")
     assert CliRunner().invoke(app, ["config", "show"]).exit_code == 0
     toml = CliRunner().invoke(app, ["config", "show", "--format", "toml"])
-    assert toml.output.startswith("version = 1\n") and 'domain = "bonsai.localhost"' in toml.output
+    assert toml.output.startswith("version = 1\n") and "langfuse = 3100" in toml.output
 
 
 def test_a_broken_config_doesnt_block_commands_that_dont_need_it(

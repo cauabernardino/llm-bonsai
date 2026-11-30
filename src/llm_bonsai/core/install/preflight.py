@@ -19,22 +19,22 @@ from rich.text import Text
 
 from llm_bonsai import report
 from llm_bonsai.clients.shell import trace
-from llm_bonsai.core.install.infra import CLUSTER_CPUS, CLUSTER_DISK_GB, CLUSTER_MEMORY_GIB, KUBERNETES_VERSION
+from llm_bonsai.config.host_config import Cluster
+from llm_bonsai.core.install.infra import KUBERNETES_VERSION
 
 GIB = 1024**3
 SUPPORTED_SYSTEMS = {"Darwin": "macOS", "Linux": "Linux"}
 SUPPORTED_ARCHS = {"arm64": "arm64", "aarch64": "arm64", "x86_64": "amd64", "amd64": "amd64"}
-# Docker needs room for its own processes and image unpacking on top of the cluster's limit.
-MIN_DOCKER_MEMORY_GIB = CLUSTER_MEMORY_GIB + 2.5
-# Native Docker shares the machine's RAM, and the cluster's limit is a cap, not a reservation (the lab peaks
-# around 9.5 GiB, docs/memory.md). minikube refuses a limit bigger than the machine, and only warns when it
-# leaves under 1 GiB for the system, so preflight does the same.
-MIN_NATIVE_MEMORY_GIB = CLUSTER_MEMORY_GIB + 1
+# Margins on top of the cluster's memory (host.toml). Docker Desktop's VM needs room for Docker's own processes
+# and image unpacking on top of the cluster's limit. Native Docker shares the machine's RAM, and the cluster's
+# limit is a cap, not a reservation (the lab peaks around 9.5 GiB, docs/memory.md): minikube refuses a limit
+# bigger than the machine, and only warns when it leaves under 1 GiB for the system, so preflight does the same.
+DOCKER_DESKTOP_MARGIN_GIB = 2.5
+NATIVE_MARGIN_GIB = 1
 # Docker Desktop's memory setting in GB shows up as a bit less MemTotal: 17 GB reads as ~16.6 GiB.
-DOCKER_DESKTOP_MEMORY_GB = 17
+DESKTOP_SETTING_MARGIN_GB = 3
 # What the host OS keeps for itself next to Docker Desktop's VM.
 MIN_HOST_HEADROOM_GIB = 4
-MIN_FREE_DISK_GIB = CLUSTER_DISK_GB
 # x86 (AVX-512 BF16, AMX) and arm64 spellings in /proc/cpuinfo.
 BF16_FLAGS = {"avx512_bf16", "amx_bf16", "bf16"}
 
@@ -252,37 +252,38 @@ def requirement(name: str, found: str, needed: str, met: bool, fix: str | None =
     return Check(name, found, needed, status, None if met else fix)
 
 
-def resources_fix(host: Host, docker: Docker, memory: bool) -> str:
+def resources_fix(host: Host, docker: Docker, memory: bool, cluster: Cluster) -> str:
     """Where to give Docker more memory (or CPUs) on this kind of host."""
     if host.wsl:
         key = "memory" if memory else "processors"
         return f"raise `{key}=` under [wsl2] in %UserProfile%\\.wslconfig, then `wsl --shutdown`"
     if docker.in_vm:
-        setting = f"Memory ≥ {DOCKER_DESKTOP_MEMORY_GB} GB" if memory else "CPUs"
+        setting = f"Memory ≥ {cluster.memory_gib + DESKTOP_SETTING_MARGIN_GB} GB" if memory else "CPUs"
         return f"Docker Desktop → Settings → Resources → {setting}"
     return f"use a machine with more {'RAM' if memory else 'CPUs'}"
 
 
-def memory_check(host: Host, docker: Docker) -> Check:
-    found, fix = f"{docker.memory_gib:.1f} GiB", resources_fix(host, docker, memory=True)
+def memory_check(host: Host, docker: Docker, cluster: Cluster) -> Check:
+    found, fix = f"{docker.memory_gib:.1f} GiB", resources_fix(host, docker, memory=True, cluster=cluster)
     if docker.in_vm:
-        return requirement("Memory for Docker", found, f"≥ {MIN_DOCKER_MEMORY_GIB:g} GiB",
-                           docker.memory_gib >= MIN_DOCKER_MEMORY_GIB, fix)  # fmt: skip
-    if docker.memory_gib < CLUSTER_MEMORY_GIB:  # minikube refuses to start the cluster
-        return requirement("Memory for Docker", found, f"≥ {CLUSTER_MEMORY_GIB} GiB", False, fix)
+        need = cluster.memory_gib + DOCKER_DESKTOP_MARGIN_GIB
+        return requirement("Memory for Docker", found, f"≥ {need:g} GiB", docker.memory_gib >= need, fix)
+    if docker.memory_gib < cluster.memory_gib:  # minikube refuses to start the cluster
+        return requirement("Memory for Docker", found, f"≥ {cluster.memory_gib} GiB", False, fix)
+    need = cluster.memory_gib + NATIVE_MARGIN_GIB
     return requirement(
-        "Memory for Docker", found, f"≥ {MIN_NATIVE_MEMORY_GIB:g} GiB",
-        docker.memory_gib >= MIN_NATIVE_MEMORY_GIB,
+        "Memory for Docker", found, f"≥ {need:g} GiB",
+        docker.memory_gib >= need,
         "minikube warns that under 1 GiB is left for the system; run this machine without a desktop", soft=True,
     )  # fmt: skip
 
 
-def docker_checks(host: Host, docker: Docker) -> list[Check]:
+def docker_checks(host: Host, docker: Docker, cluster: Cluster) -> list[Check]:
     results = [
         requirement("Docker", docker.version, "running", True),
-        memory_check(host, docker),
-        requirement("CPUs for Docker", str(docker.cpus), f"≥ {CLUSTER_CPUS}", docker.cpus >= CLUSTER_CPUS,
-                    resources_fix(host, docker, memory=False)),
+        memory_check(host, docker, cluster),
+        requirement("CPUs for Docker", str(docker.cpus), f"≥ {cluster.cpus}", docker.cpus >= cluster.cpus,
+                    resources_fix(host, docker, memory=False, cluster=cluster)),
     ]  # fmt: skip
     # Only Docker Desktop's VM takes its whole size from the host up front; native Docker is covered by the
     # memory check above. Inside WSL2 the Windows host's RAM isn't visible, so its headroom can't be judged.
@@ -296,8 +297,11 @@ def docker_checks(host: Host, docker: Docker) -> list[Check]:
     return results
 
 
-def checks(host: Host) -> list[Check]:
-    """The hard requirements (FAIL blocks the lab) and the soft ones (WARN)."""
+DEFAULT_CLUSTER = Cluster()
+
+
+def checks(host: Host, cluster: Cluster = DEFAULT_CLUSTER) -> list[Check]:
+    """The hard requirements (FAIL blocks the lab) and the soft ones (WARN), for the cluster host.toml asks for."""
     results = [
         requirement("Operating system", host.os_name, "macOS or Linux", host.system in SUPPORTED_SYSTEMS,
                     "on Windows, run it inside WSL2 (a Linux distribution)"),
@@ -305,7 +309,7 @@ def checks(host: Host) -> list[Check]:
     ]  # fmt: skip
 
     if host.docker is not None:
-        results += docker_checks(host, host.docker)
+        results += docker_checks(host, host.docker, cluster)
     else:
         if not host.docker_cli:
             fix = install_hint(host, "docker")
@@ -320,8 +324,8 @@ def checks(host: Host) -> list[Check]:
         results.append(requirement("Docker", "not running" if host.docker_cli else "missing", "running", False, fix))
 
     results.append(
-        requirement("Free disk", f"{host.free_disk_gib:.0f} GiB at {host.disk_path}", f"≥ {MIN_FREE_DISK_GIB} GiB",
-                    host.free_disk_gib >= MIN_FREE_DISK_GIB, "free up space where Docker keeps its data")
+        requirement("Free disk", f"{host.free_disk_gib:.0f} GiB at {host.disk_path}", f"≥ {cluster.disk_gb} GiB",
+                    host.free_disk_gib >= cluster.disk_gb, "free up space where Docker keeps its data")
     )  # fmt: skip
 
     for tool in TOOLS:
@@ -345,7 +349,7 @@ STATUS_TEXT = {
 }
 
 
-def render(host: Host, results: list[Check]) -> None:
+def render(host: Host, results: list[Check], cluster: Cluster) -> None:
     rows = report.table("", "check", "found", "needs", title="Requirements")
     for check in results:
         rows.add_row(STATUS_TEXT[check.status], check.name, check.found, check.needed)
@@ -369,7 +373,7 @@ def render(host: Host, results: list[Check]) -> None:
     else:
         first = (
             f"Create the cluster: `llm-bonsai setup cluster` (minikube profile {host.lab_context} on Docker, "
-            f"{CLUSTER_CPUS} CPUs, {CLUSTER_MEMORY_GIB} GiB, {CLUSTER_DISK_GB} GB of disk)"
+            f"{cluster.cpus} CPUs, {cluster.memory_gib} GiB, {cluster.disk_gb} GB of disk, from host.toml)"
         )
     nexts = [
         first,
@@ -382,9 +386,9 @@ def render(host: Host, results: list[Check]) -> None:
     report.show(report.panel("Ready", report.bullets(nexts), style="green"))
 
 
-def run(lab_context: str) -> bool:
+def run(lab_context: str, cluster: Cluster) -> bool:
     """Print the checks; True when no hard requirement failed."""
     host = collect(lab_context)
-    results = checks(host)
-    render(host, results)
+    results = checks(host, cluster)
+    render(host, results, cluster)
     return all(check.status is not Status.FAIL for check in results)

@@ -28,8 +28,10 @@ from llm_bonsai.catalog import (
 from llm_bonsai.clients.kube import Kube
 from llm_bonsai.clients.lab import Lab
 from llm_bonsai.clients.shell import run
+from llm_bonsai.config.access import Access
 from llm_bonsai.config.env import EnvFile
-from llm_bonsai.config.lab_config import PAGES, Access, LabConfig
+from llm_bonsai.config.host_config import HostSettings, Publish, facts_configmap
+from llm_bonsai.config.lab_config import PAGES, LabConfig
 from llm_bonsai.config.location import infra_file
 from llm_bonsai.core.install import credentials, ingress
 from llm_bonsai.errors import LabError
@@ -80,13 +82,11 @@ LANGFUSE = Chart(
     values="langfuse/values.yaml",
 )
 
-CLUSTER_CPUS = 6
-CLUSTER_MEMORY_GIB = 14
-CLUSTER_DISK_GB = 40
 # Pinned so the cluster doesn't change with the minikube version, and kubectl's version floor follows it.
 KUBERNETES_VERSION = "v1.37.0"
 # Where the API server listens inside minikube's node container.
 APISERVER_PORT = 8443
+GIB = 2**30
 
 # Where minikube's storage-provisioner keeps each volume: <root><namespace>/<claim name>.
 HOSTPATH_ROOT = "/tmp/hostpath-provisioner/"  # noqa: S108 (a path on the node, not a local temp file)
@@ -112,43 +112,77 @@ def orphaned_volumes(volumes: Iterable[dict[str, Any]]) -> tuple[list[str], list
     return names, paths
 
 
-def cluster_args(profile: str, access: Access) -> list[str]:
-    """`minikube start`'s arguments. With network exposure, Docker publishes the ingress and the API server
-    on every interface of the lab host; minikube only publishes ports when it creates the cluster."""
+def cluster_args(profile: str, host: HostSettings) -> list[str]:
+    """`minikube start`'s arguments, from the host config. With [publish], Docker publishes the ingress and the
+    API server on every interface of the lab host; minikube only publishes ports when it creates the cluster."""
+    cluster = host.cluster
     args = [
         "start", "-p", profile, "--driver=docker", f"--kubernetes-version={KUBERNETES_VERSION}",
-        f"--cpus={CLUSTER_CPUS}", f"--memory={CLUSTER_MEMORY_GIB}g", f"--disk-size={CLUSTER_DISK_GB}g",
+        f"--cpus={cluster.cpus}", f"--memory={cluster.memory_gib}g", f"--disk-size={cluster.disk_gb}g",
     ]  # fmt: skip
-    if access.network:
+    if host.publish is not None:
         args += [
-            f"--ports={access.ports.https}:{ingress.NODE_PORT}",
-            f"--ports={access.ports.kubernetes}:{APISERVER_PORT}",
+            f"--ports={host.publish.https}:{ingress.NODE_PORT}",
+            f"--ports={host.publish.kubernetes}:{APISERVER_PORT}",
         ]
     return args
 
 
-def create_cluster(profile: str, access: Access) -> None:
-    run("minikube", *cluster_args(profile, access), capture=False)
+def create_cluster(profile: str, host: HostSettings) -> None:
+    run("minikube", *cluster_args(profile, host), capture=False)
     run("minikube", "addons", "enable", "metrics-server", "-p", profile, capture=False)
 
 
-def unpublished(profile: str, access: Access) -> list[str]:
-    """What the lab host's cluster doesn't publish that network exposure needs, read from Docker."""
-    missing: list[str] = []
-    wanted = (
-        ("HTTPS", ingress.NODE_PORT, access.ports.https),
-        ("the Kubernetes API", APISERVER_PORT, access.ports.kubernetes),
+def published_on(profile: str, container_port: int) -> set[int]:
+    """The host ports Docker publishes a container port on, to every interface."""
+    try:
+        bindings = run("docker", "port", profile, f"{container_port}/tcp")
+    except LabError as error:
+        if "No public port" not in str(error):
+            raise  # Docker down, or the container missing: not something to record
+        return set()
+    return ingress.published_ports(bindings)
+
+
+def memory_cap_gib(profile: str) -> int | None:
+    """The memory limit Docker holds the cluster's container to, in GiB; None when it has none."""
+    limit = int(run("docker", "inspect", "-f", "{{.HostConfig.Memory}}", profile).strip() or 0)
+    return limit // GIB if limit else None
+
+
+def observed(wanted: HostSettings, memory_gib: int | None, https: set[int], kubernetes: set[int]) -> HostSettings:
+    """What the lab host's cluster runs, as Docker shows it. Docker caps the memory and publishes the ports;
+    the CPUs and disk are minikube settings it doesn't enforce, so they're recorded as host.toml asks."""
+
+    def pick(found: set[int], asked: int | None) -> int | None:
+        return asked if asked in found else min(found, default=None)
+
+    asked = wanted.publish
+    https_port = pick(https, asked.https if asked else None)
+    kubernetes_port = pick(kubernetes, asked.kubernetes if asked else None)
+    cluster = wanted.cluster.model_copy(update={"memory_gib": memory_gib or wanted.cluster.memory_gib})
+    publish = (
+        Publish(domain=asked.domain, https=https_port, kubernetes=kubernetes_port)
+        if asked and https_port and kubernetes_port
+        else None  # without [publish], there's no domain to reach published ports on
     )
-    for what, container_port, host_port in wanted:
-        try:
-            bindings = run("docker", "port", profile, f"{container_port}/tcp")
-        except LabError as error:
-            if "No public port" not in str(error):
-                raise  # Docker down or the container missing: not a reason to recreate the cluster
-            bindings = ""
-        if host_port not in ingress.published_ports(bindings):
-            missing.append(f"{what} on port {host_port}")
-    return missing
+    return HostSettings(cluster=cluster, publish=publish)
+
+
+def differences(wanted: HostSettings, found: HostSettings) -> list[str]:
+    """What host.toml asks for that the existing cluster doesn't have: it applies to a new cluster only."""
+    said: list[str] = []
+    if wanted.cluster.memory_gib != found.cluster.memory_gib:
+        said.append(
+            f"asks for {wanted.cluster.memory_gib} GiB of memory, but the cluster has {found.cluster.memory_gib}"
+        )
+    if wanted.publish != found.publish:
+
+        def ports(publish: Publish | None) -> str:
+            return f"HTTPS on {publish.https} and the Kubernetes API on {publish.kubernetes}" if publish else "nothing"
+
+        said.append(f"publishes {ports(wanted.publish)}, but the cluster publishes {ports(found.publish)}")
+    return said
 
 
 def delete_cluster(profile: str) -> None:
@@ -204,9 +238,9 @@ def litellm_values(config: LabConfig) -> dict[str, Any]:
     return {"gateway": {"config": {"proxy_config": proxy_config}}}
 
 
-def langfuse_values(config: LabConfig) -> dict[str, Any]:
-    """What the lab config sets in the Langfuse chart: the one URL its login works on."""
-    return {"langfuse": {"nextauth": {"url": config.access.langfuse_url}}}
+def langfuse_values(access: Access) -> dict[str, Any]:
+    """The one URL Langfuse's login works on, from the lab config's domain and what the lab host publishes."""
+    return {"langfuse": {"nextauth": {"url": access.langfuse_url}}}
 
 
 class Installer:
@@ -280,26 +314,39 @@ class Installer:
         self._kube.helm_upgrade(CLICKHOUSE_OPERATOR)
         self._kube.wait_for_crds("clickhouseclusters.clickhouse.com", "keeperclusters.clickhouse.com")
 
-    def install_langfuse(self, config: LabConfig) -> None:
-        self._kube.helm_upgrade(LANGFUSE, overlay=langfuse_values(config))
+    def install_langfuse(self, access: Access) -> None:
+        self._kube.helm_upgrade(LANGFUSE, overlay=langfuse_values(access))
         self._wait_ready(OBSERVABILITY_NAMESPACE, timeout_s=900)
 
-    def install_ingress(self, config: LabConfig) -> None:
+    def record_host(self, host: HostSettings) -> HostSettings:
+        """Record what the lab host's cluster runs and publishes, as Docker shows it, for every workstation to
+        read; on the lab host. What host.toml asks for and an existing cluster lacks is a warning, not a fact."""
+        profile = self._kube.location.minikube_profile
+        https, kubernetes = published_on(profile, ingress.NODE_PORT), published_on(profile, APISERVER_PORT)
+        found = observed(host, memory_cap_gib(profile), https, kubernetes)
+        if host.publish is None and (https or kubernetes):
+            ports = " and ".join(str(port) for port in sorted(https | kubernetes))
+            report.line(
+                ("warning: ", "bold yellow"),
+                f"host.toml has no [publish], but the cluster still publishes {ports} on every interface. "
+                "Nothing is served there once `setup all` removes the Ingresses, but the Kubernetes API still "
+                "answers: `llm-bonsai teardown --cluster`, `setup cluster` and `setup all` close them.",
+            )
+        for difference in differences(host, found):
+            report.line(
+                ("warning: ", "bold yellow"),
+                f"host.toml {difference}. It applies to a new cluster only: `llm-bonsai teardown "
+                "--cluster`, `setup cluster` and `setup all`, which deletes the lab's data.",
+            )
+        self._applied(self._kube.apply_objects([facts_configmap(found)]))
+        return found
+
+    def install_ingress(self, access: Access) -> None:
         """With network exposure, Traefik, the lab's CA and an Ingress per page; with local exposure, the
         Ingresses removed, so nothing is served even if the cluster publishes a port."""
-        access = config.access
         if not access.network:
             report.note(f"exposure is local: {self.remove_ingresses().strip()}")
             return
-        location = self._kube.location
-        if location.on_lab_host:
-            missing = unpublished(location.minikube_profile, access)
-            if missing:
-                raise LabError(
-                    f"the cluster doesn't publish {' or '.join(missing)}: minikube publishes ports only when it "
-                    "creates a cluster. Recreate it with `llm-bonsai teardown --cluster`, `setup cluster` and "
-                    "`setup all`, which deletes the lab's data."
-                )
         self._kube.helm_upgrade(ingress.TRAEFIK, overlay=ingress.traefik_values())
         self._reissue_for_another_domain(access)
         self._applied(self._kube.apply_objects(ingress.ca_objects(access)))
@@ -374,7 +421,9 @@ class Installer:
         self._kube.helm_upgrade(LITELLM, set_values, overlay=litellm_values(config), show_output=not quiet)
         self._wait_ready(GATEWAY_NAMESPACE, quiet=quiet)
 
-    def install_all(self, config: LabConfig, then: Sequence[tuple[str, Callable[[], None]]] = ()) -> None:
+    def install_all(
+        self, config: LabConfig, access: Access, then: Sequence[tuple[str, Callable[[], None]]] = ()
+    ) -> None:
         """Every install step in order, then the `then` steps, which need the lab running (teams)."""
         # Langfuse goes before LiteLLM so the gateway's first requests are traced.
         steps: list[tuple[str, Callable[[], None]]] = [
@@ -385,9 +434,9 @@ class Installer:
             ("valkey", self.install_valkey),
             ("cert-manager", self.install_cert_manager),
             ("clickhouse-operator", self.install_clickhouse_operator),
-            ("langfuse", partial(self.install_langfuse, config)),
+            ("langfuse", partial(self.install_langfuse, access)),
             ("litellm", partial(self.install_litellm, config)),
-            ("ingress", partial(self.install_ingress, config)),
+            ("ingress", partial(self.install_ingress, access)),
             *then,
         ]
         for number, (name, step) in enumerate(steps, start=1):

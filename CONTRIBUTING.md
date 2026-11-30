@@ -35,7 +35,7 @@ A PR that breaks one of these needs to say why.
 - **Tool floors and host requirements:** `src/llm_bonsai/core/install/preflight.py`. The kubectl floor follows the Kubernetes version.
 - **Python dependencies:** `pyproject.toml` sets the ranges, `uv.lock` pins them. Run `uv lock` after changing them; CI fails on a stale lock. Each range stops below the next breaking release, because `uv tool install` ignores the lock and the caps are all an installed CLI gets. Dependabot widens them monthly.
 
-When you bump a version, update the [Pinned versions](docs/pinned-versions.md) table, the version comment at the top of the values file, and, for Kubernetes or a tool floor, the requirements in the README's quick start.
+When you bump a version, update the [Pinned versions](docs/pinned-versions.md) table, the version comment at the top of the values file, and, for Kubernetes or a tool floor, the requirements in the README's quick start and in [Installing](docs/install.md#what-each-machine-needs).
 
 The default model groups and the lab config's schema are in `src/llm_bonsai/config/lab_config.py`; the gateway's model list and Ollama's pull list are generated from them (`core/install/infra.py`). The probe teams, their limits and `chat-broken` are in `src/llm_bonsai/catalog.py`; `core/teams.py` turns them and the lab config's teams into what the gateway should have.
 
@@ -50,8 +50,9 @@ src/llm_bonsai/           the package behind the `llm-bonsai` command
   report.py               output conventions every probe follows
   errors.py               LabError, the expected failure every layer raises
   config/                 location (lab home, kube context, infra files), env (.env, the only source of
-                          credentials), lab_config (bonsai.toml), toml_file (strict, versioned TOML, shared
-                          with eval suites)
+                          credentials), lab_config (bonsai.toml), host_config (host.toml, and what the lab
+                          host records in the cluster), access (the URLs, from both), toml_file (strict,
+                          versioned TOML, shared with eval suites)
   models/                 records, one module per context: base, lab, kube, gateway, usage, langfuse
   clients/                shell, Kube (pinned kubectl/helm), port-forward tunnels, Gateway, Langfuse, and
                           Lab: the clients one command uses, closed (with its port-forwards) when it ends
