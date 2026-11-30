@@ -96,6 +96,9 @@ def ask_lab_host(lab_host: str, name: str, request_pem: str, renew: bool) -> wor
                 f"llm-bonsai isn't on the PATH of a login shell on {lab_host}: install it there with "
                 f"`uv tool install` (into ~/.local/bin), and check `ssh {lab_host} sh -lc 'command -v llm-bonsai'`"
             ) from None
+        said = str(error).rpartition("error: ")[2]  # what llm-bonsai on the lab host said, without ssh's argv
+        if said != str(error):
+            raise LabError(f"the lab host {lab_host} refused: {' '.join(said.split())}") from None
         raise
     # A login shell's profile may print lines of its own before the answer, which is always the last.
     lines = [line for line in answer.splitlines() if line.strip()]

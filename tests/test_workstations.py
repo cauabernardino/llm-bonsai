@@ -234,6 +234,17 @@ def test_join_explains_what_the_lab_host_got_wrong(monkeypatch: pytest.MonkeyPat
     monkeypatch.setattr("llm_bonsai.commands.workstations.run", missing)
     result = CliRunner().invoke(app, ["join", "you@lab", "--name", "mac"])
     assert "isn't on the PATH of a login shell on you@lab" in str(result.exception)
+
+    def refused(*cmd: str, **kwargs: object) -> str:
+        raise LabError(
+            f"`{' '.join(cmd)}` exited with 1:\nerror: a workstation named mac already joined, from\n10.0.0.9"
+        )
+
+    monkeypatch.setattr("llm_bonsai.commands.workstations.run", refused)
+    result = CliRunner().invoke(app, ["join", "you@lab", "--name", "mac"])
+    assert (
+        str(result.exception) == "the lab host you@lab refused: a workstation named mac already joined, from 10.0.0.9"
+    )
     monkeypatch.setattr("llm_bonsai.commands.workstations.run", chatty)
     result = CliRunner().invoke(app, ["join", "you@lab", "--name", "mac"])
     assert isinstance(result.exception, LabError)
