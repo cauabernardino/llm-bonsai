@@ -10,7 +10,7 @@ and published ports without a copy of this file (see docs/adr/0003).
 """
 
 import tomllib
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Annotated, Any, Self
 
@@ -48,6 +48,9 @@ class Publish(Table):
 
 
 class HostSettings(Table):
+    """The machine's side of the lab. As recorded in the cluster, the memory and ports are what Docker shows;
+    the CPUs and disk are minikube settings, which its docker driver doesn't enforce on Linux."""
+
     cluster: Cluster = Cluster()
     publish: Publish | None = None  # None: local exposure, nothing published
 
@@ -100,15 +103,28 @@ def facts_configmap(host: HostSettings) -> dict[str, Any]:
     }
 
 
+def read_facts(configmap_data: Callable[[str, str], Mapping[str, str] | None]) -> HostSettings | None:
+    """The host's facts, read with a client's `configmap_data(namespace, name)`."""
+    return facts_from(configmap_data(FACTS_NAMESPACE, FACTS_CONFIGMAP))
+
+
 def facts_from(data: Mapping[str, str] | None) -> HostSettings | None:
     """The host's facts from the ConfigMap's data; None for a cluster that has none (not set up by this version)."""
     if data is None:
         return None
     tables: dict[str, dict[str, int]] = {}
-    for key, value in data.items():
-        table, _, name = key.partition(".")
-        tables.setdefault(table, {})[name] = int(value)
-    return HostSettings.model_validate(tables)
+    try:
+        for key, value in data.items():
+            table, _, name = key.partition(".")
+            tables.setdefault(table, {})[name] = int(value)
+        if "publish" in tables and set(tables["publish"]) != set(Publish.model_fields):
+            raise ValueError("publish needs both ports")
+        return HostSettings.model_validate(tables)
+    except (ValueError, ValidationError) as error:
+        raise LabError(
+            f"the cluster's record of its lab host ({FACTS_NAMESPACE}/{FACTS_CONFIGMAP}) is unreadable ({error}); "
+            "run `llm-bonsai setup cluster` on the lab host to write it again"
+        ) from None
 
 
 STARTER = f"""\

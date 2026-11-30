@@ -5,9 +5,13 @@ from typing import Annotated
 import typer
 
 from llm_bonsai import report
+from llm_bonsai.clients.lab import Lab
 from llm_bonsai.commands.context import installer_of, lab_of, on_lab_host
+from llm_bonsai.config.access import Access
 from llm_bonsai.core import teams
 from llm_bonsai.core.install import infra, preflight, prometheus
+from llm_bonsai.core.pages import ingress_installed
+from llm_bonsai.errors import LabError
 
 app = typer.Typer(
     rich_markup_mode="markdown",
@@ -27,6 +31,17 @@ def where(ctx: typer.Context) -> None:
     host = lab_of(ctx).kube.remote_host()
     if host:
         report.note(f"Setting up the lab on the lab host {host}, through its Kubernetes API.")
+
+
+def recorded_access(lab: Lab) -> Access:
+    """How people reach the pages, refusing to guess for a network lab whose cluster has no record of its lab
+    host: guessing local would remove its Ingresses and move Langfuse's login to localhost."""
+    if lab.host_facts is None and ingress_installed(lab.kube):
+        raise LabError(
+            "this cluster serves the lab through an ingress, but has no record of what its lab host publishes; "
+            "run `llm-bonsai setup cluster` on the lab host first"
+        )
+    return lab.access
 
 
 @app.command("preflight")
@@ -49,8 +64,8 @@ def cluster(ctx: typer.Context) -> None:
     lab.location.require_lab_host("setup cluster")
     host = lab.host_config
     infra.create_cluster(lab.location.minikube_profile, host)
-    installer_of(ctx).record_host(host)
-    report.line(("✓ lab host: ", "bold green"), host.describe())
+    found = installer_of(ctx).record_host(host)
+    report.line(("✓ lab host: ", "bold green"), found.describe())
 
 
 @app.command("namespaces")
@@ -103,7 +118,7 @@ def clickhouse_operator(ctx: typer.Context) -> None:
 @app.command("langfuse")
 def langfuse(ctx: typer.Context) -> None:
     """Install Langfuse v4 with ClickHouse, Postgres, Valkey and SeaweedFS (first run: up to 15 min)."""
-    installer_of(ctx).install_langfuse(lab_of(ctx).access)
+    installer_of(ctx).install_langfuse(recorded_access(lab_of(ctx)))
 
 
 @app.command("litellm")
@@ -122,7 +137,7 @@ def litellm(
 def ingress(ctx: typer.Context) -> None:
     """With network exposure: Traefik, the lab's CA, and an Ingress per page over HTTPS. With local
     exposure: removes the Ingresses."""
-    installer_of(ctx).install_ingress(lab_of(ctx).access)
+    installer_of(ctx).install_ingress(recorded_access(lab_of(ctx)))
 
 
 @app.command("all")
@@ -135,7 +150,7 @@ def all_steps(ctx: typer.Context) -> None:
         with lab.gateway.admin() as admin:
             teams.ensure_teams(admin, lab.env, teams.planned(lab.config), prune=False, confirm=lambda what: None)
 
-    installer_of(ctx).install_all(lab.config, lab.access, then=[("teams", ensure_teams)])
+    installer_of(ctx).install_all(lab.config, recorded_access(lab), then=[("teams", ensure_teams)])
 
 
 @app.command("teams")

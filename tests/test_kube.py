@@ -318,20 +318,35 @@ def test_local_exposure_only_removes_the_ingresses(monkeypatch: pytest.MonkeyPat
     assert any("delete" in call and ingress.SELECTOR in call for call in cluster.calls)
 
 
-def test_setup_cluster_refuses_to_record_ports_the_cluster_doesnt_publish(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+def test_setup_cluster_records_what_docker_shows_and_warns_about_the_rest(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    cluster = FakeCluster()  # `docker port` answers nothing: an older cluster, created without them
-    with pytest.raises(LabError, match="teardown --cluster") as raised:
-        installer(monkeypatch, cluster, EnvFile(tmp_path / ".env")).record_host(HostSettings(publish=Publish()))
-    assert "HTTPS on port 8443 or the Kubernetes API on port 16443, which host.toml asks for" in str(raised.value)
-    assert not cluster.applied
+    def docker(*cmd: str, **kwargs: object) -> str:
+        if "inspect" in cmd:
+            return f"{14 * infra.GIB}\n"
+        raise LabError("`docker port lab 30443/tcp` exited with 1: Error: No public port '30443/tcp' published")
 
-
-def test_setup_cluster_records_what_the_lab_host_runs(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     cluster = FakeCluster()
-    installer(monkeypatch, cluster, EnvFile(tmp_path / ".env")).record_host(HostSettings(cluster=Cluster(cpus=8)))
-    assert cluster.applied and not any(call[0] == "docker" for call in cluster.calls)  # nothing published to check
+    found = installer(monkeypatch, cluster, EnvFile(tmp_path / ".env")).record_host
+    monkeypatch.setattr(infra, "run", docker)  # after `installer`, which points infra.run at the fake cluster
+    recorded = found(HostSettings(publish=Publish()))
+    assert recorded == HostSettings()  # an older cluster, created without published ports
+    assert cluster.applied and "but the cluster publishes nothing" in capsys.readouterr().out
+
+
+def test_what_runs_is_read_from_docker_and_compared_with_host_toml() -> None:
+    wanted = HostSettings(cluster=Cluster(memory_gib=12), publish=Publish())
+    exact = infra.observed(wanted, 12, {8443}, {16443})
+    assert exact == wanted and infra.differences(wanted, exact) == []
+    # An existing cluster keeps what it was created with: Docker's memory cap and published ports win.
+    older = infra.observed(wanted, 14, {9443}, {16443})
+    assert older == HostSettings(cluster=Cluster(memory_gib=14), publish=Publish(https=9443))
+    assert infra.differences(wanted, older) == [
+        "12 GiB of memory, but the cluster has 14",
+        "to publish HTTPS on 8443 and the Kubernetes API on 16443, but the cluster publishes HTTPS on 9443 and "
+        "the Kubernetes API on 16443",
+    ]
+    assert infra.observed(HostSettings(), None, set(), set()) == HostSettings()  # no cap: as host.toml asks
 
 
 def test_the_cluster_is_sized_and_published_as_host_toml_says() -> None:
@@ -388,19 +403,19 @@ def test_a_ca_made_for_another_domain_is_issued_again() -> None:
     assert ingress.ca_for_another_domain({"spec": {"isCA": True}}, NETWORK)  # made before name constraints
 
 
-def test_only_an_unpublished_port_reads_as_a_cluster_to_recreate(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_only_an_unpublished_port_reads_as_nothing_published(monkeypatch: pytest.MonkeyPatch) -> None:
     def docker_down(*cmd: str, **kwargs: object) -> str:
         raise LabError("`docker port lab 30443/tcp` exited with 1: Cannot connect to the Docker daemon")
 
     monkeypatch.setattr(infra, "run", docker_down)
     with pytest.raises(LabError, match="Docker daemon"):
-        infra.unpublished("lab", Publish())
+        infra.published_on("lab", ingress.NODE_PORT)
 
     def unpublished(*cmd: str, **kwargs: object) -> str:
         raise LabError("`docker port …` exited with 1: Error: No public port '30443/tcp' published for lab")
 
     monkeypatch.setattr(infra, "run", unpublished)
-    assert infra.unpublished("lab", Publish()) == ["HTTPS on port 8443", "the Kubernetes API on port 16443"]
+    assert infra.published_on("lab", ingress.NODE_PORT) == set()
 
 
 def test_export_writes_a_private_lab_home_for_another_machine(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

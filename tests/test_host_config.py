@@ -85,3 +85,16 @@ def test_a_published_lab_needs_a_domain_other_machines_can_resolve(domain: str, 
     with pytest.raises(LabError, match=complaint):
         Access(domain=domain, publish=Publish())
     Access(domain=domain)  # fine for local exposure
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        {"cluster.cpus": "six"},  # not a number
+        {"publish.https": "8443"},  # half of [publish]
+        {"cluster.gpus": "1"},  # not a key
+    ],
+)
+def test_an_unreadable_record_says_to_write_it_again(data: dict[str, str]) -> None:
+    with pytest.raises(LabError, match="run `llm-bonsai setup cluster` on the lab host to write it again"):
+        host_config.facts_from(data)

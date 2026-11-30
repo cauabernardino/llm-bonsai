@@ -4,6 +4,7 @@ from dataclasses import replace
 
 import pytest
 
+from llm_bonsai.config.host_config import Cluster
 from llm_bonsai.core.install.preflight import (
     Check,
     Docker,
@@ -56,6 +57,15 @@ def test_native_linux_needs_the_cluster_plus_a_gib_to_spare() -> None:
     # Docker Engine inside a WSL2 distro: the distro's VM is the machine Docker sees.
     assert memory(15.4, wsl=True).status is Status.OK
     assert ".wslconfig" in (memory(13.0, wsl=True).fix or "")
+
+
+def test_preflight_follows_the_cluster_host_toml_asks_for() -> None:
+    small = Cluster(cpus=4, memory_gib=10, disk_gb=30)
+    machine = replace(LINUX, ram_gib=11.5, docker=replace(LINUX_DOCKER, memory_gib=11.5, cpus=4))
+    found = by_name(checks(machine, small))
+    assert found["Memory for Docker"].status is Status.OK and found["Memory for Docker"].needed == "≥ 11 GiB"
+    assert found["CPUs for Docker"].status is Status.OK and found["Free disk"].needed == "≥ 30 GiB"
+    assert by_name(checks(machine))["Memory for Docker"].status is Status.FAIL  # the default 14 GiB doesn't fit
 
 
 def test_wsl_skips_the_headroom_check_and_points_at_wslconfig() -> None:

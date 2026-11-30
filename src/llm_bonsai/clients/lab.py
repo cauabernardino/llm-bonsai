@@ -35,8 +35,9 @@ class Lab:
 
     @cached_property
     def host_facts(self) -> host_file.HostSettings | None:
-        """What the lab host's cluster runs and publishes, as `setup cluster` recorded it; None before that."""
-        return self.kube.host_facts()
+        """What the lab host's cluster runs and publishes, as `setup cluster` recorded it; None before that.
+        A cluster read, cached for the command."""
+        return host_file.read_facts(self.kube.configmap_data)
 
     @cached_property
     def access(self) -> Access:

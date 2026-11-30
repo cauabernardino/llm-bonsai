@@ -59,6 +59,34 @@ def test_teardown_from_another_machine_names_the_lab_host_it_would_wipe(
     assert "Delete the lab's releases and all their data on the lab host bonsai.lan?" in result.output
 
 
+def test_setup_refuses_to_guess_local_for_a_network_lab_with_no_record_of_its_host(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("LLM_BONSAI_CONTEXT", "lab-ctx")
+
+    def run(*cmd: str, **kwargs: object) -> str:
+        if "get-contexts" in cmd:
+            return "lab-ctx\n"
+        return "ingress.networking.k8s.io/langfuse\n" if "ingress" in cmd else ""  # Ingresses, but no ConfigMap
+
+    monkeypatch.setattr("llm_bonsai.clients.kube.run", run)
+    result = CliRunner().invoke(app, ["setup", "langfuse"])
+    assert isinstance(result.exception, LabError) and "setup cluster` on the lab host first" in str(result.exception)
+
+
+def test_config_show_without_a_cluster_still_checks_the_domain(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("LLM_BONSAI_HOME", str(tmp_path))
+    (tmp_path / "bonsai.toml").write_text('version = 1\n[access]\ndomain = "nowhere.invalid"\n')
+
+    def no_cluster(*cmd: str, **kwargs: object) -> str:
+        raise LabError("kubectl not found on PATH")
+
+    monkeypatch.setattr("llm_bonsai.clients.kube.run", no_cluster)
+    result = CliRunner().invoke(app, ["config", "show"])
+    assert result.exit_code == 0
+    assert "Couldn't read what the lab host runs" in result.output and "nowhere.invalid" in result.output
+
+
 def test_concurrency_levels_are_sorted_and_deduplicated() -> None:
     assert concurrency_levels("8,1,2,2") == [1, 2, 8]
 

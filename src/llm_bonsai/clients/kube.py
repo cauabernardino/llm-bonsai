@@ -8,7 +8,6 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from llm_bonsai.clients.shell import run
-from llm_bonsai.config.host_config import FACTS_CONFIGMAP, FACTS_NAMESPACE, HostSettings, facts_from
 from llm_bonsai.config.location import LabLocation, infra_file
 from llm_bonsai.errors import LabError
 from llm_bonsai.models.lab import Chart
@@ -87,10 +86,6 @@ class Kube:
             return None
         data: dict[str, object] = json.loads(found).get("data") or {}
         return {key: str(value) for key, value in data.items()}
-
-    def host_facts(self) -> HostSettings | None:
-        """What the lab host's cluster runs and publishes, as `setup cluster` recorded it; None before that."""
-        return facts_from(self.configmap_data(FACTS_NAMESPACE, FACTS_CONFIGMAP))
 
     def kubectl_json(self, *args: str, namespace: str | None = None) -> Any:
         return json.loads(self.kubectl(*args, "-o", "json", namespace=namespace))

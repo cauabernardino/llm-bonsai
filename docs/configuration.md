@@ -119,8 +119,8 @@ https = 8443                # every page, over HTTPS
 kubernetes = 16443          # the Kubernetes API, for workstations
 ```
 
-- **The cluster records what it runs.** `setup cluster` writes the cluster's size and published ports to the ConfigMap `kube-system/llm-bonsai-host`. Workstations build their URLs from it, so they need no copy of `host.toml`. `status` and `config show` print it.
-- **`host.toml` applies to a new cluster.** Docker publishes ports, and minikube sizes its node, only when the cluster is created. After a change: `teardown --cluster`, `setup cluster`, then `setup all`. `setup cluster` refuses to record ports that the cluster doesn't really publish.
+- **The cluster records what it runs.** `setup cluster` writes the cluster's size and published ports, as Docker shows them, to the ConfigMap `kube-system/llm-bonsai-host`. Workstations build their URLs from it, so they need no copy of `host.toml`. `status` and `config show` print it.
+- **`host.toml` applies to a new cluster.** Docker publishes ports, and minikube sizes its node, only when the cluster is created. After a change: `teardown --cluster`, `setup cluster`, then `setup all`. On an existing cluster, `setup cluster` warns about what `host.toml` asks for and the cluster lacks, and records what the cluster really has.
 - **Preflight follows `[cluster]`.** A smaller cluster on a smaller machine passes with matching checks.
 
 ## Network access
@@ -165,7 +165,7 @@ What other machines get:
    llm-bonsai setup cluster && llm-bonsai setup all    # setup all includes `setup ingress`
    ```
 
-   `setup cluster` refuses to record ports that the cluster doesn't publish. On Linux, Docker opens them around ufw and firewalld, so use network exposure only on a network you trust.
+   On a cluster that doesn't publish them, `setup cluster` warns and records that it publishes nothing. On Linux, Docker opens them around ufw and firewalld, so use network exposure only on a network you trust.
 
 **What `setup ingress` installs:**
 
