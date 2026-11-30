@@ -13,7 +13,11 @@ from llm_bonsai.commands.context import lab_of
 from llm_bonsai.config import lab_config
 from llm_bonsai.core.ollama import undeclared_downloads
 
-app = typer.Typer(help="The lab config, bonsai.toml in the lab home: domain, ports and models.", no_args_is_help=True)
+app = typer.Typer(
+    rich_markup_mode="markdown",
+    help="The lab config, bonsai.toml in the lab home: domain, ports, model groups, Ollama's memory and teams.",
+    no_args_is_help=True,
+)
 
 
 class ShowFormat(StrEnum):

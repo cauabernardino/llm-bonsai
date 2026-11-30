@@ -3,6 +3,7 @@
 import json
 from collections.abc import Sequence
 from datetime import date, datetime, timedelta
+from enum import StrEnum
 from typing import Annotated
 
 import typer
@@ -22,28 +23,28 @@ from llm_bonsai.core.usage import (
     today_utc,
     total,
 )
-from llm_bonsai.errors import LabError
 from llm_bonsai.models.usage import SpendMetrics
 
 
 def window(days: int | None, since: date | None, until: date | None, today: date) -> tuple[date, date]:
-    """The UTC days to report, both ends included: the last `days` up to today, or since..until."""
+    """The UTC days to report, both ends included: the last `days` up to today, or since..until.
+
+    Impossible combinations are usage errors (exit 2), refused before the gateway is asked.
+    """
     if days is not None and since is not None:
-        raise LabError("pass --days or --since, not both")
+        raise typer.BadParameter("pass --days or --since, not both")
     if until is not None and since is None:
-        raise LabError("--until needs --since")
+        raise typer.BadParameter("--until needs --since")
     if since is not None:
         end = until or today
         if since > end:
-            raise LabError(f"--since {since} is after {'--until ' + str(end) if until else 'today (UTC)'}")
+            raise typer.BadParameter(f"--since {since} is after {'--until ' + str(end) if until else 'today (UTC)'}")
         start = since
     else:
         count = 7 if days is None else days
-        if count < 1:
-            raise LabError("--days must be at least 1")
         start, end = today - timedelta(days=count - 1), today
     if (end - start).days + 1 > MAX_RANGE_DAYS:
-        raise LabError(f"the gateway reports at most {MAX_RANGE_DAYS} days at once; split the range")
+        raise typer.BadParameter(f"the gateway reports at most {MAX_RANGE_DAYS} days at once; split the range")
     return start, end
 
 
@@ -104,6 +105,14 @@ def print_table(rows: Sequence[Row], by: By, start: date, end: date) -> None:
     report.show(table)
 
 
+class UsageFormat(StrEnum):
+    table = "table"
+    json = "json"
+
+
+DAY = "YYYY-MM-DD"
+
+
 def command(
     ctx: typer.Context,
     by: Annotated[
@@ -117,9 +126,11 @@ def command(
             "keys now in that team."
         ),
     ] = None,
-    days: Annotated[int | None, typer.Option(help="The last N UTC days, today included (default 7).")] = None,
-    since: Annotated[datetime | None, typer.Option(formats=["%Y-%m-%d"], help="First UTC day.")] = None,
-    until: Annotated[datetime | None, typer.Option(formats=["%Y-%m-%d"], help="Last UTC day (default today).")] = None,
+    days: Annotated[int | None, typer.Option(min=1, help="The last N UTC days, today included (default 7).")] = None,
+    since: Annotated[datetime | None, typer.Option(formats=["%Y-%m-%d"], metavar=DAY, help="First UTC day.")] = None,
+    until: Annotated[
+        datetime | None, typer.Option(formats=["%Y-%m-%d"], metavar=DAY, help="Last UTC day (default today).")
+    ] = None,
     include_probe: Annotated[
         bool,
         typer.Option(
@@ -132,7 +143,10 @@ def command(
         bool,
         typer.Option("--include-deleted", help="Also count deleted teams and keys, whose history the gateway keeps."),
     ] = False,
-    as_json: Annotated[bool, typer.Option("--json", help="Print the rows as JSON instead of a table.")] = False,
+    fmt: Annotated[
+        UsageFormat,
+        typer.Option("--format", help="table, or json: the same rows and what was left out, for a script."),
+    ] = UsageFormat.table,
 ) -> None:
     """Requests, tokens and spend from the gateway, by team and member, end user or model group.
 
@@ -152,7 +166,7 @@ def command(
             include_probe=include_probe,
             include_deleted=include_deleted,
         )
-        if as_json:
+        if fmt is UsageFormat.json:
             print(json.dumps(document(found), indent=2))
             return
         print_usage(admin, found)

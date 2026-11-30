@@ -5,6 +5,7 @@ from typing import Any
 
 import httpx
 import pytest
+import typer
 
 from llm_bonsai.clients.gateway import GatewayAdmin
 from llm_bonsai.commands.usage import dollars, hidden_note, window
@@ -17,7 +18,6 @@ from llm_bonsai.core.usage import (
     by_team,
     key_label,
 )
-from llm_bonsai.errors import LabError
 from llm_bonsai.models.usage import DailyActivity, KeyMetadata, SpendMetrics
 
 TODAY = date(2026, 11, 29)
@@ -107,13 +107,12 @@ def test_the_window_is_the_last_seven_utc_days_by_default() -> None:
         (3, date(2026, 11, 1), None, "not both"),
         (None, None, date(2026, 11, 1), "--until needs --since"),
         (None, date(2026, 11, 5), date(2026, 11, 1), "is after"),
-        (0, None, None, "at least 1"),
     ],
 )
 def test_impossible_windows_are_refused(
     days: int | None, since: date | None, until: date | None, complaint: str
 ) -> None:
-    with pytest.raises(LabError, match=complaint):
+    with pytest.raises(typer.BadParameter, match=complaint):
         window(days, since, until, TODAY)
 
 
@@ -236,9 +235,9 @@ def test_keys_the_gateway_didnt_itemise_still_add_up_to_the_team() -> None:
 
 def test_ranges_past_the_gateways_cap_are_refused_before_asking() -> None:
     assert window(401, None, None, TODAY)[0] == date(2025, 10, 25)
-    with pytest.raises(LabError, match="at most 401 days"):
+    with pytest.raises(typer.BadParameter, match="at most 401 days"):
         window(402, None, None, TODAY)
-    with pytest.raises(LabError, match="is after today"):
+    with pytest.raises(typer.BadParameter, match="is after today"):
         window(None, date(2026, 12, 1), None, TODAY)
 
 

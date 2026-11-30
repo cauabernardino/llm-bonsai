@@ -14,12 +14,13 @@ from llm_bonsai.core.evals.scorers import SCORERS
 from llm_bonsai.core.evals.suite import Case, Suite
 
 app = typer.Typer(
+    rich_markup_mode="markdown",
     help="Eval suites: your own cases, a target and scorers, run as Langfuse experiments you can compare.",
     no_args_is_help=True,
 )
 
 SuiteName = Annotated[
-    str, typer.Argument(metavar="SUITE", help="The suite's name: evals/<SUITE>.toml in the lab home.")
+    str, typer.Argument(metavar="SUITE", help="The suite's name: `evals/SUITE.toml` in the lab home.")
 ]
 
 

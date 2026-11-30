@@ -21,7 +21,6 @@ from llm_bonsai import report
 from llm_bonsai.catalog import GATEWAY, PAYMENTS_AI
 from llm_bonsai.clients.lab import Lab
 from llm_bonsai.core.install.infra import Installer
-from llm_bonsai.errors import LabError
 
 RPM_LIMIT = 3
 BURST = 16
@@ -44,25 +43,10 @@ class Outcome:
     per_pod: str  # allowed per pod, e.g. "3 + 3"
 
 
-def wait_for_old_pods_gone(lab: Lab, timeout_s: float = 120) -> None:
-    """`helm --wait` returns once the new pods are Ready, while old ones may still be
-    shutting down. A port-forward reattaching at that moment can land on a dying pod
-    that accepts connections but never answers, so wait until only live pods remain."""
-    deadline = time.monotonic() + timeout_s
-    while time.monotonic() < deadline:
-        if not any(pod.terminating for pod in lab.gateway.pods(include_terminating=True)):
-            return
-        time.sleep(2)
-    raise LabError("old gateway pods still terminating")
-
-
 def deploy(lab: Lab, description: str, set_values: list[str]) -> None:
     with report.console.status(f"redeploying the gateway: {description} (helm upgrade, ~1 min)…"):
         Installer.of(lab).install_litellm(lab.config, set_values, quiet=True)
-        wait_for_old_pods_gone(lab)
-        # The CLI's own port-forward was pinned to a pod that is now gone; reconnect to a live one.
-        lab.gateway.reconnect()
-        lab.gateway.require(wait_s=90)
+        lab.gateway.after_redeploy()
     report.note(f"  redeployed the gateway: {description}")
     deployment = lab.kube.kubectl_json("get", "deploy", GATEWAY.name, namespace=GATEWAY.namespace)
     env = deployment["spec"]["template"]["spec"]["containers"][0].get("env", [])
