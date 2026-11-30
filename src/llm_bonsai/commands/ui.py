@@ -21,6 +21,8 @@ from llm_bonsai.core.pages import (
 )
 from llm_bonsai.errors import LabError
 
+LOGINS = "Logins name the lab's credentials: `llm-bonsai credentials show NAME` prints one."
+
 
 def command(ctx: typer.Context) -> None:
     """Serve Langfuse, the LiteLLM UI and, if installed, Prometheus to your browser, until Ctrl-C.
@@ -39,6 +41,7 @@ def command(ctx: typer.Context) -> None:
             report.line(("warning: ", "bold yellow"), warning)
     if access.network:
         report.console.print(pages_table(selected, f"Served by the lab's ingress{on_lab_host(lab)}"))
+        report.note(LOGINS)
         ca = lab.location.home / CA_FILE
         if ca.is_file():
             report.note(f"Signed by the lab's CA: trust {ca} where you open them.")
@@ -50,6 +53,7 @@ def command(ctx: typer.Context) -> None:
         for page in selected:
             lab.tunnels.forward(page.service, page.port)  # closed with the Lab when the command ends
         report.console.print(pages_table(selected, "Forwarded to this machine"))
+        report.note(LOGINS)
         report.note("Ctrl-C closes them.")
         threading.Event().wait()
     except KeyboardInterrupt:
@@ -57,9 +61,10 @@ def command(ctx: typer.Context) -> None:
 
 
 def pages_table(selected: list[Page], title: str) -> Table:
-    # Both are for copying: a URL is never cut short, and a long credential name folds rather than ending in "…".
-    url = Column("URL", no_wrap=True, min_width=max(len(page.url) for page in selected))
-    found = report.table("", url, Column("log in", overflow="fold"), title=title)
+    """Each page with its URL, and its login on a line of its own: the URL is for copying, so it's never cut short."""
+    url = Column("URL and login", no_wrap=True, min_width=max(len(page.url) for page in selected))
+    name = Column("", no_wrap=True, min_width=max(len(page.name) for page in selected))
+    found = report.table(name, url, title=title)
     for page in selected:
-        found.add_row(Text(page.name, style="bold"), page.url, page.login)
+        found.add_row(Text(page.name, style="bold"), Text(page.url).append(f"\n{page.login}", style="dim"))
     return found

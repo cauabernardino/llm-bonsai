@@ -28,21 +28,21 @@ def pages(access: Access, prometheus: bool) -> list[Page]:
     ports = access.ports
     prometheus_login = "no login"
     if access.network:
-        prometheus_login = f"user {PROMETHEUS_USER}, password `credentials show {PROMETHEUS_PASSWORD_ENV}`"
+        prometheus_login = f"{PROMETHEUS_USER} / {PROMETHEUS_PASSWORD_ENV}"
     found = [
         Page(
             LANGFUSE,
             ports.langfuse,
             "Langfuse",
             access.langfuse_url,
-            "`credentials show LANGFUSE_INIT_USER_EMAIL` / `…_PASSWORD`",
+            "LANGFUSE_INIT_USER_EMAIL / _PASSWORD",
         ),
         Page(
             GATEWAY,
             ports.gateway,
             "LiteLLM UI",
             access.url("gateway", "/ui"),
-            "user admin, password `credentials show LITELLM_MASTER_KEY`",
+            "admin / LITELLM_MASTER_KEY",
         ),
     ]
     if prometheus:
@@ -52,7 +52,7 @@ def pages(access: Access, prometheus: bool) -> list[Page]:
                 ports.prometheus,
                 "Prometheus",
                 access.url("prometheus"),
-                f"{prometheus_login}; Status → Targets lists the gateway pods",
+                prometheus_login,
             )
         )
     return found
