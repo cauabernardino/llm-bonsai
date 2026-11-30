@@ -6,7 +6,7 @@ Everything works without configuration. This page covers where the lab keeps its
 
 The CLI ships its Helm values and manifests inside the package, so an installed `llm-bonsai` needs no checkout. Two files live outside it, in the **lab home**:
 
-- `.env`: the lab's credentials, random dev values written once by `setup secrets` and kept on re-runs (`.env.example` lists them);
+- `.env`: the lab's credentials, random dev values written once by `setup secrets` and kept on re-runs ([`.env.example`](../.env.example) in the repository lists them);
 - `bonsai.toml`: your [lab config](#the-lab-config), if you write one;
 - `evals/`: your [eval suites](using-the-lab.md#eval-suites), one `.toml` file each, once `eval init` writes the first.
 
