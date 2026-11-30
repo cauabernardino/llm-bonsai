@@ -17,7 +17,7 @@ from llm_bonsai import __version__, report
 from llm_bonsai.clients import shell
 from llm_bonsai.clients.lab import Lab
 from llm_bonsai.commands import chat, config, evals, probe, setup, status, teardown, ui, usage
-from llm_bonsai.config.location import LabLocation, stranded_checkout, stranded_message
+from llm_bonsai.config.location import LabLocation
 from llm_bonsai.core.remote import remote_env_note
 from llm_bonsai.errors import LabError
 
@@ -69,12 +69,6 @@ def root(
 ) -> None:
     shell.verbose = verbose
     lab = Lab(LabLocation.from_environment())
-    stranded = stranded_checkout(lab.location.home)
-    if stranded and not ctx.resilient_parsing and "--help" not in sys.argv:
-        # On stderr: some output is meant to be saved (`config show --format toml`).
-        report.err_console.print(
-            f"note: {stranded_message(stranded, lab.location.home)}.", style="yellow", soft_wrap=True
-        )
     # Closed when the command finishes, fails or is interrupted: that is what closes its port-forwards.
     ctx.obj = ctx.with_resource(lab)
     ctx.call_on_close(lambda: note_remote_env(lab))

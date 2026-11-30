@@ -15,13 +15,6 @@ The lab home is **`~/.config/llm-bonsai/`** (or `$XDG_CONFIG_HOME/llm-bonsai/`),
 
 **A different lab home means a different `.env`.** New passwords for a running lab wouldn't match its databases, so `setup secrets` refuses to generate them while the lab's Secrets exist (`--force` overrides).
 
-**Upgrading a lab you ran from a checkout.** Older versions used the checkout as the lab home. The CLI says so when the lab home has no `.env` but the checkout does. Move the files across, or keep them in place with `export LLM_BONSAI_HOME=/path/to/checkout`:
-
-```bash
-mkdir -p ~/.config/llm-bonsai && cd /path/to/checkout
-mv .env ~/.config/llm-bonsai/          # then bonsai.toml, evals/ and ca.crt, if you have them
-```
-
 ## The lab config
 
 Write a commented starter with every default, then edit it:

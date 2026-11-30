@@ -55,19 +55,6 @@ def test_teardown_from_another_machine_names_the_lab_host_it_would_wipe(
     assert "Delete the lab's releases and all their data on the lab host bonsai.lan?" in result.output
 
 
-def test_the_stranded_checkout_notice_stays_out_of_output_meant_to_be_saved(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    checkout = tmp_path / "checkout"
-    checkout.mkdir()
-    (checkout / "pyproject.toml").write_text('[project]\nname = "llm-bonsai"\n')
-    (checkout / ".env").write_text("LITELLM_MASTER_KEY=sk-x\n")
-    monkeypatch.setattr("llm_bonsai.config.location.CHECKOUT", checkout)
-    result = CliRunner().invoke(app, ["config", "show", "--format", "toml"])
-    assert result.stdout.startswith("version = 1")
-    assert f"the checkout at {checkout} has one" in result.stderr
-
-
 def test_concurrency_levels_are_sorted_and_deduplicated() -> None:
     assert concurrency_levels("8,1,2,2") == [1, 2, 8]
 
@@ -160,6 +147,13 @@ def test_ui_reads_the_url_langfuse_was_installed_for() -> None:
     assert pages.nextauth_url("null") is None  # helm's answer for a release without values
     assert pages.nextauth_url('{"langfuse": {"salt": {}}}') is None
     assert pages.nextauth_url('{"langfuse": {"nextauth": {"url": 3000}}}') is None
+
+
+def test_config_init_creates_the_lab_home(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    home = tmp_path / "config" / "llm-bonsai"  # not there yet, like ~/.config/llm-bonsai on a new machine
+    monkeypatch.setenv("LLM_BONSAI_HOME", str(home))
+    assert CliRunner().invoke(app, ["config", "init"]).exit_code == 0
+    assert (home / "bonsai.toml").is_file() and home.stat().st_mode & 0o777 == 0o700
 
 
 def test_config_init_writes_the_starter_once(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
