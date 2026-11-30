@@ -50,8 +50,9 @@ def ensure_teams(
     teams: Sequence[Team],
     prune: bool = False,
     confirm: Callable[[str], None] = lambda what: None,
-) -> None:
-    """`confirm` is called with what `prune` would delete, before it does, and raises to stop it."""
+) -> bool:
+    """`confirm` is called with what `prune` would delete, before it does, and raises to stop it. Whether the
+    gateway now has exactly `teams`: without `prune`, teams and members beyond them stay."""
     for team in teams:
         found = admin.ensure_team(team.alias, list(team.models), **team.team_limits())
         saved = ensure_holder_key(admin, credentials, team.env_var, found.team_id, team.alias, None, team.key_limits())
@@ -71,7 +72,7 @@ def ensure_teams(
             report.line(
                 ("  " + member.user_id, "bold"), f": member, {saved} (models {', '.join(member.models)}; {own})"
             )
-    clean_up(admin, credentials, teams, prune, confirm)
+    return clean_up(admin, credentials, teams, prune, confirm)
 
 
 def ensure_key(
@@ -119,9 +120,9 @@ def ensure_holder_key(
 
 def clean_up(
     admin: GatewayAdmin, credentials: Credentials, teams: Sequence[Team], prune: bool, confirm: Callable[[str], None]
-) -> None:
+) -> bool:
     """Report the teams and members the gateway has beyond `teams`, or with `prune`, delete them, their
-    keys, and the users and credentials `setup teams` made for them."""
+    keys, and the users and credentials `setup teams` made for them. Whether none are left."""
     wanted = {team.alias: {member.user_id for member in team.members} for team in teams}
     extra_teams: list[GatewayTeam] = []
     extra_members: list[tuple[GatewayTeam, str]] = []
@@ -131,7 +132,7 @@ def clean_up(
         else:
             extra_members += [(team, user_id) for user_id in sorted(team.member_ids - wanted[team.team_alias])]
     if not extra_teams and not extra_members:
-        return
+        return True
     described = ", ".join(
         [f"team {team.team_alias or team.team_id}" for team in extra_teams]
         + [f"member {user_id}" for _, user_id in extra_members]
@@ -141,7 +142,7 @@ def clean_up(
             ("not in the lab config: ", "bold yellow"),
             f"{described}. `llm-bonsai setup teams --prune` deletes them and their keys.",
         )
-        return
+        return False
     confirm(described)
     # Keys still in use: a UI-made team or user whose name maps onto one of them mustn't clear it.
     kept = {SCRAPE_KEY_ENV} | {team.env_var for team in teams} | {m.env_var for t in teams for m in t.members}
@@ -156,6 +157,7 @@ def clean_up(
         if team.team_alias is not None and TEAM_NAME.fullmatch(team.team_alias):
             forget_key(credentials, key_var(team.team_alias), kept)
     report.line(("deleted ", "bold"), f"{described}, with their keys")
+    return True
 
 
 def forget_member(

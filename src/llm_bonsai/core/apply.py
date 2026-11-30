@@ -14,7 +14,16 @@ from llm_bonsai.config.access import Access
 from llm_bonsai.config.host_config import Publish
 from llm_bonsai.config.lab_config import LabConfig
 from llm_bonsai.core.install import applied
-from llm_bonsai.core.install.infra import ingress_inputs, langfuse_values, litellm_values, ollama_values
+from llm_bonsai.core.install.infra import (
+    LANGFUSE,
+    LITELLM,
+    OLLAMA,
+    ingress_inputs,
+    langfuse_values,
+    litellm_values,
+    ollama_values,
+    release_inputs,
+)
 from llm_bonsai.core.teams import planned
 
 # The steps that follow the lab config, in the order `setup all` runs them; and what each one applies.
@@ -32,9 +41,9 @@ def wanted(config: LabConfig, publish: Publish | None) -> dict[str, str]:
     it."""
     access = Access(config.ports, publish)
     inputs: dict[str, object] = {
-        "ollama": ollama_values(config),
-        "langfuse": langfuse_values(access),
-        "litellm": litellm_values(config),
+        "ollama": release_inputs(OLLAMA, ollama_values(config)),
+        "langfuse": release_inputs(LANGFUSE, langfuse_values(access)),
+        "litellm": release_inputs(LITELLM, litellm_values(config)),
         "ingress": ingress_inputs(access),
         "teams": teams_inputs(config),
     }
@@ -60,11 +69,23 @@ def plan(wanted: Mapping[str, str], recorded: Mapping[str, str]) -> list[Change]
     return [Change(step, step in recorded) for step in STEPS if wanted[step] != recorded.get(step)]
 
 
+def changes(kube: Kube, config: LabConfig, publish: Publish | None) -> list[Change] | None:
+    """The steps to rerun on the lab now; None when there's no lab to bring up to date (`setup all` first)."""
+    if not lab_installed(kube):
+        return None
+    return plan(wanted(config, publish), applied.recorded(kube))
+
+
 def lab_installed(kube: Kube) -> bool:
     """Whether the gateway runs: without it, there's a lab to set up, not one to bring up to date."""
     return bool(kube.kubectl("get", "pods", "-l", GATEWAY_POD_LABELS, "-o", "name", namespace=GATEWAY_NAMESPACE))
 
 
-def record_teams(kube: Kube, config: LabConfig) -> None:
-    """After `setup teams` (or the teams step of `setup all` or `apply`) made the gateway match the lab config."""
-    applied.record(kube, "teams", teams_inputs(config))
+def record_teams(kube: Kube, config: LabConfig, matches: bool) -> None:
+    """After `setup teams`, or the teams step of `setup all` or `apply`: recorded only when the gateway has
+    nothing beyond the lab config's teams, so a team removed from the file keeps `apply` from saying it's
+    up to date until `setup teams --prune` removes it."""
+    if matches:
+        applied.record(kube, "teams", teams_inputs(config))
+    else:
+        applied.forget(kube, "teams")

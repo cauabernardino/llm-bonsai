@@ -5,6 +5,7 @@ or `install_all`, can be re-run to converge the cluster on what is in infra/ and
 """
 
 import base64
+import hashlib
 import json
 from collections.abc import Callable, Iterable, Sequence
 from functools import partial
@@ -239,9 +240,21 @@ def litellm_values(config: LabConfig) -> dict[str, Any]:
     return {"gateway": {"config": {"proxy_config": proxy_config}}}
 
 
+def release_inputs(chart: Chart, overlay: dict[str, Any]) -> dict[str, Any]:
+    """What a Helm step applies, as `apply` compares it: the pinned chart, the values file it ships with (by
+    hash), and the overlay generated from the lab config. A new llm-bonsai that moves any of them counts too."""
+    shipped = hashlib.sha256(infra_file(chart.values).read_bytes()).hexdigest()[:16] if chart.values else None
+    return {"chart": f"{chart.chart}@{chart.version}", "values": shipped, "overlay": overlay}
+
+
 def ingress_inputs(access: Access) -> dict[str, Any]:
-    """What `setup ingress` applies from the lab host's record: whether it publishes, and on which name and port."""
-    return {"publish": access.publish.model_dump() if access.publish else None}
+    """What `setup ingress` applies: whether the lab host publishes, on which name and port, and Traefik."""
+    if access.publish is None:
+        return {"publish": None}
+    return {
+        "publish": access.publish.model_dump(),
+        "traefik": release_inputs(ingress.TRAEFIK, ingress.traefik_values()),
+    }
 
 
 def langfuse_values(access: Access) -> dict[str, Any]:
@@ -302,7 +315,7 @@ class Installer:
         values = ollama_values(config)
         self._kube.helm_upgrade(OLLAMA, overlay=values)
         self._wait_ready(MODELS_NAMESPACE, timeout_s=900)
-        applied.record(self._kube, "ollama", values)
+        applied.record(self._kube, "ollama", release_inputs(OLLAMA, values))
 
     def install_postgres(self) -> None:
         self._applied(self._kube.apply_file("postgres/postgres.yaml"))
@@ -324,7 +337,7 @@ class Installer:
         values = langfuse_values(access)
         self._kube.helm_upgrade(LANGFUSE, overlay=values)
         self._wait_ready(OBSERVABILITY_NAMESPACE, timeout_s=900)
-        applied.record(self._kube, "langfuse", values)
+        applied.record(self._kube, "langfuse", release_inputs(LANGFUSE, values))
 
     def record_host(self, host: HostSettings) -> HostSettings:
         """Record what the lab host's cluster runs and publishes, as Docker shows it, for every workstation to
@@ -432,7 +445,7 @@ class Installer:
         if set_values:  # overridden: what runs isn't the lab config's, so `apply` puts it back
             applied.forget(self._kube, "litellm")
         else:
-            applied.record(self._kube, "litellm", values)
+            applied.record(self._kube, "litellm", release_inputs(LITELLM, values))
 
     def install_all(
         self, config: LabConfig, access: Access, then: Sequence[tuple[str, Callable[[], None]]] = ()

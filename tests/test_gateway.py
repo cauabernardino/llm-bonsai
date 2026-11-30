@@ -275,12 +275,13 @@ def test_what_the_config_dropped_is_only_reported_without_prune(tmp_path: Path) 
 
 def test_prune_deletes_dropped_teams_and_members_with_their_users_and_env_entries(tmp_path: Path) -> None:
     fake, env = FakeLiteLLM({"made-in-the-ui": "id-ui"}), held()
-    ensure_teams(fake.admin(), env, planned(SEARCH))
+    # The gateway keeps a team beyond the lab config: not a match, so `apply` won't call the teams applied.
+    assert ensure_teams(fake.admin(), env, planned(SEARCH)) is False
     without_bob = LabConfig.model_validate(
         {"teams": [{"alias": "search", "models": ["chat-small"], "members": [{"name": "alice"}]}]}
     )
 
-    ensure_teams(fake.admin(), env, planned(without_bob), prune=True)
+    assert ensure_teams(fake.admin(), env, planned(without_bob), prune=True) is True  # pruned: a match
 
     assert set(fake.teams) == {"payments-ai", "support-bot", "search"}  # the probe teams are always planned
     assert fake.members["id-search"] == {"search/alice"} and "search/bob" not in fake.users

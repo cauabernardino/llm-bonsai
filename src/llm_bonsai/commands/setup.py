@@ -155,10 +155,10 @@ def all_steps(ctx: typer.Context) -> None:
     def ensure_teams() -> None:
         lab.gateway.after_redeploy()  # the litellm step may have just replaced the gateway's pod
         with lab.gateway.admin() as admin:
-            teams.ensure_teams(
+            matches = teams.ensure_teams(
                 admin, lab.credentials, teams.planned(lab.config), prune=False, confirm=lambda what: None
             )
-        apply.record_teams(lab.kube, lab.config)
+        apply.record_teams(lab.kube, lab.config, matches)
 
     installer_of(ctx).install_all(lab.config, recorded_access(lab), then=[("teams", ensure_teams)])
 
@@ -186,8 +186,8 @@ def teams_command(
             typer.confirm(f"Delete {what}{on_lab_host(lab)}, with their keys?", abort=True)
 
     with lab.gateway.admin() as admin:
-        teams.ensure_teams(admin, lab.credentials, teams.planned(lab.config), prune=prune, confirm=confirm)
-    apply.record_teams(lab.kube, lab.config)
+        matches = teams.ensure_teams(admin, lab.credentials, teams.planned(lab.config), prune=prune, confirm=confirm)
+    apply.record_teams(lab.kube, lab.config, matches)
 
 
 @app.command("prometheus")
