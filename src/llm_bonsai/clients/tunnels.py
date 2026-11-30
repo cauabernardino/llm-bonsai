@@ -74,7 +74,8 @@ class PortForward:
         with self._lock:
             self._closed.set()
         self._stop_process()
-        self._watcher.join(timeout=5)
+        if self._watcher.ident is not None:  # open() may have failed before starting it
+            self._watcher.join(timeout=5)
 
     def _stop_process(self) -> None:
         with self._lock:
@@ -124,7 +125,11 @@ class Tunnels:
         """The port-forward to `service`, on `local_port` or a free one; the first call picks the port."""
         if service not in self._open:
             tunnel = PortForward(self._kube, service, local_port)
-            tunnel.open()
+            try:
+                tunnel.open()
+            except BaseException:
+                tunnel.close()  # its watcher may have started kubectl already, and nothing else would stop it
+                raise
             self._open[service] = tunnel
         tunnel = self._open[service]
         if local_port is not None and tunnel.local_port != local_port:

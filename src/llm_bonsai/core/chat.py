@@ -89,8 +89,7 @@ class Chat:
 
 def default_model(holder: Team | Member, as_: str, config: LabConfig) -> str:
     """The first chat model group the key may use: the default one, for the probe teams."""
-    chat_groups = config.chat_groups
-    found = next((model for model in holder.models if model in chat_groups), None)
+    found = next((model for model in holder.models if model in config.chat_groups), None)
     if found is None:
         raise LabError(
             f"{as_}'s key may use no chat model group, only {', '.join(holder.models)}; "
