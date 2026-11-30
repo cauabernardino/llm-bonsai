@@ -342,8 +342,8 @@ def test_what_runs_is_read_from_docker_and_compared_with_host_toml() -> None:
     older = infra.observed(wanted, 14, {9443}, {16443})
     assert older == HostSettings(cluster=Cluster(memory_gib=14), publish=Publish(https=9443))
     assert infra.differences(wanted, older) == [
-        "12 GiB of memory, but the cluster has 14",
-        "to publish HTTPS on 8443 and the Kubernetes API on 16443, but the cluster publishes HTTPS on 9443 and "
+        "asks for 12 GiB of memory, but the cluster has 14",
+        "publishes HTTPS on 8443 and the Kubernetes API on 16443, but the cluster publishes HTTPS on 9443 and "
         "the Kubernetes API on 16443",
     ]
     assert infra.observed(HostSettings(), None, set(), set()) == HostSettings()  # no cap: as host.toml asks

@@ -169,13 +169,15 @@ def differences(wanted: HostSettings, found: HostSettings) -> list[str]:
     """What host.toml asks for that the existing cluster doesn't have: it applies to a new cluster only."""
     said: list[str] = []
     if wanted.cluster.memory_gib != found.cluster.memory_gib:
-        said.append(f"{wanted.cluster.memory_gib} GiB of memory, but the cluster has {found.cluster.memory_gib}")
+        said.append(
+            f"asks for {wanted.cluster.memory_gib} GiB of memory, but the cluster has {found.cluster.memory_gib}"
+        )
     if wanted.publish != found.publish:
 
         def ports(publish: Publish | None) -> str:
             return f"HTTPS on {publish.https} and the Kubernetes API on {publish.kubernetes}" if publish else "nothing"
 
-        said.append(f"to publish {ports(wanted.publish)}, but the cluster publishes {ports(found.publish)}")
+        said.append(f"publishes {ports(wanted.publish)}, but the cluster publishes {ports(found.publish)}")
     return said
 
 
@@ -325,7 +327,7 @@ class Installer:
         for difference in differences(host, found):
             report.line(
                 ("warning: ", "bold yellow"),
-                f"host.toml asks for {difference}. It applies to a new cluster only: `llm-bonsai teardown "
+                f"host.toml {difference}. It applies to a new cluster only: `llm-bonsai teardown "
                 "--cluster`, `setup cluster` and `setup all`, which deletes the lab's data.",
             )
         self._applied(self._kube.apply_objects([facts_configmap(found)]))
