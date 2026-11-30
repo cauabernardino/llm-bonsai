@@ -1,0 +1,57 @@
+"""`llm-bonsai apply`: bring the lab up to date with its lab config, running only the steps a change needs."""
+
+from typing import Annotated
+
+import typer
+
+from llm_bonsai import report
+from llm_bonsai.commands.context import installer_of, lab_of, on_lab_host
+from llm_bonsai.commands.setup import recorded_access
+from llm_bonsai.core import apply, teams
+from llm_bonsai.core.install import applied
+from llm_bonsai.errors import LabError
+
+
+def command(
+    ctx: typer.Context,
+    dry_run: Annotated[bool, typer.Option("--dry-run", help="Say which steps would run, and run none.")] = False,
+) -> None:
+    """Rerun only the setup steps whose part of the lab config changed since they last ran.
+
+    Each step that follows the lab config (Ollama, Langfuse, LiteLLM, the ingress, the teams) records what it
+    applied in the cluster, from whichever machine ran it; this compares that with bonsai.toml and what the lab
+    host publishes now. `setup all` remains the way to set a lab up, or repair one.
+    """
+    lab = lab_of(ctx)
+    config, access = lab.config, recorded_access(lab)
+    if not apply.lab_installed(lab.kube):
+        raise LabError("the lab isn't set up yet: `llm-bonsai setup all` installs it")
+    changes = apply.plan(apply.wanted(config, access.publish), applied.recorded(lab.kube))
+    if not changes:
+        report.line(("✓ up to date: ", "bold green"), f"the lab{on_lab_host(lab)} runs its lab config as it is")
+        return
+    report.line(("To apply", "bold"), f"{on_lab_host(lab)}:")
+    for change in changes:
+        report.line(("  • ", "bold"), change.describe())
+    if dry_run:
+        return
+    installer = installer_of(ctx)
+    steps = {
+        "ollama": lambda: installer.install_ollama(config),
+        "langfuse": lambda: installer.install_langfuse(access),
+        "litellm": lambda: installer.install_litellm(config),
+        "ingress": lambda: installer.install_ingress(access),
+        "teams": lambda: ensure_teams(),
+    }
+
+    def ensure_teams() -> None:
+        lab.gateway.after_redeploy()  # the litellm step may have just replaced the gateway's pod
+        with lab.gateway.admin() as admin:
+            teams.ensure_teams(admin, lab.credentials, teams.planned(config), prune=False, confirm=lambda what: None)
+        apply.record_teams(lab.kube, config)
+
+    for number, change in enumerate(changes, start=1):
+        report.step(number, len(changes), change.step)
+        steps[change.step]()
+    report.console.print()
+    report.line(("✓ applied. ", "bold green"), "Next: `llm-bonsai probe smoke`.")

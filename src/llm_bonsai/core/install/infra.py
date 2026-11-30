@@ -33,8 +33,8 @@ from llm_bonsai.config.access import Access
 from llm_bonsai.config.host_config import HostSettings, Publish, facts_configmap
 from llm_bonsai.config.lab_config import PAGES, LabConfig
 from llm_bonsai.config.location import infra_file
+from llm_bonsai.core.install import applied, ingress
 from llm_bonsai.core.install import credentials as generated
-from llm_bonsai.core.install import ingress
 from llm_bonsai.errors import LabError
 from llm_bonsai.models.lab import Chart
 
@@ -239,6 +239,11 @@ def litellm_values(config: LabConfig) -> dict[str, Any]:
     return {"gateway": {"config": {"proxy_config": proxy_config}}}
 
 
+def ingress_inputs(access: Access) -> dict[str, Any]:
+    """What `setup ingress` applies from the lab host's record: whether it publishes, and on which name and port."""
+    return {"publish": access.publish.model_dump() if access.publish else None}
+
+
 def langfuse_values(access: Access) -> dict[str, Any]:
     """The one URL Langfuse's login works on, from the lab config's domain and what the lab host publishes."""
     return {"langfuse": {"nextauth": {"url": access.langfuse_url}}}
@@ -294,8 +299,10 @@ class Installer:
             )
 
     def install_ollama(self, config: LabConfig) -> None:
-        self._kube.helm_upgrade(OLLAMA, overlay=ollama_values(config))
+        values = ollama_values(config)
+        self._kube.helm_upgrade(OLLAMA, overlay=values)
         self._wait_ready(MODELS_NAMESPACE, timeout_s=900)
+        applied.record(self._kube, "ollama", values)
 
     def install_postgres(self) -> None:
         self._applied(self._kube.apply_file("postgres/postgres.yaml"))
@@ -314,8 +321,10 @@ class Installer:
         self._kube.wait_for_crds("clickhouseclusters.clickhouse.com", "keeperclusters.clickhouse.com")
 
     def install_langfuse(self, access: Access) -> None:
-        self._kube.helm_upgrade(LANGFUSE, overlay=langfuse_values(access))
+        values = langfuse_values(access)
+        self._kube.helm_upgrade(LANGFUSE, overlay=values)
         self._wait_ready(OBSERVABILITY_NAMESPACE, timeout_s=900)
+        applied.record(self._kube, "langfuse", values)
 
     def record_host(self, host: HostSettings) -> HostSettings:
         """Record what the lab host's cluster runs and publishes, as Docker shows it, for every workstation to
@@ -345,6 +354,7 @@ class Installer:
         Ingresses removed, so nothing is served even if the cluster publishes a port."""
         if not access.network:
             report.note(f"exposure is local: {self.remove_ingresses().strip()}")
+            applied.record(self._kube, "ingress", ingress_inputs(access))
             return
         self._kube.helm_upgrade(ingress.TRAEFIK, overlay=ingress.traefik_values())
         self._reissue_for_another_domain(access)
@@ -358,6 +368,7 @@ class Installer:
             self._credentials.set(PROMETHEUS_PASSWORD_ENV, password)
         self._applied(self._kube.apply_objects(ingress.ingress_objects(access, password)))
         ca = self.save_ca()
+        applied.record(self._kube, "ingress", ingress_inputs(access))
         for page in PAGES:
             report.line(("✓ ", "green"), access.url(page))
         report.note(f"Signed by the lab's CA, saved to {ca}: trust it on the machines that open these pages.")
@@ -415,8 +426,13 @@ class Installer:
         `set_values` are one-off `helm --set` overrides on top of values.yaml; a later run
         without them puts the gateway back to normal.
         """
-        self._kube.helm_upgrade(LITELLM, set_values, overlay=litellm_values(config), show_output=not quiet)
+        values = litellm_values(config)
+        self._kube.helm_upgrade(LITELLM, set_values, overlay=values, show_output=not quiet)
         self._wait_ready(GATEWAY_NAMESPACE, quiet=quiet)
+        if set_values:  # overridden: what runs isn't the lab config's, so `apply` puts it back
+            applied.forget(self._kube, "litellm")
+        else:
+            applied.record(self._kube, "litellm", values)
 
     def install_all(
         self, config: LabConfig, access: Access, then: Sequence[tuple[str, Callable[[], None]]] = ()
@@ -471,6 +487,7 @@ class Installer:
             partial(kubectl, "delete", "pvc", "--all", namespace=MODELS_NAMESPACE),
             self.delete_orphaned_volumes,
         ]
+        applied.forget(self._kube)  # nothing the steps applied stays, so `apply` must not believe it does
         skipped = False
         for step in steps:
             try:

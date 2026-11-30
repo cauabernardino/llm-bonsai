@@ -113,13 +113,26 @@ class Kube:
         """Set keys of a Secret, or remove them (None), creating it if needed. Only the change is sent, as a
         merge patch, so it can't undo what another machine wrote meanwhile; values travel on stdin."""
         if self.secret_data(namespace, name) is None:
-            created = {key: value for key, value in changes.items() if value is not None}
-            self.apply_objects([secret(name, namespace, created)])
+            self.apply_objects(
+                [secret(name, namespace, {key: value for key, value in changes.items() if value is not None})]
+            )
             return
         data = {key: None if value is None else encoded({key: value})[key] for key, value in changes.items()}
+        self._merge_patch("secret", name, namespace, data)
+
+    def patch_configmap(self, namespace: str, name: str, changes: Mapping[str, str | None]) -> None:
+        """Set keys of a ConfigMap, or remove them (None), creating it if needed: only the change is sent."""
+        if self.configmap_data(namespace, name) is None:
+            data = {key: value for key, value in changes.items() if value is not None}
+            configmap = {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": name, "namespace": namespace}}
+            self.apply_objects([{**configmap, "data": data}])
+            return
+        self._merge_patch("configmap", name, namespace, dict(changes))
+
+    def _merge_patch(self, kind: str, name: str, namespace: str, data: Mapping[str, str | None]) -> None:
         patch = json.dumps({"data": data})
         self.kubectl(
-            "patch", "secret", name, "--type", "merge", "--patch-file", "/dev/stdin", namespace=namespace, stdin=patch
+            "patch", kind, name, "--type", "merge", "--patch-file", "/dev/stdin", namespace=namespace, stdin=patch
         )
 
     def kubectl_json(self, *args: str, namespace: str | None = None) -> Any:

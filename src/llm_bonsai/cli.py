@@ -1,8 +1,9 @@
 """The `llm-bonsai` command: the root app, which registers every command and turns failures into messages.
 
-`setup` builds the lab, `status` shows its pods, `usage` its traffic, `probe` pokes it, `eval` scores
-your own suites, `ui` serves its web pages, `config` shows how it's configured, `credentials` its passwords
-and keys, `join` drives it from another machine, `teardown` removes it.
+`setup` builds the lab, `apply` brings it up to date with its lab config, `status` shows its pods, `usage`
+its traffic, `probe` pokes it, `eval` scores your own suites, `ui` serves its web pages, `config` shows how
+it's configured, `credentials` its passwords and keys, `join` drives it from another machine, `teardown`
+removes it.
 """
 
 import signal
@@ -18,6 +19,7 @@ from llm_bonsai import __version__, report
 from llm_bonsai.clients import shell
 from llm_bonsai.clients.lab import Lab
 from llm_bonsai.commands import (
+    apply,
     chat,
     config,
     credentials,
@@ -51,6 +53,7 @@ app = typer.Typer(
 )
 BUILD, LOOK, TRY = "Build the lab", "Look at it", "Try things"
 app.add_typer(setup.app, name="setup", rich_help_panel=BUILD)
+app.command("apply", rich_help_panel=BUILD)(apply.command)
 app.add_typer(config.app, name="config", rich_help_panel=BUILD)
 app.add_typer(credentials.app, name="credentials", rich_help_panel=BUILD)
 app.command("join", rich_help_panel=BUILD)(workstations.join)

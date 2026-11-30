@@ -8,7 +8,7 @@ from llm_bonsai import report
 from llm_bonsai.clients.lab import Lab
 from llm_bonsai.commands.context import installer_of, lab_of, on_lab_host
 from llm_bonsai.config.access import Access
-from llm_bonsai.core import teams
+from llm_bonsai.core import apply, teams
 from llm_bonsai.core.install import infra, preflight, prometheus
 from llm_bonsai.core.pages import ingress_installed
 from llm_bonsai.errors import LabError
@@ -158,6 +158,7 @@ def all_steps(ctx: typer.Context) -> None:
             teams.ensure_teams(
                 admin, lab.credentials, teams.planned(lab.config), prune=False, confirm=lambda what: None
             )
+        apply.record_teams(lab.kube, lab.config)
 
     installer_of(ctx).install_all(lab.config, recorded_access(lab), then=[("teams", ensure_teams)])
 
@@ -186,6 +187,7 @@ def teams_command(
 
     with lab.gateway.admin() as admin:
         teams.ensure_teams(admin, lab.credentials, teams.planned(lab.config), prune=prune, confirm=confirm)
+    apply.record_teams(lab.kube, lab.config)
 
 
 @app.command("prometheus")
