@@ -17,7 +17,7 @@ from llm_bonsai.models.lab import Chart
 
 def missing_context(context: str, kubeconfig: Path | None) -> str:
     if kubeconfig is not None:
-        return f"no kube context {context!r} in {kubeconfig}; write the lab home again with `llm-bonsai config export`"
+        return f"no kube context {context!r} in {kubeconfig}; join the lab again with `llm-bonsai join you@<lab host>`"
     return (
         f"no kube context {context!r}: create the lab's cluster with `llm-bonsai setup cluster`. "
         "A lab created by an earlier llm-bonsai runs in the `minikube` context instead: "

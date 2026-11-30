@@ -11,7 +11,7 @@ from llm_bonsai.errors import LabError
 
 # A profile of its own, so the lab never touches another minikube cluster on the machine.
 DEFAULT_CONTEXT = "llm-bonsai"
-# In a lab home made by `config export`: how this machine reaches a lab running on another one.
+# In a workstation's lab home, written by `join`: how this machine reaches a lab running on another one.
 KUBECONFIG = "kubeconfig"
 PACKAGE = Path(__file__).resolve().parents[1]
 # Helm values and manifests ship inside the package. kubectl and helm need real files,

@@ -49,7 +49,7 @@ The lab host publishes two ports to your network: HTTPS for every page, through 
 | LiteLLM | `https://gateway.<domain>:8443/ui` | `admin` / `LITELLM_MASTER_KEY` |
 | The gateway's API | `https://gateway.<domain>:8443/v1` | a team or member key |
 | Prometheus | `https://prometheus.<domain>:8443` | `admin` / `PROMETHEUS_PASSWORD` (basic auth at the ingress) |
-| The Kubernetes API | `https://<domain>:16443` | the client certificate `config export` writes |
+| The Kubernetes API | `https://<domain>:16443` | the workstation's own client certificate, from `join` |
 
 Use it only on a network you trust: on Linux, Docker opens the ports around ufw and firewalld.
 
@@ -140,22 +140,19 @@ WantedBy=multi-user.target
 sudo systemctl daemon-reload && sudo systemctl enable --now llm-bonsai-cluster.service
 ```
 
-### 6. The workstation's lab home
+### 6. On the workstation: join
 
-Install the CLI, `kubectl` and `helm` on the workstation (`brew install kubernetes-cli helm uv` on macOS). Then, on the lab host, write a lab home for it:
-
-```bash
-llm-bonsai config export ~/bonsai-workstation   # a kubeconfig that reaches the cluster from your network
-```
-
-On the workstation, copy it over as its own lab home, where it has none yet:
+Install the CLI, `kubectl` and `helm` on the workstation (`brew install kubernetes-cli helm uv` on macOS), and make sure you can SSH to the lab host. Then:
 
 ```bash
-mkdir -p ~/.config
-scp -r you@<lab host>:bonsai-workstation ~/.config/llm-bonsai
-ssh you@<lab host> rm -r bonsai-workstation      # it holds the cluster's admin key
-llm-bonsai status                                # names the lab host, and shows the cluster
+llm-bonsai join you@<lab host>    # a certificate of this workstation's own, in ~/.config/llm-bonsai/kubeconfig
+llm-bonsai status                 # names the lab host, and shows the cluster
 ```
+
+- **The private key never leaves the workstation.** `join` makes it here and sends only a certificate signing request, over SSH, to `llm-bonsai workstations add` on the lab host. That has the cluster's CA sign it, through the CertificateSigningRequest API, and binds the certificate's user, `llm-bonsai:workstation:<name>`, to the lab's admin rights.
+- **The name** defaults to this machine's host name; `--name` picks another.
+- **The certificate lasts a year.** `join` again renews it; `llm-bonsai workstations list` shows when each one expires.
+- **On the lab host, `llm-bonsai` must be on the PATH of a login shell.** `uv tool install` puts it in `~/.local/bin`, which Debian's `~/.profile` adds.
 
 ### 7. On the workstation: the lab
 
@@ -193,13 +190,13 @@ A browser on macOS that says "Unable to connect" while `curl` works needs the Lo
   - `teardown` and `setup teams --prune` name the lab host in their question.
   - When the lab host doesn't answer, you get one message asking whether it's on, awake and on this network.
 - **Only the lab host drives minikube and Docker:** `setup preflight`, `setup cluster` and `teardown --cluster` run there. `teardown` works from anywhere, but only on the lab host can it delete what the cluster leaves on its node.
-- **The kubeconfig holds the cluster's admin certificate.** Every kubectl and helm call goes through it, and so do the probes' port-forwards. It can't be revoked: if a machine holding it is lost, only a new cluster shuts it out. Copy it only to machines you'd trust with the whole lab.
+- **Each workstation has a certificate of its own,** with the lab's admin rights. Every kubectl and helm call goes through its kubeconfig, and so do the probes' port-forwards. If a workstation is lost, `llm-bonsai workstations remove <name>` from any other machine revokes it: its certificate no longer grants anything.
 - **The context keeps its name.** If the lab host sets `LLM_BONSAI_CONTEXT`, set the same on the workstation.
-- **Every machine shares the credentials.** They're in the cluster, so a second workstation needs only its own export from the lab host. `credentials show NAME` prints one.
+- **Every machine shares the credentials.** They're in the cluster, so a second workstation needs only to `join`. `credentials show NAME` prints one.
 
 ### Changing the domain
 
-Edit `domain` in the lab host's `host.toml`, and run `setup cluster` there to record it. No new cluster is needed. The workstation's kubeconfig names the old domain, so export again on the lab host and copy only the new `kubeconfig` into the workstation's lab home. Then `setup all` from the workstation: the CA, the certificate, Langfuse's login and the gateway's URL all follow the domain. Trust the new `ca.crt`.
+Edit `domain` in the lab host's `host.toml`, and run `setup cluster` there to record it. No new cluster is needed. The workstation's kubeconfig names the old domain, so `join` again from the workstation. Then `setup all` from there: the CA, the certificate, Langfuse's login and the gateway's URL all follow the domain. Trust the new `ca.crt`.
 
 ### Back to local
 
