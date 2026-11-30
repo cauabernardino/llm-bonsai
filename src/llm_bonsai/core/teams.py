@@ -1,7 +1,7 @@
 """The teams on the gateway: the probe teams, then the lab config's, each with a long-lived team key and
-a key per member, all saved to .env.
+a key per member, all saved to the lab's credentials.
 
-Safe to re-run: teams are matched by alias and members by user id, and a key already in .env is kept
+Safe to re-run: teams are matched by alias and members by user id, and a key already in the credentials is kept
 as long as the gateway still recognises it, with its models and limits updated to match. Teams and
 members the gateway has beyond these are reported, and deleted with `prune`.
 """
@@ -11,8 +11,8 @@ from typing import Any
 
 from llm_bonsai import report
 from llm_bonsai.catalog import SCRAPE_KEY_ENV, key_alias, key_var, member_id, probe_teams
+from llm_bonsai.clients.credentials import Credentials
 from llm_bonsai.clients.gateway import GatewayAdmin
-from llm_bonsai.config.env import EnvFile
 from llm_bonsai.config.lab_config import TEAM_NAME, LabConfig, limits
 from llm_bonsai.errors import LabError
 from llm_bonsai.models.gateway import GatewayTeam
@@ -46,7 +46,7 @@ def planned(config: LabConfig) -> tuple[Team, ...]:
 
 def ensure_teams(
     admin: GatewayAdmin,
-    env: EnvFile,
+    credentials: Credentials,
     teams: Sequence[Team],
     prune: bool = False,
     confirm: Callable[[str], None] = lambda what: None,
@@ -54,7 +54,7 @@ def ensure_teams(
     """`confirm` is called with what `prune` would delete, before it does, and raises to stop it."""
     for team in teams:
         found = admin.ensure_team(team.alias, list(team.models), **team.team_limits())
-        saved = ensure_holder_key(admin, env, team.env_var, found.team_id, team.alias, None, team.key_limits())
+        saved = ensure_holder_key(admin, credentials, team.env_var, found.team_id, team.alias, None, team.key_limits())
         shared = "" if team.limits_on_key or not team.members else " for the whole team"
         report.line(
             (team.alias, "bold"),
@@ -65,39 +65,39 @@ def ensure_teams(
             if member.user_id not in found.member_ids:
                 admin.add_member(found.team_id, member.user_id)
             saved = ensure_holder_key(
-                admin, env, member.env_var, found.team_id, member.user_id, member.user_id, member.key_limits()
+                admin, credentials, member.env_var, found.team_id, member.user_id, member.user_id, member.key_limits()
             )
             own = limits(member.rpm_limit, member.max_budget, none="the team's limits")
             report.line(
                 ("  " + member.user_id, "bold"), f": member, {saved} (models {', '.join(member.models)}; {own})"
             )
-    clean_up(admin, env, teams, prune, confirm)
+    clean_up(admin, credentials, teams, prune, confirm)
 
 
 def ensure_key(
     admin: GatewayAdmin,
-    env: EnvFile,
+    credentials: Credentials,
     env_var: str,
     alias: str,
     key_limits: dict[str, Any],
     generate: Callable[[], str],
 ) -> tuple[str, bool]:
-    """The key in .env, kept while the gateway still recognises it (with `key_limits` applied, so a changed
+    """The key in the credentials, kept while the gateway still recognises it (with `key_limits` applied, so a changed
     limit takes effect on re-run), or a new one from `generate`, saved there. And whether it is new."""
-    key = env.find(env_var)
+    key = credentials.find(env_var)
     if key and admin.key_is_valid(key):
         admin.update_key(key, **key_limits)
         return key, False
-    # A key left over from a lost .env would block the alias; remove it first.
+    # A key left over from lost credentials would block the alias; remove it first.
     admin.delete_key_alias(alias)
     key = generate()
-    env.set(env_var, key)
+    credentials.set(env_var, key)
     return key, True
 
 
 def ensure_holder_key(
     admin: GatewayAdmin,
-    env: EnvFile,
+    credentials: Credentials,
     env_var: str,
     team_id: str,
     holder: str,
@@ -107,16 +107,21 @@ def ensure_holder_key(
     """A team's or member's key; what happened to it, as `setup teams` reports it."""
     alias = key_alias(holder)
     _, new = ensure_key(
-        admin, env, env_var, alias, key_limits, lambda: admin.generate_key(team_id, alias, user_id, **key_limits)
+        admin,
+        credentials,
+        env_var,
+        alias,
+        key_limits,
+        lambda: admin.generate_key(team_id, alias, user_id, **key_limits),
     )
     return f"new key saved as {env_var}" if new else "existing key updated"
 
 
 def clean_up(
-    admin: GatewayAdmin, env: EnvFile, teams: Sequence[Team], prune: bool, confirm: Callable[[str], None]
+    admin: GatewayAdmin, credentials: Credentials, teams: Sequence[Team], prune: bool, confirm: Callable[[str], None]
 ) -> None:
     """Report the teams and members the gateway has beyond `teams`, or with `prune`, delete them, their
-    keys, and the users and .env entries `setup teams` made for them."""
+    keys, and the users and credentials `setup teams` made for them."""
     wanted = {team.alias: {member.user_id for member in team.members} for team in teams}
     extra_teams: list[GatewayTeam] = []
     extra_members: list[tuple[GatewayTeam, str]] = []
@@ -142,30 +147,32 @@ def clean_up(
     kept = {SCRAPE_KEY_ENV} | {team.env_var for team in teams} | {m.env_var for t in teams for m in t.members}
     for team, user_id in extra_members:
         admin.remove_member(team.team_id, user_id)  # and its keys in the team
-        forget_member(admin, env, team, user_id, kept)
+        forget_member(admin, credentials, team, user_id, kept)
     for team in extra_teams:
         # Members first: once the team is gone, nothing would lead a re-run back to their users.
         for user_id in sorted(team.member_ids):
-            forget_member(admin, env, team, user_id, kept)
+            forget_member(admin, credentials, team, user_id, kept)
         admin.delete_team(team.team_id)  # and its keys
         if team.team_alias is not None and TEAM_NAME.fullmatch(team.team_alias):
-            forget_key(env, key_var(team.team_alias), kept)
+            forget_key(credentials, key_var(team.team_alias), kept)
     report.line(("deleted ", "bold"), f"{described}, with their keys")
 
 
-def forget_member(admin: GatewayAdmin, env: EnvFile, team: GatewayTeam, user_id: str, kept: set[str]) -> None:
-    """Delete the user and .env entry of a member `setup teams` added: one named <alias>/<name>, which
+def forget_member(
+    admin: GatewayAdmin, credentials: Credentials, team: GatewayTeam, user_id: str, kept: set[str]
+) -> None:
+    """Delete the user and credential of a member `setup teams` added: one named <alias>/<name>, which
     exists for that team only. One added some other way, such as in the LiteLLM UI, keeps its user."""
     alias, _, name = user_id.partition("/")
     if alias != team.team_alias or not TEAM_NAME.fullmatch(alias) or not TEAM_NAME.fullmatch(name):
         return
     admin.delete_user(user_id)
-    forget_key(env, key_var(alias, name), kept)
+    forget_key(credentials, key_var(alias, name), kept)
 
 
-def forget_key(env: EnvFile, env_var: str, kept: set[str]) -> None:
+def forget_key(credentials: Credentials, env_var: str, kept: set[str]) -> None:
     if env_var not in kept:
-        env.remove(env_var)
+        credentials.remove(env_var)
 
 
 def key_holder(teams: Sequence[Team], name: str) -> Team | Member:

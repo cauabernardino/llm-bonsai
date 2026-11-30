@@ -57,7 +57,7 @@ def command(ctx: typer.Context) -> None:
 
 
 def pages_table(selected: list[Page], title: str) -> Table:
-    # Both are for copying: a URL is never cut short, and a long .env name folds rather than ending in "…".
+    # Both are for copying: a URL is never cut short, and a long credential name folds rather than ending in "…".
     url = Column("URL", no_wrap=True, min_width=max(len(page.url) for page in selected))
     found = report.table("", url, Column("log in", overflow="fold"), title=title)
     for page in selected:

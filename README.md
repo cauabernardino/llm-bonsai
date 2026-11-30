@@ -46,7 +46,7 @@ uv tool install git+https://github.com/cauabernardino/llm-bonsai   # puts `llm-b
 
 llm-bonsai setup preflight   # read-only machine check
 llm-bonsai setup cluster     # a minikube profile of its own: 6 CPUs, 14 GiB, 40 GB
-llm-bonsai setup all         # Ollama, Postgres, Valkey, Langfuse, LiteLLM, then the teams' keys (saved to .env): 6–15 min the first time, ~6.5 GiB of images and models
+llm-bonsai setup all         # Ollama, Postgres, Valkey, Langfuse, LiteLLM, then the teams' keys (in the cluster): 6–15 min the first time, ~6.5 GiB of images and models
 llm-bonsai status            # every piece's pods: ready, restarts, memory
 llm-bonsai probe smoke       # end-to-end check
 llm-bonsai ui                # the web pages, until Ctrl-C (see "Where to look")
@@ -68,7 +68,7 @@ Every step is safe to re-run, and each runs on its own (`llm-bonsai setup --help
 - **On Linux:** tested end to end on Debian 13 on a 16 GB notebook without a desktop (Docker Engine 29.10, kubectl 1.37, helm 4.3, minikube 1.39). [Installing](docs/install.md#1-prepare-a-linux-lab-host) lists what to install.
 - **On macOS:** use Homebrew's `kubectl`; the one Docker Desktop ships can be too old. Tested end to end on macOS 26 on Apple Silicon (24 GB, Docker Engine 29.9, kubectl 1.37, helm 4.3, minikube 1.39).
 - **Upgrading and uninstalling:** see [Installing](docs/install.md#upgrading-and-uninstalling).
-- **Your other clusters are safe:** the lab has its own kube context, and every command names it. See [Configuration](docs/configuration.md) for that, for where `.env` lives, and for changing the models, teams or ports.
+- **Your other clusters are safe:** the lab has its own kube context, and every command names it. See [Configuration](docs/configuration.md) for that, for where the credentials live, and for changing the models, teams or ports.
 
 ## What to try
 
@@ -112,7 +112,7 @@ Every command takes `--help`, and `llm-bonsai -v <command>` echoes each `kubectl
 
 ## Where to look
 
-`llm-bonsai ui` opens the web pages until Ctrl-C, on these default URLs (`llm-bonsai config show` has yours). With [network exposure](docs/install.md#a-lab-host-and-a-workstation), an ingress serves them over HTTPS to other machines instead, and `ui` lists where. The passwords are in `.env` in the [lab home](docs/configuration.md#lab-home), `~/.config/llm-bonsai/.env`.
+`llm-bonsai ui` opens the web pages until Ctrl-C, on these default URLs (`llm-bonsai config show` has yours). With [network exposure](docs/install.md#a-lab-host-and-a-workstation), an ingress serves them over HTTPS to other machines instead, and `ui` lists where. The passwords are in the lab's [credentials](docs/configuration.md#credentials): `llm-bonsai credentials show LITELLM_MASTER_KEY` prints one.
 
 | Page | URL | Log in with |
 |---|---|---|
@@ -157,7 +157,7 @@ The lab works at small scale. A platform for many teams and real traffic keeps t
 
 ## Security
 
-All credentials are random, dev-only values in a gitignored `.env`, and no real provider keys are ever needed. By default nothing listens beyond this machine: the web pages are reached only through `kubectl port-forward` on loopback. With [network exposure](docs/install.md#a-lab-host-and-a-workstation), which you turn on, other machines on your network reach the pages over HTTPS through an ingress, each page behind a login, and the Kubernetes API with the cluster's client certificate. Inside the cluster, the gateway's Valkey runs without auth.
+All credentials are random, dev-only values, kept in one Secret in the lab's cluster, and no real provider keys are ever needed. By default nothing listens beyond this machine: the web pages are reached only through `kubectl port-forward` on loopback. With [network exposure](docs/install.md#a-lab-host-and-a-workstation), which you turn on, other machines on your network reach the pages over HTTPS through an ingress, each page behind a login, and the Kubernetes API with the cluster's client certificate. Inside the cluster, the gateway's Valkey runs without auth.
 
 ## License
 

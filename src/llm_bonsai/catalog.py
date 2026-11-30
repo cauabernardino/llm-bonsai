@@ -99,12 +99,12 @@ MASTER_KEY_ENV = "LITELLM_MASTER_KEY"
 # The key Prometheus scrapes the gateway with (`setup prometheus`).
 SCRAPE_KEY_ENV = "LITELLM_KEY_PROMETHEUS"
 # The basic-auth password the ingress puts in front of Prometheus, which has no login (`setup ingress`).
-PROMETHEUS_PASSWORD_ENV = "PROMETHEUS_PASSWORD"  # noqa: S105 (a .env name, not a password)
+PROMETHEUS_PASSWORD_ENV = "PROMETHEUS_PASSWORD"  # noqa: S105 (a credential's name, not a password)
 PROMETHEUS_USER = "admin"
 
 
 def key_var(team: str, member: str | None = None) -> str:
-    """The .env variable holding a key: support-bot → LITELLM_KEY_SUPPORT_BOT, and for member alice of
+    """The credential holding a key: support-bot → LITELLM_KEY_SUPPORT_BOT, and for member alice of
     search → LITELLM_KEY_SEARCH_ALICE."""
     name = team if member is None else f"{team}_{member}"
     return f"LITELLM_KEY_{name.upper().replace('-', '_')}"

@@ -33,7 +33,7 @@ uv tool install git+https://github.com/cauabernardino/llm-bonsai   # puts `llm-b
 
 1. **Check the machine.** `llm-bonsai setup preflight` is read-only, and says what to fix.
 2. **Create the cluster.** `llm-bonsai setup cluster` starts a minikube profile of its own, 6 CPUs, 14 GiB and 40 GB, and records what it runs in the cluster.
-3. **Install the lab.** `llm-bonsai setup all`: Ollama, Postgres, Valkey, Langfuse, LiteLLM, then the teams' keys. It takes 6–15 minutes the first time and downloads ~6.5 GiB. The lab's credentials are generated into `.env` in the lab home.
+3. **Install the lab.** `llm-bonsai setup all`: Ollama, Postgres, Valkey, Langfuse, LiteLLM, then the teams' keys. It takes 6–15 minutes the first time and downloads ~6.5 GiB. The lab's passwords and keys are generated into a Secret in the cluster: `llm-bonsai credentials show` lists them ([Credentials](configuration.md#credentials)).
 4. **Check it.** `llm-bonsai status` shows every piece's pods; `llm-bonsai probe smoke` checks the request path end to end.
 5. **Open the pages.** `llm-bonsai ui` forwards them to `localhost` until Ctrl-C, and lists each login.
 
@@ -167,8 +167,8 @@ llm-bonsai ui                 # lists the pages' URLs
 
 The lab runs on its defaults. To change its model groups, teams or ports, see [Configuration](configuration.md#the-lab-config).
 
-- **The workstation holds the lab.** `setup all` generates the lab's credentials into its `.env`, and saves the lab's CA as `ca.crt`, both in its lab home. The lab host has neither.
-- **`setup ingress`** installs Traefik in the `ingress` namespace, serving the HTTPS port only. It adds the lab's CA in cert-manager, which signs a certificate for the three pages, and an Ingress per page. Prometheus has no login of its own, so it gets basic auth, with a password generated into `.env` as `PROMETHEUS_PASSWORD`. `teardown` keeps Traefik and the CA, so clients go on trusting the same CA after a rebuild.
+- **The credentials stay in the cluster.** `setup all` generates them into a Secret there ([Credentials](configuration.md#credentials)), and saves the lab's CA as `ca.crt` in the workstation's lab home.
+- **`setup ingress`** installs Traefik in the `ingress` namespace, serving the HTTPS port only. It adds the lab's CA in cert-manager, which signs a certificate for the three pages, and an Ingress per page. Prometheus has no login of its own, so it gets basic auth, with a password generated into the credentials as `PROMETHEUS_PASSWORD`. `teardown` keeps Traefik and the CA, so clients go on trusting the same CA after a rebuild.
 
 ### 8. Trust the CA
 
@@ -195,7 +195,7 @@ A browser on macOS that says "Unable to connect" while `curl` works needs the Lo
 - **Only the lab host drives minikube and Docker:** `setup preflight`, `setup cluster` and `teardown --cluster` run there. `teardown` works from anywhere, but only on the lab host can it delete what the cluster leaves on its node.
 - **The kubeconfig holds the cluster's admin certificate.** Every kubectl and helm call goes through it, and so do the probes' port-forwards. It can't be revoked: if a machine holding it is lost, only a new cluster shuts it out. Copy it only to machines you'd trust with the whole lab.
 - **The context keeps its name.** If the lab host sets `LLM_BONSAI_CONTEXT`, set the same on the workstation.
-- **The lab's credentials are in the workstation's `.env`.** A second workstation needs a copy of it, along with its own export from the lab host. If the lab host has a `.env` too (it ran `setup` itself), keys that `setup teams` creates elsewhere aren't in it: the command ends by naming what it changed, and where.
+- **Every machine shares the credentials.** They're in the cluster, so a second workstation needs only its own export from the lab host. `credentials show NAME` prints one.
 
 ### Changing the domain
 
@@ -220,4 +220,4 @@ sudo apt install cockpit     # then open https://<lab host>:9090 and log in with
 ## Upgrading and uninstalling
 
 - **Upgrading:** `uv tool upgrade llm-bonsai` on each machine, then `llm-bonsai setup all`. The [release notes](https://github.com/cauabernardino/llm-bonsai/releases) say when a release needs more; `uv tool install git+…@v0.2.0` pins a release instead of the latest commit.
-- **Uninstalling:** `llm-bonsai teardown --cluster` on the lab host, `uv tool uninstall llm-bonsai`, then delete the lab home (`~/.config/llm-bonsai/`), which holds `.env` and your own files.
+- **Uninstalling:** `llm-bonsai teardown --cluster` on the lab host, `uv tool uninstall llm-bonsai`, then delete the lab home (`~/.config/llm-bonsai/`), which holds your own files. `teardown --cluster` deletes the credentials with the cluster: `credentials backup` first, to keep them.

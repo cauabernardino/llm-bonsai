@@ -1,6 +1,6 @@
 # Chart langfuse/langfuse 2.3.0 (Langfuse 4.83.0), from https://langfuse.github.io/langfuse-k8s.
-# Every credential comes from the single `langfuse` Secret that `llm-bonsai setup secrets` builds from .env,
-# following the chart's examples/minimal-installation. Chart-generated passwords would not
+# Every credential comes from the single `langfuse` Secret that `llm-bonsai setup secrets` builds from
+# the lab's credentials, following the chart's examples/minimal-installation. Chart-generated passwords would not
 # survive a reinstall against retained volumes.
 
 langfuse:

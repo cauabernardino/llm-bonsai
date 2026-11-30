@@ -21,8 +21,12 @@ The lab host's `host.toml`: how big its cluster is, and what it publishes to the
 _Avoid_: machine config, cluster config
 
 **Lab home**:
-The directory holding a lab's credentials, its lab config and its eval suites.
+The directory holding a machine's files for a lab: its lab config, eval suites, host config on the lab host, and kubeconfig on a workstation.
 _Avoid_: config dir, workspace
+
+**Credentials**:
+The lab's passwords and keys: one Secret in the cluster, `kube-system/llm-bonsai-credentials`, shared by every machine that drives the lab. `credentials backup` copies them to a file.
+_Avoid_: secrets (those are Kubernetes'), .env
 
 **Lab config**:
 The user's hand-written description of their lab: its model groups, teams, and the local ports `ui` serves pages on. When it is absent, the built-in defaults apply.

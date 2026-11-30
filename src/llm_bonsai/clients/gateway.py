@@ -15,9 +15,9 @@ import openai
 
 from llm_bonsai import report
 from llm_bonsai.catalog import GATEWAY, GATEWAY_POD_LABELS, MASTER_KEY_ENV
+from llm_bonsai.clients.credentials import Credentials
 from llm_bonsai.clients.kube import Kube
 from llm_bonsai.clients.tunnels import Tunnels
-from llm_bonsai.config.env import EnvFile
 from llm_bonsai.errors import LabError
 from llm_bonsai.models.gateway import GatewayTeam, KeyInfo
 from llm_bonsai.models.kube import Pod
@@ -144,10 +144,10 @@ class GatewayAdmin:
 
 
 class Gateway:
-    def __init__(self, tunnels: Tunnels, kube: Kube, env: EnvFile) -> None:
+    def __init__(self, tunnels: Tunnels, kube: Kube, credentials: Credentials) -> None:
         self._tunnels = tunnels
         self._kube = kube
-        self._env = env
+        self._credentials = credentials
 
     @property
     def base_url(self) -> str:
@@ -203,12 +203,12 @@ class Gateway:
         )
 
     def client_as(self, env_var: str, timeout_s: float | None = None) -> openai.OpenAI:
-        """`client` with the key .env holds in `env_var`."""
-        return self.client(self._env.get(env_var), timeout_s)
+        """`client` with the key the lab's credentials hold in `env_var`."""
+        return self.client(self._credentials.get(env_var), timeout_s)
 
     @contextmanager
     def admin(self) -> Generator[GatewayAdmin, None, None]:
-        master_key = self._env.get(MASTER_KEY_ENV)
+        master_key = self._credentials.get(MASTER_KEY_ENV)
         self.require(health="readiness")
         headers = {"Authorization": f"Bearer {master_key}"}
         with httpx.Client(base_url=self.base_url, headers=headers, timeout=30) as http:

@@ -6,12 +6,11 @@ from typing import Any
 
 import httpx
 import pytest
-from dotenv import dotenv_values
+from fakes import credentials as held
 from pydantic import ValidationError
 
 from llm_bonsai.catalog import SCRAPE_KEY_ENV, probe_teams
 from llm_bonsai.clients.gateway import GatewayAdmin
-from llm_bonsai.config.env import EnvFile
 from llm_bonsai.config.lab_config import LabConfig
 from llm_bonsai.core.install.prometheus import SCRAPE_LIMITS, ensure_scrape_key
 from llm_bonsai.core.teams import ensure_teams, planned
@@ -112,7 +111,7 @@ def test_keys_never_go_in_the_url() -> None:
 
 
 def test_ensure_teams_creates_teams_and_saves_new_keys(tmp_path: Path) -> None:
-    fake, env = FakeLiteLLM({}), EnvFile(tmp_path / ".env")
+    fake, env = FakeLiteLLM({}), held()
 
     ensure_teams(fake.admin(), env, TEAMS)
 
@@ -124,7 +123,7 @@ def test_ensure_teams_creates_teams_and_saves_new_keys(tmp_path: Path) -> None:
 
 def test_ensure_teams_keeps_a_valid_key_and_updates_its_limits(tmp_path: Path) -> None:
     team = TEAMS[0]
-    env = EnvFile(tmp_path / ".env")
+    env = held()
     env.set(team.env_var, "sk-existing")
     fake = FakeLiteLLM({t.alias: f"id-{t.alias}" for t in TEAMS}, valid_keys=("sk-existing",))
 
@@ -139,7 +138,7 @@ def test_ensure_teams_keeps_a_valid_key_and_updates_its_limits(tmp_path: Path) -
 
 
 def test_scrape_key_belongs_to_a_read_only_admin_and_only_reaches_metrics(tmp_path: Path) -> None:
-    fake, env = FakeLiteLLM({}), EnvFile(tmp_path / ".env")
+    fake, env = FakeLiteLLM({}), held()
 
     key = ensure_scrape_key(fake.admin(), env)
 
@@ -150,7 +149,7 @@ def test_scrape_key_belongs_to_a_read_only_admin_and_only_reaches_metrics(tmp_pa
 
 
 def test_scrape_key_is_kept_while_valid(tmp_path: Path) -> None:
-    env = EnvFile(tmp_path / ".env")
+    env = held()
     env.set(SCRAPE_KEY_ENV, "sk-existing")
     fake = FakeLiteLLM({}, valid_keys=("sk-existing",))
 
@@ -239,7 +238,7 @@ def test_configured_teams_come_after_the_probe_teams_with_their_limits_on_the_te
 
 
 def test_members_join_their_team_once_and_get_keys_of_their_own(tmp_path: Path) -> None:
-    fake, env = FakeLiteLLM({}), EnvFile(tmp_path / ".env")
+    fake, env = FakeLiteLLM({}), held()
 
     ensure_teams(fake.admin(), env, planned(SEARCH))
 
@@ -257,14 +256,14 @@ def test_members_join_their_team_once_and_get_keys_of_their_own(tmp_path: Path) 
     }
     assert env.get("LITELLM_KEY_SEARCH_ALICE") == "sk-search/alice-key"
 
-    fake.valid_keys |= {key for key in dotenv_values(env.path).values() if key}
+    fake.valid_keys |= {key for key in env.all().values() if key}
     fake.calls.clear()
     ensure_teams(fake.admin(), env, planned(SEARCH))
     assert "/team/member_add" not in fake.paths() and "/key/generate" not in fake.paths()
 
 
 def test_what_the_config_dropped_is_only_reported_without_prune(tmp_path: Path) -> None:
-    fake, env = FakeLiteLLM({}), EnvFile(tmp_path / ".env")
+    fake, env = FakeLiteLLM({}), held()
     ensure_teams(fake.admin(), env, planned(SEARCH))
     fake.calls.clear()
 
@@ -275,7 +274,7 @@ def test_what_the_config_dropped_is_only_reported_without_prune(tmp_path: Path) 
 
 
 def test_prune_deletes_dropped_teams_and_members_with_their_users_and_env_entries(tmp_path: Path) -> None:
-    fake, env = FakeLiteLLM({"made-in-the-ui": "id-ui"}), EnvFile(tmp_path / ".env")
+    fake, env = FakeLiteLLM({"made-in-the-ui": "id-ui"}), held()
     ensure_teams(fake.admin(), env, planned(SEARCH))
     without_bob = LabConfig.model_validate(
         {"teams": [{"alias": "search", "models": ["chat-small"], "members": [{"name": "alice"}]}]}
@@ -295,7 +294,7 @@ def test_prune_deletes_dropped_teams_and_members_with_their_users_and_env_entrie
 
 
 def test_prune_asks_first_and_stops_when_refused(tmp_path: Path) -> None:
-    fake, env = FakeLiteLLM({"made-in-the-ui": "id-ui"}), EnvFile(tmp_path / ".env")
+    fake, env = FakeLiteLLM({"made-in-the-ui": "id-ui"}), held()
     asked: list[str] = []
 
     def refuse(what: str) -> None:
@@ -308,7 +307,7 @@ def test_prune_asks_first_and_stops_when_refused(tmp_path: Path) -> None:
 
 
 def test_prune_leaves_alone_what_setup_teams_didnt_make(tmp_path: Path) -> None:
-    env = EnvFile(tmp_path / ".env")
+    env = held()
     env.set(SCRAPE_KEY_ENV, "sk-scrape")
     # UI-made teams whose names map onto keys the lab uses, and one with no alias at all.
     fake = FakeLiteLLM({"prometheus": "id-prom", "support_bot": "id-sb"})
@@ -329,7 +328,7 @@ def test_prune_leaves_alone_what_setup_teams_didnt_make(tmp_path: Path) -> None:
 
 
 def test_a_member_made_team_admin_in_the_ui_is_still_a_member(tmp_path: Path) -> None:
-    fake, env = FakeLiteLLM({}), EnvFile(tmp_path / ".env")
+    fake, env = FakeLiteLLM({}), held()
     ensure_teams(fake.admin(), env, planned(SEARCH))
     original = fake.team
 

@@ -1,4 +1,4 @@
-"""Where the lab is: its home (holding .env and bonsai.toml), the manifests it installs, and the cluster context.
+"""Where the lab is: its home (holding bonsai.toml and evals/), the manifests it installs, and the cluster context.
 
 What the lab is made of, as the user configured it, is `lab_config.LabConfig`."""
 
@@ -7,7 +7,6 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from llm_bonsai.config.env import EnvFile
 from llm_bonsai.errors import LabError
 
 # A profile of its own, so the lab never touches another minikube cluster on the machine.
@@ -44,10 +43,6 @@ class LabLocation:
     @property
     def minikube_profile(self) -> str:
         return self.kube_context
-
-    @property
-    def env(self) -> EnvFile:
-        return EnvFile(self.home / ".env")
 
     @property
     def kubeconfig(self) -> Path | None:

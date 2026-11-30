@@ -95,7 +95,7 @@ class LoadGenerator:
 
 
 def support_bot_load(lab: Lab, model: str, max_tokens: int = 64) -> LoadGenerator:
-    return LoadGenerator(lab.gateway.base_url, lab.env.get(key_var(SUPPORT_BOT)), model, max_tokens)
+    return LoadGenerator(lab.gateway.base_url, lab.credentials.get(key_var(SUPPORT_BOT)), model, max_tokens)
 
 
 def percentile(values: Sequence[float], pct: int) -> float | None:

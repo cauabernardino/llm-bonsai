@@ -16,8 +16,8 @@ from langfuse.api import NotFoundError
 from langfuse.model import ChatPromptClient
 
 from llm_bonsai.catalog import LANGFUSE, LANGFUSE_PROJECT_ID
+from llm_bonsai.clients.credentials import Credentials
 from llm_bonsai.clients.tunnels import Tunnels
-from llm_bonsai.config.env import EnvFile
 from llm_bonsai.models.langfuse import Observation
 
 FIELDS = "core,basic,usage,model,prompt,metadata"
@@ -45,9 +45,9 @@ def run_id(prefix: str) -> str:
 
 
 class Langfuse:
-    def __init__(self, tunnels: Tunnels, env: EnvFile, ui_url: str) -> None:
+    def __init__(self, tunnels: Tunnels, credentials: Credentials, ui_url: str) -> None:
         self._tunnels = tunnels
-        self._env = env
+        self._credentials = credentials
         self.ui_url = ui_url
         self._project_url = f"{ui_url}/project/{LANGFUSE_PROJECT_ID}"
         self._sdk: lf.Langfuse | None = None
@@ -73,8 +73,8 @@ class Langfuse:
         if self._sdk is None:
             # Everything explicit: the SDK would otherwise read LANGFUSE_*/OTEL_* settings from the shell.
             self._sdk = lf.Langfuse(
-                public_key=self._env.get("LANGFUSE_PUBLIC_KEY"),
-                secret_key=self._env.get("LANGFUSE_SECRET_KEY"),
+                public_key=self._credentials.get("LANGFUSE_PUBLIC_KEY"),
+                secret_key=self._credentials.get("LANGFUSE_SECRET_KEY"),
                 base_url=self.base_url,
                 tracing_enabled=True,
                 sample_rate=1.0,
@@ -90,7 +90,7 @@ class Langfuse:
 
     def observations(self, **params: str) -> list[Observation]:
         """One read of /api/public/v2/observations, newest first."""
-        auth = (self._env.get("LANGFUSE_PUBLIC_KEY"), self._env.get("LANGFUSE_SECRET_KEY"))
+        auth = (self._credentials.get("LANGFUSE_PUBLIC_KEY"), self._credentials.get("LANGFUSE_SECRET_KEY"))
         with httpx.Client(base_url=self.base_url, auth=auth, timeout=10) as client:
             found = client.get("/api/public/v2/observations", params={"fields": FIELDS, **params})
         return [Observation.model_validate(data) for data in found.raise_for_status().json()["data"]]

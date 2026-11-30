@@ -31,7 +31,9 @@ Replies stream token by token. The gateway and the model are stateless, so the C
 With `llm-bonsai ui` running in another terminal:
 
 ```bash
-set -a; . ~/.config/llm-bonsai/.env; set +a   # load the keys from the lab home; sourcing strips their quotes
+for name in LITELLM_KEY_SUPPORT_BOT LITELLM_MASTER_KEY LANGFUSE_PUBLIC_KEY LANGFUSE_SECRET_KEY; do
+  export "$name=$(llm-bonsai credentials show "$name")"   # the lab's credentials, from the cluster
+done
 
 curl localhost:4000/v1/chat/completions \
   -H "Authorization: Bearer $LITELLM_KEY_SUPPORT_BOT" -H 'Content-Type: application/json' \
@@ -53,7 +55,7 @@ import os
 
 from openai import OpenAI
 
-client = OpenAI(base_url="http://localhost:4000/v1", api_key=os.environ["LITELLM_KEY_SUPPORT_BOT"])  # .env sourced above
+client = OpenAI(base_url="http://localhost:4000/v1", api_key=os.environ["LITELLM_KEY_SUPPORT_BOT"])  # exported above
 client.chat.completions.create(
     model="chat-small",
     messages=[{"role": "user", "content": "Tell me a joke"}],

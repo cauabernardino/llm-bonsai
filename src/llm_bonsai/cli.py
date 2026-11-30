@@ -1,7 +1,8 @@
 """The `llm-bonsai` command: the root app, which registers every command and turns failures into messages.
 
 `setup` builds the lab, `status` shows its pods, `usage` its traffic, `probe` pokes it, `eval` scores
-your own suites, `ui` serves its web pages, `config` shows how it's configured, `teardown` removes it.
+your own suites, `ui` serves its web pages, `config` shows how it's configured, `credentials` its passwords
+and keys, `teardown` removes it.
 """
 
 import signal
@@ -16,15 +17,14 @@ import typer
 from llm_bonsai import __version__, report
 from llm_bonsai.clients import shell
 from llm_bonsai.clients.lab import Lab
-from llm_bonsai.commands import chat, config, evals, probe, setup, status, teardown, ui, usage
+from llm_bonsai.commands import chat, config, credentials, evals, probe, setup, status, teardown, ui, usage
 from llm_bonsai.config.location import LabLocation
-from llm_bonsai.core.remote import remote_env_note
 from llm_bonsai.errors import LabError
 
 EPILOG = """\
 New lab: `llm-bonsai setup preflight`, `setup cluster`, `setup all`, then `probe smoke`.
 
-`LLM_BONSAI_HOME` moves the lab home (`.env`, `bonsai.toml`, `evals/`); `LLM_BONSAI_CONTEXT` picks another kube
+`LLM_BONSAI_HOME` moves the lab home (`bonsai.toml`, `evals/`, `kubeconfig`); `LLM_BONSAI_CONTEXT` picks another kube
 context. Docs: https://github.com/cauabernardino/llm-bonsai
 """
 
@@ -39,6 +39,7 @@ app = typer.Typer(
 BUILD, LOOK, TRY = "Build the lab", "Look at it", "Try things"
 app.add_typer(setup.app, name="setup", rich_help_panel=BUILD)
 app.add_typer(config.app, name="config", rich_help_panel=BUILD)
+app.add_typer(credentials.app, name="credentials", rich_help_panel=BUILD)
 app.command("teardown", rich_help_panel=BUILD)(teardown.command)
 app.command("status", rich_help_panel=LOOK)(status.command)
 app.command("usage", rich_help_panel=LOOK)(usage.command)
@@ -71,13 +72,6 @@ def root(
     lab = Lab(LabLocation.from_environment())
     # Closed when the command finishes, fails or is interrupted: that is what closes its port-forwards.
     ctx.obj = ctx.with_resource(lab)
-    ctx.call_on_close(lambda: note_remote_env(lab))
-
-
-def note_remote_env(lab: Lab) -> None:
-    note = remote_env_note(lab.location, lab.env.changed, lab.env.path)
-    if note:
-        report.line(("note: ", "bold yellow"), note)
 
 
 def exit_on_sigterm(signum: int, frame: FrameType | None) -> None:

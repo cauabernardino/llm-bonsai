@@ -3,6 +3,7 @@
 from functools import cached_property
 from types import TracebackType
 
+from llm_bonsai.clients.credentials import Credentials
 from llm_bonsai.clients.gateway import Gateway
 from llm_bonsai.clients.kube import Kube
 from llm_bonsai.clients.langfuse import Langfuse
@@ -18,10 +19,10 @@ class Lab:
 
     def __init__(self, location: LabLocation) -> None:
         self.location = location
-        self.env = location.env
         self.kube = Kube(location)
+        self.credentials = Credentials(self.kube)
         self.tunnels = Tunnels(self.kube)
-        self.gateway = Gateway(self.tunnels, self.kube, self.env)
+        self.gateway = Gateway(self.tunnels, self.kube, self.credentials)
 
     @cached_property
     def config(self) -> lab_config.LabConfig:
@@ -47,7 +48,7 @@ class Lab:
 
     @cached_property
     def langfuse(self) -> Langfuse:
-        return Langfuse(self.tunnels, self.env, self.access.langfuse_url)
+        return Langfuse(self.tunnels, self.credentials, self.access.langfuse_url)
 
     def close(self) -> None:
         if "langfuse" in self.__dict__:  # only if a command used it

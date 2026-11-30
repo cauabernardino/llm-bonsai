@@ -1,5 +1,6 @@
 """kubectl and helm, pinned to the lab's context."""
 
+import base64
 import json
 import time
 from collections.abc import Callable, Iterable, Mapping
@@ -7,6 +8,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from llm_bonsai.clients.credentials import encoded, secret
 from llm_bonsai.clients.shell import run
 from llm_bonsai.config.location import LabLocation, infra_file
 from llm_bonsai.errors import LabError
@@ -86,6 +88,27 @@ class Kube:
             return None
         data: dict[str, object] = json.loads(found).get("data") or {}
         return {key: str(value) for key, value in data.items()}
+
+    def secret_data(self, namespace: str, name: str) -> dict[str, str] | None:
+        """A Secret's data, decoded, or None when there's no such Secret."""
+        found = self.kubectl("get", "secret", name, "--ignore-not-found", "-o", "json", namespace=namespace)
+        if not found:
+            return None
+        data: dict[str, str] = json.loads(found).get("data") or {}
+        return {key: base64.b64decode(value).decode() for key, value in data.items()}
+
+    def patch_secret(self, namespace: str, name: str, changes: Mapping[str, str | None]) -> None:
+        """Set keys of a Secret, or remove them (None), creating it if needed. Only the change is sent, as a
+        merge patch, so it can't undo what another machine wrote meanwhile; values travel on stdin."""
+        if self.secret_data(namespace, name) is None:
+            created = {key: value for key, value in changes.items() if value is not None}
+            self.apply_objects([secret(name, namespace, created)])
+            return
+        data = {key: None if value is None else encoded({key: value})[key] for key, value in changes.items()}
+        patch = json.dumps({"data": data})
+        self.kubectl(
+            "patch", "secret", name, "--type", "merge", "--patch-file", "/dev/stdin", namespace=namespace, stdin=patch
+        )
 
     def kubectl_json(self, *args: str, namespace: str | None = None) -> Any:
         return json.loads(self.kubectl(*args, "-o", "json", namespace=namespace))

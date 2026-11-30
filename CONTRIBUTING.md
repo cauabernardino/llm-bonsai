@@ -8,12 +8,12 @@ Issues and pull requests are welcome. For anything larger than a fix, open an is
 git clone https://github.com/cauabernardino/llm-bonsai && cd llm-bonsai
 uv sync                      # Python 3.12+, dev tools included
 make check                   # ruff, mypy and pyright (strict), pytest: what CI runs (CI also runs `uv build`)
-uv run llm-bonsai --help     # the CLI from your checkout; its .env lives in the lab home (below)
+uv run llm-bonsai --help     # the CLI from your checkout; it uses the lab home (below)
 ```
 
 `make check` needs no cluster: the tests cover the pure logic (parsers, takeaways, preflight rules, argv building) against fakes. Anything that talks to the lab is checked by running it: `uv run llm-bonsai probe smoke` is the end-to-end test. Say in the PR which probes you ran, and on what machine.
 
-In a checkout, commands run as `uv run llm-bonsai …`. They use the same [lab home](docs/configuration.md#lab-home) as an installed CLI, `~/.config/llm-bonsai`, unless you point `LLM_BONSAI_HOME` elsewhere. For a lab of its own while developing, `export LLM_BONSAI_HOME=$PWD`: the checkout's `.env`, `bonsai.toml`, `evals/` and `ca.crt` are git-ignored. The tests never touch a lab home: `tests/conftest.py` gives each one an empty folder. The Makefile has shortcuts (`make` lists them): `make up` (`setup all`), `make smoke`, `make ui`, `make down` (`teardown`), `make nuke` (`teardown --cluster`).
+In a checkout, commands run as `uv run llm-bonsai …`. They use the same [lab home](docs/configuration.md#lab-home) as an installed CLI, `~/.config/llm-bonsai`, unless you point `LLM_BONSAI_HOME` elsewhere. For a lab of its own while developing, `export LLM_BONSAI_HOME=$PWD`: the checkout's `bonsai.toml`, `evals/`, `ca.crt` and `kubeconfig` are git-ignored. The credentials are in the dev cluster. The tests never touch a lab home: `tests/conftest.py` gives each one an empty folder. The Makefile has shortcuts (`make` lists them): `make up` (`setup all`), `make smoke`, `make ui`, `make down` (`teardown`), `make nuke` (`teardown --cluster`).
 
 Working with a coding agent? [AGENTS.md](AGENTS.md) gives it the rules, how to verify a change, and the gotchas. [GLOSSARY.md](GLOSSARY.md) is the vocabulary for code, output and docs.
 
@@ -49,8 +49,8 @@ src/llm_bonsai/           the package behind the `llm-bonsai` command
   catalog.py              namespaces, Services, components, the probe teams and chat-broken
   report.py               output conventions every probe follows
   errors.py               LabError, the expected failure every layer raises
-  config/                 location (lab home, kube context, infra files), env (.env, the only source of
-                          credentials), lab_config (bonsai.toml), host_config (host.toml, and what the lab
+  config/                 location (lab home, kube context, infra files), env (credentials as a .env
+                          file: backups and imports), lab_config (bonsai.toml), host_config (host.toml, and what the lab
                           host records in the cluster), access (the URLs, from both), toml_file (strict,
                           versioned TOML, shared with eval suites)
   models/                 records, one module per context: base, lab, kube, gateway, usage, langfuse

@@ -88,7 +88,7 @@ def secrets(
         bool, typer.Option("--force", help="Generate missing values even if the lab already has its Secrets.")
     ] = False,
 ) -> None:
-    """Fill .env with random dev secrets (keeping existing ones) and apply them as Kubernetes Secrets."""
+    """Fill the lab's credentials with random dev secrets, keeping existing ones; apply each component's Secrets."""
     installer_of(ctx).install_secrets(force)
 
 
@@ -155,7 +155,9 @@ def all_steps(ctx: typer.Context) -> None:
     def ensure_teams() -> None:
         lab.gateway.after_redeploy()  # the litellm step may have just replaced the gateway's pod
         with lab.gateway.admin() as admin:
-            teams.ensure_teams(admin, lab.env, teams.planned(lab.config), prune=False, confirm=lambda what: None)
+            teams.ensure_teams(
+                admin, lab.credentials, teams.planned(lab.config), prune=False, confirm=lambda what: None
+            )
 
     installer_of(ctx).install_all(lab.config, recorded_access(lab), then=[("teams", ensure_teams)])
 
@@ -172,7 +174,10 @@ def teams_command(
     ] = False,
     yes: Annotated[bool, typer.Option("--yes", "-y", help="With --prune, don't ask for confirmation.")] = False,
 ) -> None:
-    """Create the probe teams and the lab config's, with a key per team and member saved to .env. Safe to re-run."""
+    """Create the probe teams and the lab config's, with a key per team and member in the lab's credentials.
+
+    Safe to re-run.
+    """
     lab = lab_of(ctx)
 
     def confirm(what: str) -> None:
@@ -180,7 +185,7 @@ def teams_command(
             typer.confirm(f"Delete {what}{on_lab_host(lab)}, with their keys?", abort=True)
 
     with lab.gateway.admin() as admin:
-        teams.ensure_teams(admin, lab.env, teams.planned(lab.config), prune=prune, confirm=confirm)
+        teams.ensure_teams(admin, lab.credentials, teams.planned(lab.config), prune=prune, confirm=confirm)
 
 
 @app.command("prometheus")
@@ -188,7 +193,7 @@ def prometheus_command(ctx: typer.Context) -> None:
     """Optional: one Prometheus pod scraping the gateway with a key limited to /metrics (needs the gateway)."""
     lab = lab_of(ctx)
     with lab.gateway.admin() as admin:
-        scrape_key = prometheus.ensure_scrape_key(admin, lab.env)
+        scrape_key = prometheus.ensure_scrape_key(admin, lab.credentials)
     installer_of(ctx).install_prometheus(scrape_key)
     prometheus_url = lab.access.url("prometheus")
     report.line(("✓ Prometheus is up; ", "bold green"), f"`llm-bonsai ui` lists it: {prometheus_url}")

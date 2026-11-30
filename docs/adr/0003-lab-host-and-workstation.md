@@ -1,5 +1,5 @@
 ---
-status: accepted (2026-11-30); the split of host.toml from bonsai.toml ships first; workstation identities, `apply` and credentials in the cluster follow
+status: accepted (2026-11-30); the split of host.toml from bonsai.toml shipped first, then credentials in the cluster; workstation identities and `apply` follow
 ---
 
 # Lab host and workstation: each fact has one owner
@@ -29,4 +29,4 @@ Everything except creating the cluster already works over the Kubernetes API: ev
 
 - **Workstations join with an identity of their own.** `join` issues each workstation a client certificate through the CertificateSigningRequest API, bound to cluster-admin by a ClusterRoleBinding. Deleting the binding revokes it, and the certificate expires. This replaces copying minikube's `system:masters` certificate with `config export`, which can't be revoked.
 - **`apply` reconciles.** It compares `bonsai.toml` with the config last applied, kept in the cluster, and runs only the steps the change needs. `config show` shows the drift.
-- **Credentials live in the cluster.** They move to one Secret, so the workstation keeps only its kubeconfig and no `.env`. A second workstation needs nothing more. The cluster becomes what to back up (`credentials backup`).
+- **Credentials live in the cluster.** They move to one Secret, so the workstation keeps only its kubeconfig and no `.env`. A second workstation needs nothing more. The cluster becomes what to back up (`credentials backup`). They live in `kube-system` with the lab host's facts: `teardown` keeps them, so a rebuilt lab keeps its passwords and keys, and `teardown --cluster` deletes them.

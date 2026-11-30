@@ -1,16 +1,18 @@
+import base64
 import json
 import re
 from pathlib import Path
 from typing import Any
 
 import pytest
+from fakes import credentials as held
 
 from llm_bonsai.catalog import LAB_NAMESPACES
+from llm_bonsai.clients.credentials import Credentials
 from llm_bonsai.clients.kube import Kube
 from llm_bonsai.clients.lab import Lab
 from llm_bonsai.config import host_config
 from llm_bonsai.config.access import Access
-from llm_bonsai.config.env import EnvFile
 from llm_bonsai.config.host_config import Cluster, HostSettings, Publish
 from llm_bonsai.config.lab_config import LabConfig, ModelGroup, Ollama, Ports, Price
 from llm_bonsai.config.location import INFRA, LabLocation, infra_file, lab_home
@@ -212,49 +214,94 @@ class FakeCluster:
         return ""
 
 
-def installer(monkeypatch: pytest.MonkeyPatch, cluster: FakeCluster, env: EnvFile) -> infra.Installer:
+def installer(
+    monkeypatch: pytest.MonkeyPatch, cluster: FakeCluster, home: Path, lab_credentials: Credentials | None = None
+) -> infra.Installer:
     monkeypatch.setattr("llm_bonsai.clients.kube.run", cluster.run)
     monkeypatch.setattr(infra, "run", cluster.run)
-    return infra.Installer(Kube(LabLocation(home=env.path.parent, kube_context="lab-ctx")), env)
+    return infra.Installer(Kube(LabLocation(home=home, kube_context="lab-ctx")), lab_credentials or held())
 
 
-def install_secrets(monkeypatch: pytest.MonkeyPatch, cluster: FakeCluster, env: EnvFile, force: bool = False) -> None:
-    installer(monkeypatch, cluster, env).install_secrets(force)
-
-
-def test_secrets_refuses_a_fresh_env_for_a_lab_that_already_has_them(
+def test_secrets_refuses_new_credentials_for_a_lab_whose_databases_have_theirs(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    cluster, env = FakeCluster("langfuse"), EnvFile(tmp_path / ".env")
+    cluster, lab_credentials = FakeCluster("langfuse"), held()
     with pytest.raises(LabError, match="observability/langfuse") as raised:
-        install_secrets(monkeypatch, cluster, env)
-    assert "LLM_BONSAI_HOME" in str(raised.value) and "--force" in str(raised.value)
-    assert not env.path.exists() and not cluster.applied
+        installer(monkeypatch, cluster, tmp_path, lab_credentials).install_secrets()
+    assert "credentials import FILE" in str(raised.value) and "--force" in str(raised.value)
+    assert lab_credentials.all() == {} and not cluster.applied
+
+
+def test_a_secret_is_read_decoded_and_patched_with_only_the_change(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[tuple[tuple[str, ...], str | None]] = []
+    answer: dict[str, object] = {"data": {"A": base64.b64encode(b"1").decode()}}
+
+    def run(*cmd: str, stdin: str | None = None, **kwargs: object) -> str:
+        calls.append((cmd, stdin))
+        return "lab-ctx\n" if "get-contexts" in cmd else json.dumps(answer) if "get" in cmd else ""
+
+    monkeypatch.setattr("llm_bonsai.clients.kube.run", run)
+    assert KUBE.secret_data("kube-system", "creds") == {"A": "1"}
+    read_cmd = calls[-1][0]
+    assert read_cmd[-8:] == ("-n", "kube-system", "get", "secret", "creds", "--ignore-not-found", "-o", "json")
+    answer["data"] = None  # what the API answers for a Secret with no keys
+    assert KUBE.secret_data("kube-system", "creds") == {}
+    KUBE.patch_secret("kube-system", "creds", {"B": "2", "A": None})
+    patch_cmd, patch = calls[-1]
+    assert patch_cmd[-9:] == (
+        "-n",
+        "kube-system",
+        "patch",
+        "secret",
+        "creds",
+        "--type",
+        "merge",
+        "--patch-file",
+        "/dev/stdin",
+    )
+    # the value travels on stdin only
+    assert json.loads(patch or "") == {"data": {"B": "Mg==", "A": None}}
+
+
+def test_a_missing_secret_is_created_rather_than_patched(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[tuple[tuple[str, ...], str | None]] = []
+
+    def run(*cmd: str, stdin: str | None = None, **kwargs: object) -> str:
+        calls.append((cmd, stdin))
+        return "lab-ctx\n" if "get-contexts" in cmd else ""  # --ignore-not-found: no such Secret
+
+    monkeypatch.setattr("llm_bonsai.clients.kube.run", run)
+    assert KUBE.secret_data("kube-system", "creds") is None
+    KUBE.patch_secret("kube-system", "creds", {"B": "2", "A": None})
+    applied_cmd, applied = calls[-1]
+    assert "apply" in applied_cmd and "patch" not in applied_cmd
+    item = json.loads(applied or "")["items"][0]
+    assert item["metadata"] == {"name": "creds", "namespace": "kube-system"} and item["data"] == {"B": "Mg=="}
 
 
 def test_secrets_force_writes_new_values_anyway(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    cluster, env = FakeCluster("litellm-db", "langfuse"), EnvFile(tmp_path / ".env")
-    install_secrets(monkeypatch, cluster, env, force=True)
-    assert env.missing(GENERATORS) == [] and cluster.applied
+    cluster, lab_credentials = FakeCluster("litellm-db", "langfuse"), held()
+    installer(monkeypatch, cluster, tmp_path, lab_credentials).install_secrets(force=True)
+    assert lab_credentials.missing(GENERATORS) == [] and cluster.applied
 
 
-def test_secrets_reapplies_a_complete_env_without_asking(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    env = EnvFile(tmp_path / ".env")
-    env.fill_missing(GENERATORS)
+def test_secrets_reapplies_complete_credentials_without_asking(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    lab_credentials = held()
+    lab_credentials.fill_missing(GENERATORS)
     cluster = FakeCluster("litellm-db", "langfuse")
-    install_secrets(monkeypatch, cluster, env)
+    installer(monkeypatch, cluster, tmp_path, lab_credentials).install_secrets()
     assert cluster.applied
 
 
 def test_teardown_deletes_the_database_secrets_with_their_data(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     cluster = FakeCluster("litellm-db", "langfuse")
-    installer(monkeypatch, cluster, EnvFile(tmp_path / ".env")).uninstall()
+    installer(monkeypatch, cluster, tmp_path).uninstall()
     assert cluster.secrets == set()
 
 
 def test_a_partial_teardown_keeps_the_database_secrets(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     cluster = FakeCluster("litellm-db", "langfuse", failing=("langfuse",))
-    installer(monkeypatch, cluster, EnvFile(tmp_path / ".env")).uninstall()
+    installer(monkeypatch, cluster, tmp_path).uninstall()
     assert cluster.secrets == {"litellm-db", "langfuse"}
 
 
@@ -307,14 +354,14 @@ def test_teardown_removes_the_ingresses_it_finds_by_their_labels(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     cluster = FakeCluster()
-    installer(monkeypatch, cluster, EnvFile(tmp_path / ".env")).uninstall()
+    installer(monkeypatch, cluster, tmp_path).uninstall()
     deletes = [call for call in cluster.calls if "delete" in call and ingress.SELECTOR in call]
     assert len(deletes) == 1 and deletes[0][deletes[0].index("delete") + 1].startswith("ingress,secret")
 
 
 def test_local_exposure_only_removes_the_ingresses(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     cluster = FakeCluster()
-    installer(monkeypatch, cluster, EnvFile(tmp_path / ".env")).install_ingress(Access())
+    installer(monkeypatch, cluster, tmp_path).install_ingress(Access())
     assert not any(call[0] in ("helm", "docker") for call in cluster.calls)
     assert any("delete" in call and ingress.SELECTOR in call for call in cluster.calls)
 
@@ -328,7 +375,7 @@ def test_setup_cluster_records_what_docker_shows_and_warns_about_the_rest(
         raise LabError("`docker port lab 30443/tcp` exited with 1: Error: No public port '30443/tcp' published")
 
     cluster = FakeCluster()
-    found = installer(monkeypatch, cluster, EnvFile(tmp_path / ".env")).record_host
+    found = installer(monkeypatch, cluster, tmp_path).record_host
     monkeypatch.setattr(infra, "run", docker)  # after `installer`, which points infra.run at the fake cluster
     recorded = found(HostSettings(publish=LAN))
     assert recorded == HostSettings()  # an older cluster, created without published ports
@@ -344,7 +391,7 @@ def test_setup_cluster_warns_when_the_cluster_still_publishes_what_host_toml_dro
         return "0.0.0.0:8443\n" if f"{ingress.NODE_PORT}/tcp" in cmd else "0.0.0.0:16443\n"
 
     cluster = FakeCluster()
-    found = installer(monkeypatch, cluster, EnvFile(tmp_path / ".env")).record_host
+    found = installer(monkeypatch, cluster, tmp_path).record_host
     monkeypatch.setattr(infra, "run", docker)
     assert found(HostSettings()) == HostSettings()  # no domain to reach them on: recorded as local
     assert "host.toml has no [publish], but the cluster still publishes 8443 and 16443" in capsys.readouterr().out
@@ -444,7 +491,7 @@ def test_export_writes_a_private_lab_home_for_another_machine(monkeypatch: pytes
     (home / "evals" / "capitals.toml").write_text("version = 1\n")
     (home / "bonsai.toml").write_text("version = 1\n")
     (home / "ca.crt").write_text("CA")
-    EnvFile(home / ".env").set("LITELLM_MASTER_KEY", "sk-x")
+    (home / ".env").write_text("LITELLM_MASTER_KEY=sk-x\n")  # a stray .env: never exported
     view = {"clusters": [{"name": "lab", "cluster": {"server": "https://127.0.0.1:1"}}], "users": []}
     published = host_config.facts_configmap(HostSettings(publish=LAN))  # what `setup cluster` recorded
 
@@ -457,11 +504,10 @@ def test_export_writes_a_private_lab_home_for_another_machine(monkeypatch: pytes
     target = tmp_path / "out"
     target.mkdir(mode=0o755)  # an existing empty directory is fine, and gets made private
     written = remote.export_home(Lab(LabLocation(home=home, kube_context="lab-ctx")), target)
-    assert written == ["kubeconfig", ".env", "bonsai.toml", "ca.crt", "evals/"]
-    assert {path: (target / path).stat().st_mode & 0o777 for path in ("", "kubeconfig", ".env")} == {
+    assert written == ["kubeconfig", "bonsai.toml", "ca.crt", "evals/"]
+    assert {path: (target / path).stat().st_mode & 0o777 for path in ("", "kubeconfig")} == {
         "": 0o700,
         "kubeconfig": 0o600,
-        ".env": 0o600,
     }
     assert (
         json.loads((target / "kubeconfig").read_text())["clusters"][0]["cluster"]["server"]
@@ -533,19 +579,6 @@ def test_from_another_machine_an_unreachable_api_names_the_lab_host(
     assert on_host.lab_host_unreachable("Unable to connect to the server: dial tcp: i/o timeout") is None
 
 
-def test_values_written_from_another_machine_are_named_with_where_they_went(tmp_path: Path) -> None:
-    env = EnvFile(tmp_path / ".env")
-    env.set("LITELLM_KEY_SEARCH", "sk-1")
-    env.fill_missing({"LITELLM_KEY_SEARCH": lambda: "sk-2", "PROMETHEUS_PASSWORD": lambda: "pw"})
-    env.remove("LITELLM_KEY_SEARCH")
-    assert env.changed == ["LITELLM_KEY_SEARCH", "PROMETHEUS_PASSWORD"]
-    note = remote.remote_env_note(remote_location(tmp_path), env.changed, env.path) or ""
-    assert note.startswith("LITELLM_KEY_SEARCH, PROMETHEUS_PASSWORD changed in this machine's lab home")
-    local = LabLocation(home=tmp_path / "local", kube_context="lab-ctx")
-    assert remote.remote_env_note(local, env.changed, env.path) is None
-    assert remote.remote_env_note(remote_location(tmp_path), [], env.path) is None
-
-
 def test_minikube_commands_refuse_to_run_away_from_the_lab_host(tmp_path: Path) -> None:
     with pytest.raises(LabError, match="setup cluster runs on the lab host"):
         remote_location(tmp_path).require_lab_host("setup cluster")
@@ -567,7 +600,7 @@ def test_away_from_the_lab_host_leftover_data_directories_are_reported_not_delet
 
     monkeypatch.setattr("llm_bonsai.clients.kube.run", run)
     monkeypatch.setattr(infra, "run", run)
-    said = infra.Installer(Kube(remote_location(tmp_path)), EnvFile(tmp_path / ".env")).delete_orphaned_volumes()
+    said = infra.Installer(Kube(remote_location(tmp_path)), held()).delete_orphaned_volumes()
     assert "stay on the node" in said and not any(call[0] == "minikube" for call in calls)
 
 
