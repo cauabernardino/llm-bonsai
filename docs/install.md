@@ -37,7 +37,7 @@ uv tool install git+https://github.com/cauabernardino/llm-bonsai   # puts `llm-b
 4. **Check it.** `llm-bonsai status` shows every piece's pods; `llm-bonsai probe smoke` checks the request path end to end.
 5. **Open the pages.** `llm-bonsai ui` forwards them to `localhost` until Ctrl-C, and lists each login.
 
-`llm-bonsai config show` prints both configs at any point. To change the model groups, teams or ports, `llm-bonsai config init` writes a commented `bonsai.toml` to edit ([Configuration](configuration.md)).
+The lab runs on its defaults, and `llm-bonsai config show` prints them. To change its model groups, teams or ports, see [Configuration](configuration.md#the-lab-config).
 
 ## A lab host and a workstation
 
@@ -160,11 +160,12 @@ llm-bonsai status                                # names the lab host, and shows
 ### 7. On the workstation: the lab
 
 ```bash
-llm-bonsai config init        # optional: bonsai.toml, to change the model groups, teams or ports
 llm-bonsai setup all          # the lab, plus `setup ingress`: Traefik, the lab's CA, an Ingress per page
 llm-bonsai probe smoke
 llm-bonsai ui                 # lists the pages' URLs
 ```
+
+The lab runs on its defaults. To change its model groups, teams or ports, see [Configuration](configuration.md#the-lab-config).
 
 - **The workstation holds the lab.** `setup all` generates the lab's credentials into its `.env`, and saves the lab's CA as `ca.crt`, both in its lab home. The lab host has neither.
 - **`setup ingress`** installs Traefik in the `ingress` namespace, serving the HTTPS port only. It adds the lab's CA in cert-manager, which signs a certificate for the three pages, and an Ingress per page. Prometheus has no login of its own, so it gets basic auth, with a password generated into `.env` as `PROMETHEUS_PASSWORD`. `teardown` keeps Traefik and the CA, so clients go on trusting the same CA after a rebuild.
