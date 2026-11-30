@@ -181,6 +181,16 @@ llm-bonsai status && llm-bonsai probe smoke
 - **The exported lab home is a copy.** Keys that `setup teams` creates from it are saved in its own `.env`, not the lab host's, and the command ends by naming what it changed there.
 - **The exported kubeconfig names the domain.** After changing it, run `setup all` on the lab host (the CA, the certificate, Langfuse's login and the gateway's URL all follow it), trust the new `ca.crt`, then export again.
 
+**Tip: manage the lab host from a browser.** On a Debian or Ubuntu lab host, [Cockpit](https://cockpit-project.org) is a light web admin UI, which saves a desktop's RAM for the lab. It shows services and logs, disks, network, updates, a terminal, and live CPU and memory graphs:
+
+```bash
+sudo apt install cockpit     # then open https://<lab host>:9090 and log in with your Linux user
+```
+
+- **What it costs.** Cockpit itself runs only while a page is open: systemd starts it when you connect, and it took ~80 MB on the test notebook. Debian's `cockpit` package also installs its recommended modules for disks, network and updates, and their daemons run all the time: udisks2 and NetworkManager took ~35 MB together. NetworkManager leaves the interfaces in `/etc/network/interfaces` alone and shows them as "unmanaged".
+- It has its own login and its own self-signed certificate.
+- It listens on port 9090, Prometheus's default port for `ui`. That doesn't matter with network exposure, where `ui` forwards nothing. With local exposure on the same machine, move one of them: `[access.ports] prometheus = 9091`.
+
 **Back to local:** set `exposure = "local"` and run `setup all`. Its ingress step removes the Ingresses, so no page is served, and Langfuse and the gateway go back to their local URLs. The cluster still publishes both ports, the Kubernetes API's behind its client certificate, until you recreate it.
 
 ## Keeping to itself

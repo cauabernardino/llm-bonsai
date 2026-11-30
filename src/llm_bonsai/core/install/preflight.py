@@ -26,9 +26,13 @@ SUPPORTED_SYSTEMS = {"Darwin": "macOS", "Linux": "Linux"}
 SUPPORTED_ARCHS = {"arm64": "arm64", "aarch64": "arm64", "x86_64": "amd64", "amd64": "amd64"}
 # Docker needs room for its own processes and image unpacking on top of the cluster's limit.
 MIN_DOCKER_MEMORY_GIB = CLUSTER_MEMORY_GIB + 2.5
+# Native Docker shares the machine's RAM, and the cluster's limit is a cap, not a reservation (the lab peaks
+# around 9.5 GiB, docs/memory.md). minikube refuses a limit bigger than the machine, and only warns when it
+# leaves under 1 GiB for the system, so preflight does the same.
+MIN_NATIVE_MEMORY_GIB = CLUSTER_MEMORY_GIB + 1
 # Docker Desktop's memory setting in GB shows up as a bit less MemTotal: 17 GB reads as ~16.6 GiB.
 DOCKER_DESKTOP_MEMORY_GB = 17
-# What the host OS keeps for itself: next to Docker Desktop's VM, or next to the cluster on native Docker.
+# What the host OS keeps for itself next to Docker Desktop's VM.
 MIN_HOST_HEADROOM_GIB = 4
 MIN_FREE_DISK_GIB = CLUSTER_DISK_GB
 # x86 (AVX-512 BF16, AMX) and arm64 spellings in /proc/cpuinfo.
@@ -259,18 +263,31 @@ def resources_fix(host: Host, docker: Docker, memory: bool) -> str:
     return f"use a machine with more {'RAM' if memory else 'CPUs'}"
 
 
+def memory_check(host: Host, docker: Docker) -> Check:
+    found, fix = f"{docker.memory_gib:.1f} GiB", resources_fix(host, docker, memory=True)
+    if docker.in_vm:
+        return requirement("Memory for Docker", found, f"≥ {MIN_DOCKER_MEMORY_GIB:g} GiB",
+                           docker.memory_gib >= MIN_DOCKER_MEMORY_GIB, fix)  # fmt: skip
+    if docker.memory_gib < CLUSTER_MEMORY_GIB:  # minikube refuses to start the cluster
+        return requirement("Memory for Docker", found, f"≥ {CLUSTER_MEMORY_GIB} GiB", False, fix)
+    return requirement(
+        "Memory for Docker", found, f"≥ {MIN_NATIVE_MEMORY_GIB:g} GiB",
+        docker.memory_gib >= MIN_NATIVE_MEMORY_GIB,
+        "minikube warns that under 1 GiB is left for the system; run this machine without a desktop", soft=True,
+    )  # fmt: skip
+
+
 def docker_checks(host: Host, docker: Docker) -> list[Check]:
     results = [
         requirement("Docker", docker.version, "running", True),
-        requirement("Memory for Docker", f"{docker.memory_gib:.1f} GiB", f"≥ {MIN_DOCKER_MEMORY_GIB:g} GiB",
-                    docker.memory_gib >= MIN_DOCKER_MEMORY_GIB, resources_fix(host, docker, memory=True)),
+        memory_check(host, docker),
         requirement("CPUs for Docker", str(docker.cpus), f"≥ {CLUSTER_CPUS}", docker.cpus >= CLUSTER_CPUS,
                     resources_fix(host, docker, memory=False)),
     ]  # fmt: skip
-    # Inside WSL2 the Windows host's RAM isn't visible, so its headroom can't be judged.
-    if host.ram_gib is not None and not host.wsl:
-        taken = docker.memory_gib if docker.in_vm else CLUSTER_MEMORY_GIB
-        headroom = host.ram_gib - taken
+    # Only Docker Desktop's VM takes its whole size from the host up front; native Docker is covered by the
+    # memory check above. Inside WSL2 the Windows host's RAM isn't visible, so its headroom can't be judged.
+    if host.ram_gib is not None and docker.in_vm and not host.wsl:
+        headroom = host.ram_gib - docker.memory_gib
         results.append(
             requirement("RAM left for the host", f"{headroom:.1f} GiB of {host.ram_gib:.0f}",
                         f"≥ {MIN_HOST_HEADROOM_GIB} GiB", headroom >= MIN_HOST_HEADROOM_GIB,

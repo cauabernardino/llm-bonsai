@@ -18,7 +18,7 @@ The lab was built in phases. Each one adds a piece of a real GenAI platform. Thi
 | [10](#phase-10-reaching-the-lab-from-other-machines) | Network exposure: an ingress with TLS and logins, and managing the lab from another machine | ✅ |
 | 11 | vLLM on CPU (optional) | planned |
 | 12 | Argo CD (optional) | planned |
-| — | Linux and WSL2 | preflight supports them; not yet run end to end |
+| — | Linux | run end to end on Debian 13 (amd64, 16 GB) as a lab host with network exposure; WSL2 not yet |
 
 [At scale](at-scale.md) says what each piece would change on a bigger platform.
 
