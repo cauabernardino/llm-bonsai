@@ -5,9 +5,10 @@ from typing import Any
 import pytest
 import tomli_w
 
-from llm_bonsai.config import lab_config
+from llm_bonsai.config import lab_config, toml_file
 from llm_bonsai.config.lab_config import Access, LabConfig, Ports
 from llm_bonsai.config.location import infra_file
+from llm_bonsai.core import pages
 from llm_bonsai.errors import LabError
 
 
@@ -180,8 +181,8 @@ def test_the_effective_document_reads_back_as_the_same_config(tmp_path: Path) ->
 
 
 def test_locations_read_like_the_file() -> None:
-    assert lab_config.dotted(("access", "ports", "langfuse")) == "access.ports.langfuse"
-    assert lab_config.dotted(("teams", 0, "members", 1, "name")) == "teams[0].members[1].name"
+    assert toml_file.dotted(("access", "ports", "langfuse")) == "access.ports.langfuse"
+    assert toml_file.dotted(("teams", 0, "members", 1, "name")) == "teams[0].members[1].name"
 
 
 def test_config_show_knows_which_step_applies_every_setting() -> None:
@@ -192,18 +193,18 @@ def test_config_show_knows_which_step_applies_every_setting() -> None:
 
 def test_only_the_addresses_port_forwards_listen_on_reach_the_lab() -> None:
     # IP literals resolve without DNS.
-    assert lab_config.resolves_to_port_forwards("127.0.0.1")
-    assert not lab_config.resolves_to_port_forwards("127.0.1.1")  # Debian's hostname entry: loopback, but not this
-    assert not lab_config.resolves_to_port_forwards("192.0.2.1")
+    assert pages.resolves_to_port_forwards("127.0.0.1")
+    assert not pages.resolves_to_port_forwards("127.0.1.1")  # Debian's hostname entry: loopback, but not this
+    assert not pages.resolves_to_port_forwards("192.0.2.1")
 
 
 def test_domains_the_lab_cant_be_reached_on_get_a_warning(monkeypatch: pytest.MonkeyPatch) -> None:
     answers = {"bonsai.test": True, "lan.example": False, "nowhere.example": None}
-    monkeypatch.setattr(lab_config, "resolves_to_port_forwards", answers.__getitem__)
-    assert lab_config.domain_warning("localhost") is None and lab_config.domain_warning("grafana.localhost") is None
-    assert lab_config.domain_warning("bonsai.test") is None
-    assert "doesn't listen on" in (lab_config.domain_warning("lan.example") or "")
-    assert "doesn't resolve" in (lab_config.domain_warning("nowhere.example") or "")
+    monkeypatch.setattr(pages, "resolves_to_port_forwards", answers.__getitem__)
+    assert pages.domain_warning("localhost") is None and pages.domain_warning("grafana.localhost") is None
+    assert pages.domain_warning("bonsai.test") is None
+    assert "doesn't listen on" in (pages.domain_warning("lan.example") or "")
+    assert "doesn't resolve" in (pages.domain_warning("nowhere.example") or "")
 
 
 def test_declared_models_replace_the_defaults_and_the_first_of_each_kind_is_the_default(tmp_path: Path) -> None:

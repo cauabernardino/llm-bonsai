@@ -8,8 +8,7 @@ from rich.text import Text
 from llm_bonsai import report
 from llm_bonsai.clients.tunnels import port_in_use
 from llm_bonsai.commands.context import lab_of
-from llm_bonsai.config import lab_config
-from llm_bonsai.core.pages import installed_langfuse_url, login_mismatch, pages, prometheus_installed
+from llm_bonsai.core.pages import domain_warning, installed_langfuse_url, login_mismatch, pages, prometheus_installed
 from llm_bonsai.errors import LabError
 
 
@@ -25,7 +24,7 @@ def command(ctx: typer.Context) -> None:
     if busy:
         raise LabError(f"port {' and '.join(map(str, busy))} already in use (an old `kubectl port-forward`?)")
     for warning in (
-        lab_config.domain_warning(access.domain),
+        domain_warning(access.domain),
         login_mismatch(installed_langfuse_url(kube), access.langfuse_url),
     ):
         if warning:

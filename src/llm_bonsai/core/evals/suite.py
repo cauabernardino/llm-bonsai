@@ -12,12 +12,13 @@ from typing import Annotated, Literal, Self
 
 from pydantic import AfterValidator, Field, ValidationError, model_validator
 
-from llm_bonsai.config.lab_config import Table, matching, problem, schema_version
+from llm_bonsai.config.toml_file import Table, Upgrades, matching, problem, upgraded
 from llm_bonsai.core.evals.scorers import SCORERS, normalized
 from llm_bonsai.errors import LabError
 
 FOLDER = "evals"
 VERSION = 1
+UPGRADES: Upgrades = {}  # empty until the schema first changes
 SUITE_NAME = re.compile(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")
 CASE_ID = re.compile(r"[a-z0-9]([a-z0-9_-]{0,62}[a-z0-9])?")
 PLACEHOLDER = re.compile(r"\{\{\s*(\w+)\s*\}\}")  # Langfuse's prompt variables: {{input}}
@@ -166,9 +167,8 @@ def read(path: Path) -> SuiteFile:
         raw = tomllib.loads(path.read_text())
     except tomllib.TOMLDecodeError as error:
         raise LabError(f"{path}: {error}") from error
-    schema_version(path, raw, VERSION)
     try:
-        suite = Suite.model_validate(raw)
+        suite = Suite.model_validate(upgraded(path, raw, VERSION, UPGRADES)[0])
     except ValidationError as error:
         raise problem(path, error, Suite) from None
     return SuiteFile(path.stem, path, suite, f"eval-{path.stem}")

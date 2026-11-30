@@ -8,35 +8,25 @@ Every file states its schema `version`. A file from an older llm-bonsai is upgra
 version at a time (UPGRADES), and one from a newer llm-bonsai is refused.
 """
 
-import ipaddress
 import re
-import socket
 import tomllib
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Annotated, Any, Literal, Self, cast, get_args
+from typing import Annotated, Any, Literal, Self, cast
 
-from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, Field, ValidationError, model_validator
+from pydantic import AfterValidator, BaseModel, BeforeValidator, Field, ValidationError, model_validator
 
 from llm_bonsai import report
 from llm_bonsai.catalog import CHAT_BROKEN, PROBE_TEAMS, SCRAPE_KEY_ENV, key_var
+from llm_bonsai.config.toml_file import Table, Upgrades, matching, problem, upgraded
 from llm_bonsai.errors import LabError
 
 FILE_NAME = "bonsai.toml"
 VERSION = 1
-# UPGRADES[n] turns a version-n document into a version-(n + 1) one. Empty until the schema first changes.
-UPGRADES: Mapping[int, Callable[[dict[str, Any]], dict[str, Any]]] = {}
+UPGRADES: Upgrades = {}  # empty until the schema first changes
 
 # A DNS name: dot-separated labels of letters, digits and inner hyphens. An IPv4 address matches too.
 HOSTNAME = re.compile(r"(?!-)[a-z0-9-]{1,63}(?<!-)(\.(?!-)[a-z0-9-]{1,63}(?<!-))*")
-# `kubectl port-forward` listens on exactly these, not on the rest of 127.0.0.0/8.
-PORT_FORWARD_ADDRESSES = {ipaddress.ip_address("127.0.0.1"), ipaddress.ip_address("::1")}
-
-
-class Table(BaseModel):
-    """A table of the file: unknown keys and wrong types are errors, never silently a default."""
-
-    model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
 
 
 def host_name(domain: str) -> str:
@@ -97,15 +87,6 @@ GROUP_NAME = re.compile(r"[a-z0-9]([a-z0-9.-]{0,61}[a-z0-9])?")
 OLLAMA_TAG = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]*(:[A-Za-z0-9._-]+)?")
 # A Kubernetes memory quantity in binary units, the ones the lab's limits use.
 MEMORY = re.compile(r"[1-9][0-9]*(Ki|Mi|Gi)")
-
-
-def matching(pattern: re.Pattern[str], described: str) -> AfterValidator:
-    def check(value: str) -> str:
-        if not pattern.fullmatch(value):
-            raise ValueError(f"must be {described}")
-        return value
-
-    return AfterValidator(check)
 
 
 def without_library(tag: str) -> str:
@@ -330,7 +311,7 @@ def load(home: Path) -> LabConfig:
     try:
         document = Document.model_validate(upgrade(path, raw))
     except ValidationError as error:
-        raise problem(path, error) from None
+        raise problem(path, error, Document) from None
     set_in_file = keys_set(document) - {"version"}
     return LabConfig(**settings_of(document), path=path, set_in_file=frozenset(set_in_file))
 
@@ -345,85 +326,18 @@ def write_starter(home: Path) -> Path:
     return path
 
 
-def schema_version(path: Path, document: dict[str, Any], newest: int) -> int:
-    """The `version` a versioned file states, if this llm-bonsai can read it."""
-    version = document.get("version")
-    if version is None:
-        raise LabError(f"{path}: no schema version; add `version = {newest}` as its first line")
-    if not isinstance(version, int) or isinstance(version, bool) or version < 1:
-        raise LabError(f"{path}: version must be a positive integer, not {version!r}")
-    if version > newest:
-        raise LabError(
-            f"{path} uses schema version {version}, and this llm-bonsai reads up to version {newest}: "
-            "upgrade llm-bonsai"
-        )
-    return version
-
-
 def upgrade(path: Path, document: dict[str, Any]) -> dict[str, Any]:
-    """The document in the current schema version."""
-    version = schema_version(path, document, VERSION)
-    if version < VERSION:
+    """The document in the current schema version, with a notice when the file is older."""
+    current, read_as = upgraded(path, document, VERSION, UPGRADES)
+    if read_as < VERSION:
         # On stderr: `config show --format toml > bonsai.toml` is how the file gets upgraded.
         report.err_console.print(
-            f"{path} uses schema version {version}; read as version {VERSION}. "
+            f"{path} uses schema version {read_as}; read as version {VERSION}. "
             "`llm-bonsai config show --format toml` prints it in the current version.",
             style="dim",
             soft_wrap=True,
         )
-    while version < VERSION:
-        document = {**UPGRADES[version](document), "version": version + 1}
-        version += 1
-    return document
-
-
-# How a check across a table's keys starts a message about one of them: "members[0].models: …".
-INNER_KEY = re.compile(r"[a-z_]+(\[\d+\])?(\.[a-z_]+)*: ")
-
-
-def problem(path: Path, error: ValidationError, root: type[BaseModel] | None = None) -> LabError:
-    """The first thing wrong with a strict TOML file, in its own terms: the key, and what was there.
-    `root` is the model of the whole file: the lab config's by default."""
-    first = error.errors()[0]
-    key = dotted(first["loc"])
-    if first["type"] == "extra_forbidden":
-        expected = ", ".join(table_at(first["loc"][:-1], root or Document).model_fields)
-        return LabError(f"{path}: unknown key {key} (expected one of: {expected})")
-    if first["type"] == "model_type":
-        return LabError(f"{path}: {key} must be a table, not {first['input']!r}")
-    if first["type"] == "tuple_type":
-        return LabError(f"{path}: {key} must be an array of tables, written [[{key}]]")
-    if first["type"] == "missing":
-        return LabError(f"{path}: {key} is required")
-    # "Value error, must be …" from our own validators, "Input should be a valid integer" from pydantic's.
-    message = first["msg"].removeprefix("Value error, ").replace("Input should be", "should be")
-    if not key:  # a check across tables: its message names the keys itself
-        return LabError(f"{path}: {message}")
-    if first["type"] == "value_error" and isinstance(first["input"], dict):
-        # A check across a table's keys: its message says what it found, and may start with the key inside.
-        return LabError(f"{path}: {key}.{message}" if INNER_KEY.match(message) else f"{path}: {key} {message}")
-    return LabError(f"{path}: {key} {message}, not {first['input']!r}")
-
-
-def dotted(loc: tuple[int | str, ...]) -> str:
-    """A location as the file's reader would write it: `teams[0].models`."""
-    return "".join(f"[{part}]" if isinstance(part, int) else f".{part}" for part in loc).removeprefix(".")
-
-
-def table_at(loc: tuple[int | str, ...], root: type[BaseModel]) -> type[BaseModel]:
-    """The model behind a table of the file, by its location from the top (array indexes skipped)."""
-    model = root
-    for part in loc:
-        if isinstance(part, int):
-            continue
-        annotation = model.model_fields[part].annotation
-        # A table is a model; an array of tables is a tuple or list of one.
-        candidates = (annotation, *get_args(annotation))
-        found = next((c for c in candidates if isinstance(c, type) and issubclass(c, BaseModel)), None)
-        if found is None:
-            raise LookupError(f"{part} isn't a table")
-        model = found
-    return model
+    return current
 
 
 def keys_set(table: BaseModel, prefix: str = "") -> set[str]:
@@ -497,28 +411,6 @@ def describe_member(member: Member) -> str:
     if member.rpm_limit is not None or member.max_budget is not None:
         own.append(limits(member.rpm_limit, member.max_budget))
     return f"{member.name} ({'; '.join(own)})" if own else member.name
-
-
-def resolves_to_port_forwards(domain: str) -> bool | None:
-    """Whether every address `domain` resolves to on this machine is one the port-forwards listen on;
-    None if it doesn't resolve at all."""
-    try:
-        infos = socket.getaddrinfo(domain, None)
-    except socket.gaierror:
-        return None
-    addresses = {ipaddress.ip_address(str(info[4][0]).split("%")[0]) for info in infos}
-    return bool(addresses) and addresses <= PORT_FORWARD_ADDRESSES
-
-
-def domain_warning(domain: str) -> str | None:
-    """Why the lab's pages can't be reached on `domain`, if they can't."""
-    if domain == "localhost" or domain.endswith(".localhost"):
-        return None  # browsers resolve these to loopback themselves
-    reachable = resolves_to_port_forwards(domain)
-    if reachable:
-        return None
-    where = "doesn't resolve on this machine" if reachable is None else "resolves to an address `ui` doesn't listen on"
-    return f"{domain} {where}; map it to 127.0.0.1 in /etc/hosts, the only address the lab listens on."
 
 
 STARTER = f"""\
