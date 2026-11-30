@@ -1,0 +1,30 @@
+# Chart traefik/traefik 42.4.3 (Traefik v3.7.20), from https://traefik.github.io/charts.
+# Installed only with network exposure (`llm-bonsai setup ingress`). Its websecure entrypoint's
+# NodePort is set by the CLI, which also publishes it on the lab host when it creates the cluster.
+
+global:
+  checkNewVersion: false
+
+ports:
+  # HTTPS only: the plain HTTP entrypoint isn't part of the Service, so nothing is served unencrypted.
+  web:
+    expose:
+      default: false
+
+service:
+  spec:
+    type: NodePort
+
+# Only the lab's Ingresses, which name this class.
+ingressClass:
+  isDefaultClass: false
+
+# Every router on websecure gets this certificate, issued by the lab's CA (`setup ingress`).
+tlsStore:
+  default:
+    defaultCertificate:
+      secretName: llm-bonsai-tls
+
+resources:
+  requests: { cpu: 50m, memory: 64Mi }
+  limits: { cpu: 500m, memory: 192Mi }

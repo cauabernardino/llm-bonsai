@@ -4,7 +4,7 @@ from typing import Annotated
 
 import typer
 
-from llm_bonsai.commands.context import installer_of, lab_of
+from llm_bonsai.commands.context import installer_of, lab_of, on_lab_host
 from llm_bonsai.core.install import infra
 
 
@@ -16,10 +16,13 @@ def command(
     yes: Annotated[bool, typer.Option("--yes", "-y", help="Don't ask for confirmation.")] = False,
 ) -> None:
     """Uninstall the lab and all its data (model downloads, traces), keeping the cluster and its operators."""
-    profile = lab_of(ctx).location.minikube_profile
+    lab = lab_of(ctx)
+    profile = lab.location.minikube_profile
+    if cluster:
+        lab.location.require_lab_host("teardown --cluster")
     if not yes:
         what = f"the whole minikube profile {profile!r}" if cluster else "the lab's releases and all their data"
-        typer.confirm(f"Delete {what}?", abort=True)
+        typer.confirm(f"Delete {what}{on_lab_host(lab)}?", abort=True)
     if cluster:
         infra.delete_cluster(profile)
     else:

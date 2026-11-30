@@ -48,6 +48,11 @@ gateway:
   extraEnv:
     - name: LANGFUSE_OTEL_HOST
       value: http://langfuse-web.observability.svc.cluster.local:3000
+    # Trust X-Forwarded-Proto from the ingress, so every URL the gateway builds (the UI's redirects,
+    # its login) says https:// behind it. Only Traefik, which drops these headers from clients and sets
+    # its own, and port-forwards from 127.0.0.1 reach the pod.
+    - name: FORWARDED_ALLOW_IPS
+      value: "*"
   replicaCount: 1
   hpa:
     enabled: false

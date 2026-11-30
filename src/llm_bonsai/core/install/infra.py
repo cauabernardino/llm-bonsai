@@ -4,8 +4,11 @@ Every step is idempotent (`helm upgrade --install`, `kubectl apply`), so any of 
 or `install_all`, can be re-run to converge the cluster on what is in infra/ and the lab config.
 """
 
+import base64
+import json
 from collections.abc import Callable, Iterable, Sequence
 from functools import partial
+from pathlib import Path
 from typing import Any
 
 from llm_bonsai import report
@@ -13,18 +16,22 @@ from llm_bonsai.catalog import (
     BROKEN_URL,
     CHAT_BROKEN,
     GATEWAY_NAMESPACE,
+    INGRESS_NAMESPACE,
     LAB_NAMESPACES,
     MODELS_NAMESPACE,
     OBSERVABILITY_NAMESPACE,
     OLLAMA_URL,
+    PART_OF,
+    PART_OF_LABEL,
+    PROMETHEUS_PASSWORD_ENV,
 )
 from llm_bonsai.clients.kube import Kube
 from llm_bonsai.clients.lab import Lab
 from llm_bonsai.clients.shell import run
 from llm_bonsai.config.env import EnvFile
-from llm_bonsai.config.lab_config import LabConfig
+from llm_bonsai.config.lab_config import PAGES, Access, LabConfig
 from llm_bonsai.config.location import infra_file
-from llm_bonsai.core.install import credentials
+from llm_bonsai.core.install import credentials, ingress
 from llm_bonsai.errors import LabError
 from llm_bonsai.models.lab import Chart
 
@@ -78,6 +85,8 @@ CLUSTER_MEMORY_GIB = 14
 CLUSTER_DISK_GB = 40
 # Pinned so the cluster doesn't change with the minikube version, and kubectl's version floor follows it.
 KUBERNETES_VERSION = "v1.37.0"
+# Where the API server listens inside minikube's node container.
+APISERVER_PORT = 8443
 
 # Where minikube's storage-provisioner keeps each volume: <root><namespace>/<claim name>.
 HOSTPATH_ROOT = "/tmp/hostpath-provisioner/"  # noqa: S108 (a path on the node, not a local temp file)
@@ -103,17 +112,43 @@ def orphaned_volumes(volumes: Iterable[dict[str, Any]]) -> tuple[list[str], list
     return names, paths
 
 
-PART_OF_LABEL = "app.kubernetes.io/part-of"
-PART_OF = "llm-bonsai"
-
-
-def create_cluster(profile: str) -> None:
-    run(
-        "minikube", "start", "-p", profile, "--driver=docker", f"--kubernetes-version={KUBERNETES_VERSION}",
+def cluster_args(profile: str, access: Access) -> list[str]:
+    """`minikube start`'s arguments. With network exposure, Docker publishes the ingress and the API server
+    on every interface of the lab host; minikube only publishes ports when it creates the cluster."""
+    args = [
+        "start", "-p", profile, "--driver=docker", f"--kubernetes-version={KUBERNETES_VERSION}",
         f"--cpus={CLUSTER_CPUS}", f"--memory={CLUSTER_MEMORY_GIB}g", f"--disk-size={CLUSTER_DISK_GB}g",
-        capture=False,
-    )  # fmt: skip
+    ]  # fmt: skip
+    if access.network:
+        args += [
+            f"--ports={access.ports.https}:{ingress.NODE_PORT}",
+            f"--ports={access.ports.kubernetes}:{APISERVER_PORT}",
+        ]
+    return args
+
+
+def create_cluster(profile: str, access: Access) -> None:
+    run("minikube", *cluster_args(profile, access), capture=False)
     run("minikube", "addons", "enable", "metrics-server", "-p", profile, capture=False)
+
+
+def unpublished(profile: str, access: Access) -> list[str]:
+    """What the lab host's cluster doesn't publish that network exposure needs, read from Docker."""
+    missing: list[str] = []
+    wanted = (
+        ("HTTPS", ingress.NODE_PORT, access.ports.https),
+        ("the Kubernetes API", APISERVER_PORT, access.ports.kubernetes),
+    )
+    for what, container_port, host_port in wanted:
+        try:
+            bindings = run("docker", "port", profile, f"{container_port}/tcp")
+        except LabError as error:
+            if "No public port" not in str(error):
+                raise  # Docker down or the container missing: not a reason to recreate the cluster
+            bindings = ""
+        if host_port not in ingress.published_ports(bindings):
+            missing.append(f"{what} on port {host_port}")
+    return missing
 
 
 def delete_cluster(profile: str) -> None:
@@ -249,6 +284,77 @@ class Installer:
         self._kube.helm_upgrade(LANGFUSE, overlay=langfuse_values(config))
         self._wait_ready(OBSERVABILITY_NAMESPACE, timeout_s=900)
 
+    def install_ingress(self, config: LabConfig) -> None:
+        """With network exposure, Traefik, the lab's CA and an Ingress per page; with local exposure, the
+        Ingresses removed, so nothing is served even if the cluster publishes a port."""
+        access = config.access
+        if not access.network:
+            report.note(f"exposure is local: {self.remove_ingresses().strip()}")
+            return
+        location = self._kube.location
+        if location.on_lab_host:
+            missing = unpublished(location.minikube_profile, access)
+            if missing:
+                raise LabError(
+                    f"the cluster doesn't publish {' or '.join(missing)}: minikube publishes ports only when it "
+                    "creates a cluster. Recreate it with `llm-bonsai teardown --cluster`, `setup cluster` and "
+                    "`setup all`, which deletes the lab's data."
+                )
+        self._kube.helm_upgrade(ingress.TRAEFIK, overlay=ingress.traefik_values())
+        self._reissue_for_another_domain(access)
+        self._applied(self._kube.apply_objects(ingress.ca_objects(access)))
+        self._wait_for_certificate(ingress.CA_CERTIFICATE)
+        self._applied(self._kube.apply_objects([ingress.pages_certificate(access)]))
+        self._wait_for_certificate(ingress.TLS_CERTIFICATE)
+        password = self._env.find(PROMETHEUS_PASSWORD_ENV)
+        if password is None:
+            password = credentials.password()
+            self._env.set(PROMETHEUS_PASSWORD_ENV, password)
+        self._applied(self._kube.apply_objects(ingress.ingress_objects(access, password)))
+        ca = self.save_ca()
+        for page in PAGES:
+            report.line(("✓ ", "green"), access.url(page))
+        report.note(f"Signed by the lab's CA, saved to {ca}: trust it on the machines that open these pages.")
+
+    def _reissue_for_another_domain(self, access: Access) -> None:
+        installed = self._kube.kubectl(
+            "get",
+            "certificate",
+            ingress.CA_CERTIFICATE,
+            "--ignore-not-found",
+            "-o",
+            "json",
+            namespace=INGRESS_NAMESPACE,
+        )
+        if not installed or not ingress.ca_for_another_domain(json.loads(installed), access):
+            return
+        names = [ingress.CA_CERTIFICATE, ingress.TLS_CERTIFICATE]  # each Secret shares its Certificate's name
+        self._applied(
+            self._kube.kubectl("delete", "certificate", *names, "--ignore-not-found", namespace=INGRESS_NAMESPACE)
+        )
+        self._applied(self._kube.kubectl("delete", "secret", *names, "--ignore-not-found", namespace=INGRESS_NAMESPACE))
+        report.note(f"a new CA for {access.domain}: trust the new {ingress.CA_FILE} wherever you trusted the old one")
+
+    def _wait_for_certificate(self, name: str) -> None:
+        # kubectl ignores a Ready condition from an older generation, so a changed spec waits for its reissue.
+        self._kube.kubectl(
+            "wait", "--for=condition=Ready", f"certificate/{name}", "--timeout=120s", namespace=INGRESS_NAMESPACE
+        )
+
+    def save_ca(self) -> Path:
+        """The lab CA's certificate, in the lab home: public, and what clients need to trust the pages."""
+        found = self._kube.kubectl_json("get", "secret", ingress.CA_CERTIFICATE, namespace=INGRESS_NAMESPACE)
+        path = self._kube.location.home / ingress.CA_FILE
+        path.write_bytes(base64.b64decode(found["data"]["tls.crt"]))
+        return path
+
+    def remove_ingresses(self) -> str:
+        """Delete what `install_ingress` made in the lab's namespaces; Traefik and the CA stay."""
+        if not self._kube.kubectl("get", "ingress", "-l", ingress.SELECTOR, "--all-namespaces", "-o", "name"):
+            return "no ingresses to remove\n"
+        kinds = ["ingress", "secret", ingress.MIDDLEWARE_CRD]  # Ingresses exist, so Traefik's CRD does too
+        return self._kube.kubectl("delete", ",".join(kinds), "-l", ingress.SELECTOR, "--all-namespaces")
+
     def install_prometheus(self, scrape_key: str) -> None:
         """Optional, so not part of `install_all`. The gateway must be up to issue `scrape_key`."""
         self._applied(
@@ -281,6 +387,7 @@ class Installer:
             ("clickhouse-operator", self.install_clickhouse_operator),
             ("langfuse", partial(self.install_langfuse, config)),
             ("litellm", partial(self.install_litellm, config)),
+            ("ingress", partial(self.install_ingress, config)),
             *then,
         ]
         for number, (name, step) in enumerate(steps, start=1):
@@ -291,7 +398,8 @@ class Installer:
 
     def uninstall(self) -> None:
         """Remove the lab's releases and data, keeping the cluster and its cluster-wide
-        prerequisites (cert-manager, the ClickHouse operator). Missing pieces are skipped.
+        prerequisites (cert-manager, the ClickHouse operator, Traefik and the lab's CA). Missing pieces
+        are skipped.
 
         Refuses to start if a namespace it would empty wasn't created by llm-bonsai.
         """
@@ -306,6 +414,7 @@ class Installer:
         manifests = [str(infra_file(f)) for f in ("valkey/valkey.yaml", "postgres/postgres.yaml")]
         prometheus = str(infra_file("prometheus/prometheus.yaml"))
         steps: list[Callable[[], str]] = [
+            self.remove_ingresses,
             partial(kubectl, "delete", "--ignore-not-found", "-f", prometheus),
             partial(helm, "uninstall", LANGFUSE.release, "-n", LANGFUSE.namespace, "--wait"),
             partial(kubectl, "delete", "pvc", "--all", namespace=OBSERVABILITY_NAMESPACE),
@@ -338,6 +447,11 @@ class Installer:
         if not names:
             return "no volumes left behind\n"
         self._kube.kubectl("delete", "pv", "--ignore-not-found", *names)
+        if paths and not self._kube.location.on_lab_host:
+            return (
+                f"deleted {len(names)} leftover volumes; their {len(paths)} data directories stay on the node, "
+                "which only `llm-bonsai teardown` on the lab host can reach\n"
+            )
         if paths:
             run("minikube", "ssh", "-p", self._kube.location.minikube_profile, "--", "sudo", "rm", "-rf", *paths)
         return f"deleted {len(names)} leftover volumes and {len(paths)} data directories on the node\n"

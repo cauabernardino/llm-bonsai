@@ -18,6 +18,7 @@ from llm_bonsai.clients import shell
 from llm_bonsai.clients.lab import Lab
 from llm_bonsai.commands import chat, config, evals, probe, setup, status, teardown, ui, usage
 from llm_bonsai.config.location import LabLocation
+from llm_bonsai.core.remote import remote_env_note
 from llm_bonsai.errors import LabError
 
 EPILOG = """\
@@ -67,8 +68,16 @@ def root(
     ] = False,
 ) -> None:
     shell.verbose = verbose
+    lab = Lab(LabLocation.from_environment())
     # Closed when the command finishes, fails or is interrupted: that is what closes its port-forwards.
-    ctx.obj = ctx.with_resource(Lab(LabLocation.from_environment()))
+    ctx.obj = ctx.with_resource(lab)
+    ctx.call_on_close(lambda: note_remote_env(lab))
+
+
+def note_remote_env(lab: Lab) -> None:
+    note = remote_env_note(lab.location, lab.env.changed, lab.env.path)
+    if note:
+        report.line(("note: ", "bold yellow"), note)
 
 
 def exit_on_sigterm(signum: int, frame: FrameType | None) -> None:

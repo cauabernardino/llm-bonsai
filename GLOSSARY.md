@@ -8,6 +8,10 @@ A small but real GenAI platform (gateway, self-hosted models, tracing and evals)
 One running installation of the platform in its own cluster context.
 _Avoid_: environment, deployment, stack
 
+**Lab host**:
+The machine that runs a lab's cluster. With network exposure, other machines use and manage the lab through it.
+_Avoid_: server, node (that is Kubernetes')
+
 **Lab home**:
 The directory holding a lab's credentials, its lab config and its eval suites.
 _Avoid_: config dir, workspace
@@ -21,8 +25,12 @@ One installable piece of the lab, such as the gateway, Ollama or Langfuse, and t
 _Avoid_: app, release
 
 **Domain**:
-The host name users reach the lab's web pages on. The default is `localhost`.
+The host name users reach the lab's web pages on. The default is `localhost`. With network exposure, each page has a host under it, such as `langfuse.<domain>`.
 _Avoid_: hostname, URL, base URL
+
+**Exposure**:
+Who can reach the lab's web pages. With local exposure, only this machine, through port-forwards on loopback. With network exposure, other machines too, through an ingress over HTTPS.
+_Avoid_: mode, visibility
 
 ## The gateway
 

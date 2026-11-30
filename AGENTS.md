@@ -14,11 +14,13 @@ Use the vocabulary in [GLOSSARY.md](GLOSSARY.md) in code, output and docs. In co
 
 - **Keep the CLI a layer.** `core/` holds the domains and never imports `commands/` or Typer; a command parses options, asks for confirmation, calls `core` and renders what it returns.
 - **Get clients from the `Lab`**: `lab_of(ctx)` in a command (`commands/context.py`), then `lab.kube`, `lab.gateway`, `lab.langfuse`, `lab.tunnels`; `installer_of(ctx)` for setup steps. Closing the Lab when the command ends is what stops its port-forwards, even on Ctrl-C or SIGTERM.
-- **Run kubectl and helm through `Kube`.** It pins every call to the lab's kube context, so the CLI never touches another cluster.
+- **Run kubectl and helm through `Kube`.** It pins every call to the lab's kube context, and to the lab home's `kubeconfig` when there is one (a lab on another machine), so the CLI never touches another cluster.
+- **Commands that drive minikube or Docker call `location.require_lab_host(...)` first.** From a lab home made by `config export`, the cluster runs on another machine.
+- **Say where the lab is when an action deletes, writes credentials, measures or reports state.** Use `kube.remote_host()` (None on the lab host) or `on_lab_host(lab)` in a prompt, and don't add a banner to every command. `Kube` turns "can't reach the API" into one lab-host error, so callers don't need to.
 - **Read credentials through `lab.env` (`EnvFile`), never `os.environ`.** A key exported for another Langfuse must not reach the lab.
 - **Pass secrets on stdin** (`kube.apply_objects`, `kubectl apply -f -`): `shell.run` prints the full argv when a command fails.
 - **Raise `LabError` (`errors.py`) for expected failures,** with a message that names the fix. Let management-API `httpx.HTTPStatusError`s propagate. `cli.main` prints both, and `cli.describe` leaves out the query string, which could hold a key.
-- **Build every URL a person sees from `lab.config.access`** (the lab config, `config/lab_config.py`), never from a literal `localhost`. Probes' own tunnels (`tunnels.url`) are internal and stay on loopback.
+- **Build every URL a person sees with `lab.config.access.url(page)`** (the lab config, `config/lab_config.py`), never from a literal `localhost`: with network exposure it is `https://<page>.<domain>:<https port>`. Probes' own tunnels (`tunnels.url`) are internal and stay on loopback, on either exposure.
 - **Pass values generated from the lab config to helm as an overlay on stdin** (`kube.helm_upgrade(chart, overlay=…)`), after the chart's values file, so the shipped values stay readable.
 - **Validate data from outside with pydantic, at the boundary.** API JSON becomes an `ApiRecord` (`models/`, one module per context; `Model.model_validate(json)`), and `bonsai.toml` becomes strict `lab_config` models. Types a probe builds from numbers it already holds stay plain dataclasses.
 - **Take model groups from the lab config** (`lab.config.default_chat`, `.default_embed`, `.models`), never a literal `"chat-small"`: a user's `bonsai.toml` can replace them all. Fixed names (namespaces, Services, components, probe teams, `chat-broken`) come from `catalog.py`; .env key names from `catalog.key_var`. The teams `setup teams` and `chat --as` work with are `core.teams.planned(config)`: the probe teams, then the lab config's. Namespaces are also spelled out in `src/llm_bonsai/infra/`, so a renamed one changes both.
@@ -36,6 +38,7 @@ When a cluster is up (`kubectl --context "${LLM_BONSAI_CONTEXT:-llm-bonsai}" get
 | anything on the request path | `uv run llm-bonsai probe smoke` (~20 s): chat, streaming, embeddings, model access, both traces |
 | a values file or manifest under `src/llm_bonsai/infra/` | the matching `setup <step>`, then `status` and `probe smoke`; a new or relabelled workload also needs its entry in `catalog.COMPONENTS` |
 | a probe | that probe, end to end, and read its summary against its own numbers |
+| `[access]`, the ingress or `config export` | with `exposure = "network"` (a new cluster: `teardown --cluster`, `setup cluster`, `setup all`): `curl --cacert ca.crt` each page through the domain, and `status` and `probe smoke` from a lab home made by `config export` |
 | a probe that redeploys (`setup litellm --set …`) | that probe, then check the lab is back to one replica: its overrides last until the next plain `setup litellm` |
 | eval suites or scorers | `eval init` a suite, `eval run` it twice with an edit in between (the second links a comparison), then `probe eval` |
 | teams or keys | `setup teams` twice (the second run must change nothing), then `probe smoke`; for `--prune`, a team and a member in `bonsai.toml`, removed again |
@@ -54,6 +57,7 @@ When a cluster is up (`kubectl --context "${LLM_BONSAI_CONTEXT:-llm-bonsai}" get
 - **After redeploying the gateway,** call `gateway.after_redeploy()` before the next request. A port-forward pins one pod and can land on a Terminating one that never answers.
 - **Select gateway pods with `GATEWAY_POD_LABELS`.** It adds `component=proxy`; `app.kubernetes.io/name=litellm` alone also matches the migrations Job.
 - **Langfuse v4 reads are eventually consistent and narrow.** Poll with `langfuse.wait_for_generations` or `wait_for_trace`. `/api/public/traces` is disabled, and the observations `tags` filter is silently ignored, which is why each run tags its requests with a unique user id (`langfuse.run_id`).
+- **Docker publishes a cluster's ports only when minikube creates it.** Network exposure on an existing lab means a new cluster; `setup ingress` checks with `docker port` and refuses otherwise.
 - **Before changing gateway, limit or Langfuse behaviour,** read the lessons in [docs/how-its-built.md](docs/how-its-built.md) and [docs/troubleshooting.md](docs/troubleshooting.md). They record measured LiteLLM and Langfuse v4 behaviour: 422 for budgets vs 429 for rate limits, batched spend writes, `langfuse_otel` rather than the classic callback, and logins bound to `NEXTAUTH_URL`.
 
 ## Keeping the docs true

@@ -1,3 +1,4 @@
+import json
 import re
 from pathlib import Path
 from typing import Any
@@ -6,16 +7,19 @@ import pytest
 
 from llm_bonsai.catalog import LAB_NAMESPACES
 from llm_bonsai.clients.kube import Kube
+from llm_bonsai.clients.lab import Lab
 from llm_bonsai.config.env import EnvFile
 from llm_bonsai.config.lab_config import Access, LabConfig, ModelGroup, Ollama, Ports, Price
 from llm_bonsai.config.location import CHECKOUT, INFRA, LabLocation, infra_file, lab_home
-from llm_bonsai.core.install import infra
+from llm_bonsai.core import remote
+from llm_bonsai.core.install import infra, ingress
 from llm_bonsai.core.install.credentials import GENERATORS
 from llm_bonsai.errors import LabError
 from llm_bonsai.models.lab import Chart
 
 LOCATION = LabLocation.from_environment()
 KUBE = Kube(LabLocation(home=LOCATION.home, kube_context="lab-ctx"))
+NETWORK = Access(exposure="network", domain="bonsai.lan")
 
 
 def test_upgrade_args_for_a_repo_chart_with_values_and_overrides() -> None:
@@ -66,7 +70,14 @@ def test_context_comes_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> 
 
 
 def test_every_infra_file_ships_inside_the_package() -> None:
-    charts = [infra.OLLAMA, infra.LITELLM, infra.CERT_MANAGER, infra.CLICKHOUSE_OPERATOR, infra.LANGFUSE]
+    charts = [
+        infra.OLLAMA,
+        infra.LITELLM,
+        infra.CERT_MANAGER,
+        infra.CLICKHOUSE_OPERATOR,
+        infra.LANGFUSE,
+        ingress.TRAEFIK,
+    ]
     manifests = ["namespaces.yaml", "postgres/postgres.yaml", "valkey/valkey.yaml", "prometheus/prometheus.yaml"]
     for relative in [*(chart.values for chart in charts if chart.values), *manifests]:
         assert infra_file(relative).is_relative_to(INFRA)
@@ -161,7 +172,7 @@ def test_every_minikube_command_names_the_profile(monkeypatch: pytest.MonkeyPatc
         return ""
 
     monkeypatch.setattr(infra, "run", record)
-    infra.create_cluster("lab")
+    infra.create_cluster("lab", Access())
     infra.delete_cluster("lab")
     assert len(calls) == 3
     assert all(call[0] == "minikube" and call[call.index("-p") + 1] == "lab" for call in calls)
@@ -185,8 +196,10 @@ class FakeCluster:
         self.secrets = set(secrets)
         self.failing = failing
         self.applied = False
+        self.calls: list[tuple[str, ...]] = []
 
     def run(self, *cmd: str, stdin: str | None = None, **kwargs: object) -> str:
+        self.calls.append(cmd)
         if cmd[1:3] == ("config", "get-contexts"):
             return "lab-ctx\n"
         if any(release in cmd for release in self.failing):
@@ -294,3 +307,237 @@ def test_the_gateway_follows_a_config_without_prices_and_with_embeddings_first()
     assert all("model_info" not in entry for entry in proxy["model_list"])
     assert proxy["model_list"][2]["litellm_params"]["model"] == "ollama_chat/llama3.2:1b"
     assert proxy["router_settings"] == {"fallbacks": [{"chat-broken": ["chat"]}]}
+
+
+def test_teardown_removes_the_ingresses_it_finds_by_their_labels(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    cluster = FakeCluster()
+    installer(monkeypatch, cluster, EnvFile(tmp_path / ".env")).uninstall()
+    deletes = [call for call in cluster.calls if "delete" in call and ingress.SELECTOR in call]
+    assert len(deletes) == 1 and deletes[0][deletes[0].index("delete") + 1].startswith("ingress,secret")
+
+
+def test_local_exposure_only_removes_the_ingresses(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    cluster = FakeCluster()
+    installer(monkeypatch, cluster, EnvFile(tmp_path / ".env")).install_ingress(LabConfig())
+    assert not any(call[0] in ("helm", "docker") for call in cluster.calls)
+    assert any("delete" in call and ingress.SELECTOR in call for call in cluster.calls)
+
+
+def test_network_ingress_refuses_a_cluster_created_without_its_ports(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    cluster = FakeCluster()
+    with pytest.raises(LabError, match="teardown --cluster") as raised:
+        installer(monkeypatch, cluster, EnvFile(tmp_path / ".env")).install_ingress(LabConfig(access=NETWORK))
+    assert "HTTPS on port 8443 or the Kubernetes API on port 16443" in str(raised.value)
+    assert not any(call[0] == "helm" for call in cluster.calls)
+
+
+def test_a_network_cluster_publishes_the_ingress_and_the_api_on_the_lab_host() -> None:
+    assert not any(arg.startswith("--ports") for arg in infra.cluster_args("lab", Access()))
+    network = Access(exposure="network", domain="bonsai.lan", ports=Ports(https=9443, kubernetes=17443))
+    published = [arg for arg in infra.cluster_args("lab", network) if arg.startswith("--ports")]
+    assert published == [f"--ports=9443:{ingress.NODE_PORT}", f"--ports=17443:{infra.APISERVER_PORT}"]
+
+
+def test_only_bindings_on_every_interface_count_as_published() -> None:
+    assert ingress.published_ports("0.0.0.0:8443\n[::]:8443\n") == {8443}
+    assert ingress.published_ports("127.0.0.1:49946\n") == set()  # minikube's own, for this machine only
+    assert ingress.published_ports("") == set()
+
+
+def test_every_page_gets_an_ingress_on_its_host_and_only_prometheus_gets_basic_auth() -> None:
+    objects = ingress.ingress_objects(NETWORK, "pw")
+    ingresses = {o["metadata"]["name"]: o for o in objects if o["kind"] == "Ingress"}
+    assert {name: o["spec"]["rules"][0]["host"] for name, o in ingresses.items()} == {
+        "langfuse": "langfuse.bonsai.lan",
+        "gateway": "gateway.bonsai.lan",
+        "prometheus": "prometheus.bonsai.lan",
+    }
+    assert ingresses["gateway"]["metadata"]["namespace"] == "gateway"
+    middlewares = {
+        name: o["metadata"]["annotations"].get("traefik.ingress.kubernetes.io/router.middlewares")
+        for name, o in ingresses.items()
+    }
+    assert middlewares == {
+        "langfuse": None,
+        "gateway": None,
+        "prometheus": "observability-prometheus-basic-auth@kubernetescrd",
+    }
+    # Everything it makes in the lab's namespaces carries the labels teardown deletes it by.
+    assert all(o["metadata"]["labels"] == ingress.LABELS for o in objects)
+    (auth,) = (o for o in objects if o["kind"] == "Secret")
+    assert auth["type"] == "kubernetes.io/basic-auth"
+
+
+def test_the_lab_certificate_names_every_page_host_and_its_ca_only_the_domain() -> None:
+    certificate = ingress.pages_certificate(NETWORK)
+    assert certificate["spec"]["dnsNames"] == ["langfuse.bonsai.lan", "gateway.bonsai.lan", "prometheus.bonsai.lan"]
+    assert certificate["spec"]["issuerRef"]["name"] == ingress.CA_ISSUER
+    (ca,) = (o for o in ingress.ca_objects(NETWORK) if o["kind"] == "Certificate")
+    assert ca["spec"]["nameConstraints"] == {"critical": True, "permitted": {"dnsDomains": ["bonsai.lan"]}}
+
+
+def test_a_ca_made_for_another_domain_is_issued_again() -> None:
+    (ca,) = (o for o in ingress.ca_objects(NETWORK) if o["kind"] == "Certificate")
+    assert not ingress.ca_for_another_domain(ca, NETWORK)
+    assert ingress.ca_for_another_domain(ca, Access(exposure="network", domain="other.lan"))
+    assert ingress.ca_for_another_domain({"spec": {"isCA": True}}, NETWORK)  # made before name constraints
+
+
+def test_only_an_unpublished_port_reads_as_a_cluster_to_recreate(monkeypatch: pytest.MonkeyPatch) -> None:
+    def docker_down(*cmd: str, **kwargs: object) -> str:
+        raise LabError("`docker port lab 30443/tcp` exited with 1: Cannot connect to the Docker daemon")
+
+    monkeypatch.setattr(infra, "run", docker_down)
+    with pytest.raises(LabError, match="Docker daemon"):
+        infra.unpublished("lab", NETWORK)
+
+    def unpublished(*cmd: str, **kwargs: object) -> str:
+        raise LabError("`docker port …` exited with 1: Error: No public port '30443/tcp' published for lab")
+
+    monkeypatch.setattr(infra, "run", unpublished)
+    assert infra.unpublished("lab", NETWORK) == ["HTTPS on port 8443", "the Kubernetes API on port 16443"]
+
+
+def test_export_writes_a_private_lab_home_for_another_machine(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    (home / "evals").mkdir(parents=True)
+    (home / "evals" / "capitals.toml").write_text("version = 1\n")
+    (home / "bonsai.toml").write_text('version = 1\n[access]\nexposure = "network"\ndomain = "bonsai.lan"\n')
+    (home / "ca.crt").write_text("CA")
+    EnvFile(home / ".env").set("LITELLM_MASTER_KEY", "sk-x")
+    view = {"clusters": [{"name": "lab", "cluster": {"server": "https://127.0.0.1:1"}}], "users": []}
+
+    def run(*cmd: str, **kwargs: object) -> str:
+        return "lab-ctx\n" if "get-contexts" in cmd else json.dumps(view)
+
+    monkeypatch.setattr("llm_bonsai.clients.kube.run", run)
+    target = tmp_path / "out"
+    target.mkdir(mode=0o755)  # an existing empty directory is fine, and gets made private
+    written = remote.export_home(Lab(LabLocation(home=home, kube_context="lab-ctx")), target)
+    assert written == ["kubeconfig", ".env", "bonsai.toml", "ca.crt", "evals/"]
+    assert {path: (target / path).stat().st_mode & 0o777 for path in ("", "kubeconfig", ".env")} == {
+        "": 0o700,
+        "kubeconfig": 0o600,
+        ".env": 0o600,
+    }
+    assert (
+        json.loads((target / "kubeconfig").read_text())["clusters"][0]["cluster"]["server"]
+        == "https://bonsai.lan:16443"
+    )
+    assert (target / "evals" / "capitals.toml").is_file()
+
+
+def remote_location(tmp_path: Path) -> LabLocation:
+    (tmp_path / "kubeconfig").write_text("{}")
+    return LabLocation(home=tmp_path, kube_context="lab-ctx")
+
+
+def test_a_lab_home_with_a_kubeconfig_drives_the_lab_through_it(tmp_path: Path) -> None:
+    kube = Kube(remote_location(tmp_path))
+    assert kube.kubectl_argv()[:3] == ["kubectl", "--kubeconfig", str(tmp_path / "kubeconfig")]
+    assert KUBE.kubectl_argv()[:2] == ["kubectl", "--context"]
+
+
+def test_helm_uses_the_lab_homes_kubeconfig_too(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    calls: list[tuple[str, ...]] = []
+
+    def record(*cmd: str, **kwargs: object) -> str:
+        calls.append(cmd)
+        return "lab-ctx\n"
+
+    monkeypatch.setattr("llm_bonsai.clients.kube.run", record)
+    Kube(remote_location(tmp_path)).helm("list")
+    assert all(call[1:3] == ("--kubeconfig", str(tmp_path / "kubeconfig")) for call in calls)
+
+
+def test_the_lab_host_is_named_with_how_it_is_reached_from_another_machine(tmp_path: Path) -> None:
+    local = LabLocation(home=tmp_path / "local", kube_context="lab-ctx")
+    assert remote.lab_host(local, "https://127.0.0.1:49946") == "this machine"
+    away = remote.lab_host(remote_location(tmp_path), "https://bonsai.lan:16443")
+    assert away.startswith("bonsai.lan, reached remotely through its Kubernetes API at https://bonsai.lan:16443")
+    assert str(tmp_path / "kubeconfig") in away
+
+
+def remote_kube(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Kube:
+    """A Kube for a lab on another machine, whose kubeconfig points at https://bonsai.lan:16443."""
+
+    def run(*cmd: str, **kwargs: object) -> str:
+        if "get-contexts" in cmd:
+            return "lab-ctx\n"
+        if "view" in cmd:
+            return "https://bonsai.lan:16443"
+        raise LabError("`kubectl get pods` exited with 1:\nUnable to connect to the server: dial tcp: i/o timeout")
+
+    monkeypatch.setattr("llm_bonsai.clients.kube.run", run)
+    return Kube(remote_location(tmp_path))
+
+
+def test_from_another_machine_an_unreachable_api_names_the_lab_host(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    kube = remote_kube(monkeypatch, tmp_path)
+    assert kube.remote_host() == "bonsai.lan"
+    with pytest.raises(LabError, match=r"the lab host bonsai.lan doesn't answer at https://bonsai.lan:16443: is it on"):
+        kube.kubectl("get", "pods")
+    assert kube.lab_host_unreachable("Error from server (NotFound): pods not found") is None
+    on_host = Kube(LabLocation(home=tmp_path / "local", kube_context="lab-ctx"))
+    assert on_host.remote_host() is None
+    assert on_host.lab_host_unreachable("Unable to connect to the server: dial tcp: i/o timeout") is None
+
+
+def test_values_written_from_another_machine_are_named_with_where_they_went(tmp_path: Path) -> None:
+    env = EnvFile(tmp_path / ".env")
+    env.set("LITELLM_KEY_SEARCH", "sk-1")
+    env.fill_missing({"LITELLM_KEY_SEARCH": lambda: "sk-2", "PROMETHEUS_PASSWORD": lambda: "pw"})
+    env.remove("LITELLM_KEY_SEARCH")
+    assert env.changed == ["LITELLM_KEY_SEARCH", "PROMETHEUS_PASSWORD"]
+    note = remote.remote_env_note(remote_location(tmp_path), env.changed, env.path) or ""
+    assert note.startswith("LITELLM_KEY_SEARCH, PROMETHEUS_PASSWORD changed in this machine's lab home")
+    local = LabLocation(home=tmp_path / "local", kube_context="lab-ctx")
+    assert remote.remote_env_note(local, env.changed, env.path) is None
+    assert remote.remote_env_note(remote_location(tmp_path), [], env.path) is None
+
+
+def test_minikube_commands_refuse_to_run_away_from_the_lab_host(tmp_path: Path) -> None:
+    with pytest.raises(LabError, match="setup cluster runs on the lab host"):
+        remote_location(tmp_path).require_lab_host("setup cluster")
+    LabLocation(home=tmp_path / "local", kube_context="lab-ctx").require_lab_host("setup cluster")
+
+
+def test_away_from_the_lab_host_leftover_data_directories_are_reported_not_deleted(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    volume = {
+        "metadata": {"name": "pv-1"},
+        "spec": {"claimRef": {"namespace": "gateway"}, "hostPath": {"path": f"{infra.HOSTPATH_ROOT}gateway/data"}},
+    }
+    calls: list[tuple[str, ...]] = []
+
+    def run(*cmd: str, **kwargs: object) -> str:
+        calls.append(cmd)
+        return "lab-ctx\n" if "get-contexts" in cmd else json.dumps({"items": [volume]})
+
+    monkeypatch.setattr("llm_bonsai.clients.kube.run", run)
+    monkeypatch.setattr(infra, "run", run)
+    said = infra.Installer(Kube(remote_location(tmp_path)), EnvFile(tmp_path / ".env")).delete_orphaned_volumes()
+    assert "stay on the node" in said and not any(call[0] == "minikube" for call in calls)
+
+
+def test_the_exported_kubeconfig_reaches_the_published_api_by_a_name_in_minikubes_certificate() -> None:
+    view = {
+        "clusters": [
+            {"name": "lab", "cluster": {"server": "https://127.0.0.1:49946", "certificate-authority-data": "x"}}
+        ],
+        "users": [{"name": "lab", "user": {"client-key-data": "y"}}],
+    }
+    exported = remote.remote_kubeconfig(view, NETWORK)
+    assert exported["clusters"][0]["cluster"] == {
+        "server": "https://bonsai.lan:16443",
+        "certificate-authority-data": "x",
+        "tls-server-name": "control-plane.minikube.internal",
+    }
+    assert exported["users"] == view["users"]

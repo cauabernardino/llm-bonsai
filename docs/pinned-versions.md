@@ -16,3 +16,4 @@ Everything the lab installs is pinned; nothing floats. To bump one, see [where t
 | ClickHouse / Keeper | 26.8.36.3 |
 | Langfuse Python SDK | 5.2.0 |
 | Prometheus (optional) | v3.16.0 |
+| Traefik chart / image (network exposure) | 42.4.3 / v3.7.20 |

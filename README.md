@@ -109,7 +109,7 @@ Every command takes `--help`, and `llm-bonsai -v <command>` echoes each `kubectl
 
 ## Where to look
 
-`llm-bonsai ui` opens the web pages until Ctrl-C, on these default URLs (`llm-bonsai config show` has yours). The passwords are in `.env` in the [lab home](docs/configuration.md#lab-home): `~/.config/llm-bonsai/.env` for the installed CLI.
+`llm-bonsai ui` opens the web pages until Ctrl-C, on these default URLs (`llm-bonsai config show` has yours). With [network exposure](docs/configuration.md#network-access), an ingress serves them over HTTPS to other machines instead, and `ui` lists where. The passwords are in `.env` in the [lab home](docs/configuration.md#lab-home): `~/.config/llm-bonsai/.env` for the installed CLI.
 
 | Page | URL | Log in with |
 |---|---|---|
@@ -134,7 +134,7 @@ The lab works at small scale. A platform for many teams and real traffic keeps t
 - a gateway with several replicas sharing a highly available Redis (`probe replicas` shows why);
 - vLLM on GPU node pools, scaled on queue depth rather than CPU (`probe load` shows why);
 - Langfuse on a replicated ClickHouse cluster, and eval suites run in CI on every prompt change;
-- an ingress with TLS and single sign-on in front of every page, instead of port-forwards;
+- single sign-on in front of every page, where the lab's network exposure has each page's own login;
 - Argo CD applying all of it from git.
 
 [The same platform, at scale](docs/at-scale.md) goes through it piece by piece.
@@ -144,7 +144,7 @@ The lab works at small scale. A platform for many teams and real traffic keeps t
 - [How it's built](docs/how-its-built.md): the path of one request, then phase by phase with real output and the lessons, from why the node overstates its size to why model servers scale on queue depth.
 - [At scale](docs/at-scale.md): what each piece would change on a bigger platform, and which probe shows why.
 - [Using the lab yourself](docs/using-the-lab.md): `chat`, `curl` and the OpenAI SDK against the gateway, `usage` per team, member and model, your own eval suites, and PromQL for its metrics.
-- [Configuration](docs/configuration.md): the lab home, `bonsai.toml` (domain, ports, models, teams), and how the lab stays in its own cluster.
+- [Configuration](docs/configuration.md): the lab home, `bonsai.toml` (domain, ports, models, teams), network access from other machines, and how the lab stays in its own cluster.
 - [Memory budget](docs/memory.md): what each piece uses, idle and at peak.
 - [Troubleshooting](docs/troubleshooting.md): known symptoms, causes and fixes.
 - [Pinned versions](docs/pinned-versions.md): every chart, image and tool version.
@@ -153,7 +153,7 @@ The lab works at small scale. A platform for many teams and real traffic keeps t
 
 ## Security
 
-All credentials are random, dev-only values in a gitignored `.env`, and no real provider keys are ever needed. Nothing listens beyond this machine: the web pages are reached only through `kubectl port-forward` on loopback. Inside the cluster, the gateway's Valkey runs without auth.
+All credentials are random, dev-only values in a gitignored `.env`, and no real provider keys are ever needed. By default nothing listens beyond this machine: the web pages are reached only through `kubectl port-forward` on loopback. With [network exposure](docs/configuration.md#network-access), which you turn on, other machines on your network reach the pages over HTTPS through an ingress, each page behind a login, and the Kubernetes API with the cluster's client certificate. Inside the cluster, the gateway's Valkey runs without auth.
 
 ## License
 

@@ -10,7 +10,7 @@ The lab is a complete platform that works at small scale: the real software, cut
 | Model serving | Ollama on CPU, two requests at a time | vLLM on GPU node pools, scaled on queue depth | `probe load` |
 | Tracing and evals | Langfuse with one ClickHouse and one Keeper | a replicated ClickHouse cluster (or Langfuse Cloud), object storage, evals in CI | `probe eval`, `eval run` |
 | Metrics | one Prometheus pod, a day of data in an `emptyDir` | the Prometheus Operator, recording rules, alerts, dashboards | Prometheus → Targets |
-| Access | port-forwards on loopback | an ingress with TLS and single sign-on in front of every page | [ADR 0001](adr/0001-local-first-network-later.md) |
+| Access | port-forwards on loopback, or with network exposure an ingress with TLS from the lab's own CA, each page behind its own login | a public certificate, and single sign-on in front of every page | [ADR 0002](adr/0002-network-exposure.md) |
 | Credentials | random dev values in `.env` | a secret manager, rotated keys; provider keys only in the gateway | — |
 | Delivery | `llm-bonsai setup` steps, run by hand | GitOps: Argo CD applies everything from git and reverts drift | — |
 
@@ -54,7 +54,19 @@ The lab's Prometheus scrapes each gateway pod and keeps a day of data in a volum
 
 ## Access and credentials
 
-Every page in the lab is reached through `kubectl port-forward` on loopback, so nothing listens on the network. A shared platform puts an ingress in front of each service, with TLS and single sign-on, including Prometheus, which has no login of its own. Widening the port-forwards to `0.0.0.0` would be one flag, and it would put unauthenticated admin pages on the network; [ADR 0001](adr/0001-local-first-network-later.md) records why the lab won't.
+By default, every page in the lab is reached through `kubectl port-forward` on loopback, so nothing listens on the network. Network exposure ([ADR 0002](adr/0002-network-exposure.md)) gives it the shape of a shared platform:
+
+- an ingress in front of each service, over TLS;
+- basic auth in front of Prometheus, which has no login of its own;
+- administration through the Kubernetes API with a client certificate.
+
+At scale, three things change:
+
+- **The certificate** comes from a public CA, or from a company CA every laptop already trusts. The lab's own CA has to be trusted by hand.
+- **Single sign-on** sits in front of every page, backed by the company's identity provider. In the lab, each page has its own login.
+- **People get their own access to the cluster,** through OIDC and RBAC, instead of sharing one admin certificate.
+
+Widening the port-forwards to `0.0.0.0` would have been one flag, and it would have put unauthenticated admin pages on the network. [ADR 0001](adr/0001-local-first-network-later.md) records why the lab didn't.
 
 The lab's passwords are random values in a gitignored `.env`, written once. At scale they live in a secret manager (External Secrets, Vault, a cloud's own), rotated, with each service given only its own. The gateway is the only holder of real provider keys; teams get virtual keys from it, which is what makes per-team budgets and revocation possible.
 

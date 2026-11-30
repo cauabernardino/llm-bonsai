@@ -13,5 +13,11 @@ def lab_of(ctx: typer.Context) -> Lab:
     return lab
 
 
+def on_lab_host(lab: Lab) -> str:
+    """on the lab host <name>, when the lab runs on another machine; nothing on the lab host itself."""
+    host = lab.kube.remote_host()
+    return f" on the lab host {host}" if host else ""
+
+
 def installer_of(ctx: typer.Context) -> Installer:
     return Installer.of(lab_of(ctx))

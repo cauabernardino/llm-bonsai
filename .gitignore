@@ -14,3 +14,6 @@ NOTES.md
 bonsai.toml
 # Eval suites live in the lab home too (`llm-bonsai eval init`).
 /evals/
+# So do the lab's CA (`setup ingress`) and a remote lab's kubeconfig (`config export`).
+/ca.crt
+/kubeconfig

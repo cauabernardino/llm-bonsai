@@ -107,6 +107,9 @@ class PortForward:
                 return
             except OSError:
                 time.sleep(0.2)
+        unreachable = self._kube.lab_host_unreachable(self._last_error)
+        if unreachable:
+            raise unreachable
         service = f"svc/{self.service.name} in namespace {self.service.namespace}"
         raise LabError(
             f"could not port-forward {service}: {self._last_error or 'no answer'}. "

@@ -5,7 +5,7 @@ from typing import Annotated
 import typer
 
 from llm_bonsai import report
-from llm_bonsai.commands.context import installer_of, lab_of
+from llm_bonsai.commands.context import installer_of, lab_of, on_lab_host
 from llm_bonsai.core import teams
 from llm_bonsai.core.install import infra, preflight, prometheus
 
@@ -16,17 +16,37 @@ app = typer.Typer(
 )
 
 
+# The steps that only run on the lab host refuse by themselves.
+ON_LAB_HOST_ONLY = {"preflight", "cluster"}
+
+
+@app.callback()
+def where(ctx: typer.Context) -> None:
+    if ctx.invoked_subcommand in ON_LAB_HOST_ONLY:
+        return
+    host = lab_of(ctx).kube.remote_host()
+    if host:
+        report.note(f"Setting up the lab on the lab host {host}, through its Kubernetes API.")
+
+
 @app.command("preflight")
 def preflight_command(ctx: typer.Context) -> None:
     """Check the host against the hard requirements (OS, Docker memory and CPUs, disk, tool versions). Read-only."""
-    if not preflight.run(lab_of(ctx).location.kube_context):
+    location = lab_of(ctx).location
+    location.require_lab_host("setup preflight")
+    if not preflight.run(location.kube_context):
         raise typer.Exit(code=1)
 
 
 @app.command("cluster")
 def cluster(ctx: typer.Context) -> None:
-    """Start the lab's own minikube profile (6 CPUs, 14 GiB, 40 GB of disk), plus metrics-server."""
-    infra.create_cluster(lab_of(ctx).location.minikube_profile)
+    """Start the lab's own minikube profile (6 CPUs, 14 GiB, 40 GB of disk), plus metrics-server.
+
+    With network exposure, a new cluster also publishes the HTTPS and Kubernetes API ports on this machine.
+    """
+    lab = lab_of(ctx)
+    lab.location.require_lab_host("setup cluster")
+    infra.create_cluster(lab.location.minikube_profile, lab.config.access)
 
 
 @app.command("namespaces")
@@ -94,6 +114,13 @@ def litellm(
     installer_of(ctx).install_litellm(lab_of(ctx).config, set_values or [])
 
 
+@app.command("ingress")
+def ingress(ctx: typer.Context) -> None:
+    """With network exposure: Traefik, the lab's CA, and an Ingress per page over HTTPS. With local
+    exposure: removes the Ingresses."""
+    installer_of(ctx).install_ingress(lab_of(ctx).config)
+
+
 @app.command("all")
 def all_steps(ctx: typer.Context) -> None:
     """Run every step from namespaces to teams, in order: the whole lab but its cluster. Safe to re-run."""
@@ -124,7 +151,7 @@ def teams_command(
 
     def confirm(what: str) -> None:
         if not yes:
-            typer.confirm(f"Delete {what}, with their keys?", abort=True)
+            typer.confirm(f"Delete {what}{on_lab_host(lab)}, with their keys?", abort=True)
 
     with lab.gateway.admin() as admin:
         teams.ensure_teams(admin, lab.env, teams.planned(lab.config), prune=prune, confirm=confirm)
@@ -137,5 +164,5 @@ def prometheus_command(ctx: typer.Context) -> None:
     with lab.gateway.admin() as admin:
         scrape_key = prometheus.ensure_scrape_key(admin, lab.env)
     installer_of(ctx).install_prometheus(scrape_key)
-    prometheus_url = lab.config.access.url(lab.config.access.ports.prometheus)
-    report.line(("✓ Prometheus is up; ", "bold green"), f"`llm-bonsai ui` serves it on {prometheus_url}")
+    prometheus_url = lab.config.access.url("prometheus")
+    report.line(("✓ Prometheus is up; ", "bold green"), f"`llm-bonsai ui` lists it: {prometheus_url}")

@@ -15,7 +15,7 @@ The lab was built in phases. Each one adds a piece of a real GenAI platform. Thi
 | [7](#phase-7-making-it-yours-namespaces-and-the-lab-config) | Namespaces per role, and the lab config: your domain, models and teams | ✅ |
 | [8](#phase-8-reading-the-lab-status-and-usage) | `status` for the pods, `usage` for requests and spend | ✅ |
 | [9](#phase-9-your-own-eval-suites) | Eval suites: your own cases, prompts and scorers | ✅ |
-| 10 | Network access through ingress, TLS and a login ([ADR 0001](adr/0001-local-first-network-later.md)) | planned |
+| [10](#phase-10-reaching-the-lab-from-other-machines) | Network exposure: an ingress with TLS and logins, and managing the lab from another machine | ✅ |
 | 11 | vLLM on CPU (optional) | planned |
 | 12 | Argo CD (optional) | planned |
 | — | Linux and WSL2 | preflight supports them; not yet run end to end |
@@ -350,3 +350,74 @@ Side by side with the previous run: http://localhost:3000/project/llm-bonsai/exp
 - **Dataset item ids are unique across a Langfuse project,** not per dataset. Two suites with a case called `france` would overwrite each other, so item ids carry the suite's name (`eval-capitals.france`).
 - **Langfuse lists experiments by latest activity, not by start.** A run that gets a score later moves back to the top, so the previous run is the one that *started* last.
 - **A model judging its own answers is the weakest judge.** The run warns when the judge is the target's model group. A real judge is a stronger model, checked against human labels (phase 5).
+
+## Phase 10: Reaching the lab from other machines
+
+With `exposure = "network"` in the lab config, the lab runs on one machine, the lab host, and other machines on the network use it and manage it ([setting it up](configuration.md#network-access), [why it works this way](adr/0002-network-exposure.md)). Here the lab host is a Mac at `192.168.1.104`, and its domain is `192-168-1-104.sslip.io`, a public DNS name that resolves to that address, subdomains included.
+
+`setup cluster` publishes two ports through Docker, on every interface. minikube's own ports stay on loopback:
+
+```
+$ docker port llm-bonsai
+8443/tcp -> 0.0.0.0:16443        the Kubernetes API
+8443/tcp -> 127.0.0.1:53917      minikube's own, as before
+30443/tcp -> 0.0.0.0:8443        Traefik's HTTPS NodePort
+ ⋮
+```
+
+`setup all` then ends with `setup ingress`: Traefik, a CA of the lab's own in cert-manager, a certificate for the three hosts, and an Ingress per page:
+
+```
+[10/11] ingress ─────────────────────────────────────────────────
+traefik with docker.io/traefik:v3.7.20 has been deployed successfully on ingress namespace!
+certificate.cert-manager.io/llm-bonsai-ca created
+certificate.cert-manager.io/llm-bonsai-tls created
+ingress.networking.k8s.io/langfuse created
+ingress.networking.k8s.io/gateway created
+middleware.traefik.io/prometheus-basic-auth created
+ingress.networking.k8s.io/prometheus created
+✓ https://langfuse.192-168-1-104.sslip.io:8443
+✓ https://gateway.192-168-1-104.sslip.io:8443
+✓ https://prometheus.192-168-1-104.sslip.io:8443
+Signed by the lab's CA, saved to …/ca.crt: trust it on the machines that open these pages.
+```
+
+Through the LAN address, with the lab's CA:
+
+```
+$ curl --cacert ca.crt https://langfuse.$D:8443/api/public/health
+{"status":"OK","version":"4.83.0"}
+$ curl --cacert ca.crt https://gateway.$D:8443/v1/models -H "Authorization: Bearer $LITELLM_KEY_SUPPORT_BOT"
+{"data":[{"id":"chat-small",…},{"id":"embed",…}],"object":"list"}
+$ curl https://gateway.$D:8443/                     # without the CA
+curl: (60) SSL certificate problem: unable to get local issuer certificate
+$ curl --cacert ca.crt https://prometheus.$D:8443/-/ready
+401 Unauthorized
+$ curl --cacert ca.crt -u admin:$PROMETHEUS_PASSWORD https://prometheus.$D:8443/-/ready
+Prometheus Server is Ready.
+```
+
+The CLI then drives the lab through the lab home that `config export` wrote, here from the lab host itself, through its LAN address, with `KUBECONFIG` pointing nowhere so nothing else could answer. Every kubectl call names the exported `kubeconfig`, and `status` and `probe smoke` pass over the published API port, port-forwards included:
+
+```
+$ export LLM_BONSAI_HOME=~/bonsai-remote
+$ llm-bonsai -v status
+$ kubectl --kubeconfig ~/bonsai-remote/kubeconfig --context llm-bonsai --request-timeout=10s get nodes -o json
+ ⋮
+ ingress
+   Traefik                 1/1          0       27 / 192 MiB    14%
+ ⋮
+✓ the node and every installed component are ready
+$ llm-bonsai probe smoke
+PASS  chat completion (1.3s): 'Purple' via chat-small, 41 tokens
+ ⋮
+all smoke checks passed
+```
+
+- **The pages are told apart by host, not path.** Langfuse can't be served under a path prefix without being rebuilt, so each page gets its own name under the domain, and one certificate covers the three.
+- **Streams pass through unbuffered.** A streamed answer through the ingress arrived in 111 chunks over 7.6 s, not in one piece at the end. Traefik flushes server-sent events by default; some ingresses buffer them, or cut them with a request timeout.
+- **An application behind a TLS-terminating proxy sees plain HTTP.** LiteLLM builds redirects from the request: `/ui` to `/ui/`, and the login to the UI. It sent the browser to `http://gateway…:8443`, a port that only speaks TLS, so the LiteLLM UI loaded nothing in a browser while `curl` without `-L` looked fine. The gateway's server now trusts the `X-Forwarded-Proto` header Traefik sets (`FORWARDED_ALLOW_IPS`), so every URL it builds is `https://`. Langfuse needed nothing more: its login is bound to `NEXTAUTH_URL`, which already names the HTTPS URL.
+- **An outer login would break the programs.** The gateway's keys and Langfuse's API keys travel in the `Authorization` header, so basic auth in front of them would take that header. Only Prometheus, which has no login, gets one.
+- **The lab's CA may only sign names under the domain.** Clients trust it by hand, and whoever holds the exported kubeconfig can read its key, so X.509 name constraints keep it from vouching for any other site. cert-manager doesn't re-issue a CA when only its constraints change, and a new CA wouldn't re-sign the pages' certificate either, so after a domain change `setup ingress` issues both again from scratch.
+- **The API server's certificate doesn't name the domain, and needn't.** The exported kubeconfig sets `tls-server-name` to a name minikube already put in it, so changing the domain later needs a new export, not a new cluster.
+

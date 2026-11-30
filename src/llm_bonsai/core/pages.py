@@ -5,30 +5,34 @@ import json
 import socket
 from dataclasses import dataclass
 
-from llm_bonsai.catalog import GATEWAY, LANGFUSE, PROMETHEUS
+from llm_bonsai.catalog import GATEWAY, LANGFUSE, PROMETHEUS, PROMETHEUS_PASSWORD_ENV, PROMETHEUS_USER
 from llm_bonsai.clients.kube import Kube
-from llm_bonsai.config.lab_config import Access
+from llm_bonsai.config.lab_config import PAGES, Access
 from llm_bonsai.core.install.infra import LANGFUSE as LANGFUSE_CHART
 from llm_bonsai.errors import LabError
 from llm_bonsai.models.lab import Service
 
+IPAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
 # `kubectl port-forward` listens on exactly these, not on the rest of 127.0.0.0/8.
-PORT_FORWARD_ADDRESSES = {ipaddress.ip_address("127.0.0.1"), ipaddress.ip_address("::1")}
+PORT_FORWARD_ADDRESSES: set[IPAddress] = {ipaddress.ip_address("127.0.0.1"), ipaddress.ip_address("::1")}
 
 
 @dataclass(frozen=True)
 class Page:
     service: Service
-    port: int
+    port: int  # where `ui` forwards it, with local exposure
     name: str
     url: str
     login: str
 
 
 def pages(access: Access, prometheus: bool) -> list[Page]:
-    """What `ui` forwards, on the lab config's ports: fixed ones, unlike the commands' own tunnels,
-    because Langfuse's login only works on the URL it was installed with."""
+    """The lab's pages, on the lab config's domain and ports. `ui` forwards the local ones to fixed ports,
+    unlike the commands' own tunnels, because Langfuse's login only works on the URL it was installed with."""
     ports = access.ports
+    prometheus_login = "no login"
+    if access.network:
+        prometheus_login = f"user {PROMETHEUS_USER}, password {PROMETHEUS_PASSWORD_ENV} from .env"
     found = [
         Page(
             LANGFUSE, ports.langfuse, "Langfuse", access.langfuse_url, "LANGFUSE_INIT_USER_EMAIL / _PASSWORD from .env"
@@ -37,7 +41,7 @@ def pages(access: Access, prometheus: bool) -> list[Page]:
             GATEWAY,
             ports.gateway,
             "LiteLLM UI",
-            access.url(ports.gateway, "/ui"),
+            access.url("gateway", "/ui"),
             "user admin, password LITELLM_MASTER_KEY from .env",
         ),
     ]
@@ -47,8 +51,8 @@ def pages(access: Access, prometheus: bool) -> list[Page]:
                 PROMETHEUS,
                 ports.prometheus,
                 "Prometheus",
-                access.url(ports.prometheus),
-                "no login; Status → Targets lists the gateway pods",
+                access.url("prometheus"),
+                f"{prometheus_login}; Status → Targets lists the gateway pods",
             )
         )
     return found
@@ -81,6 +85,11 @@ def installed_langfuse_url(kube: Kube) -> str | None:
     return nextauth_url(values)
 
 
+def ingress_installed(kube: Kube) -> bool:
+    found = kube.kubectl("get", "ingress", "langfuse", "--ignore-not-found", "-o", "name", namespace=LANGFUSE.namespace)
+    return bool(found)
+
+
 def prometheus_installed(kube: Kube) -> bool:
     found = kube.kubectl(
         "get", "service", PROMETHEUS.name, "--ignore-not-found", "-o", "name", namespace=PROMETHEUS.namespace
@@ -88,23 +97,29 @@ def prometheus_installed(kube: Kube) -> bool:
     return bool(found)
 
 
-def resolves_to_port_forwards(domain: str) -> bool | None:
-    """Whether every address `domain` resolves to on this machine is one the port-forwards listen on;
-    None if it doesn't resolve at all."""
+def addresses(name: str) -> set[IPAddress] | None:
+    """What `name` resolves to on this machine; None if it doesn't resolve at all."""
     try:
-        infos = socket.getaddrinfo(domain, None)
+        infos = socket.getaddrinfo(name, None)
     except socket.gaierror:
         return None
-    addresses = {ipaddress.ip_address(str(info[4][0]).split("%")[0]) for info in infos}
-    return bool(addresses) and addresses <= PORT_FORWARD_ADDRESSES
+    return {ipaddress.ip_address(str(info[4][0]).split("%")[0]) for info in infos}
 
 
-def domain_warning(domain: str) -> str | None:
-    """Why the lab's pages can't be reached on `domain`, if they can't."""
+def domain_warning(access: Access) -> str | None:
+    """Why the lab's pages can't be reached from this machine, if they can't."""
+    if access.network:
+        # The pages are on their hosts, and the Kubernetes API that `config export` points at is on the domain.
+        names = [access.host(page) for page in PAGES] + [access.domain]
+        unresolved = [name for name in names if addresses(name) is None]
+        if not unresolved:
+            return None
+        return f"not resolved on this machine: {', '.join(unresolved)}. Point them at the lab host."
+    domain = access.domain
     if domain == "localhost" or domain.endswith(".localhost"):
         return None  # browsers resolve these to loopback themselves
-    reachable = resolves_to_port_forwards(domain)
-    if reachable:
+    found = addresses(domain)
+    if found and found <= PORT_FORWARD_ADDRESSES:
         return None
-    where = "doesn't resolve on this machine" if reachable is None else "resolves to an address `ui` doesn't listen on"
+    where = "doesn't resolve on this machine" if found is None else "resolves to an address `ui` doesn't listen on"
     return f"{domain} {where}; map it to 127.0.0.1 in /etc/hosts, the only address the lab listens on."
