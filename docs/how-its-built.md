@@ -353,7 +353,7 @@ Side by side with the previous run: http://localhost:3000/project/llm-bonsai/exp
 
 ## Phase 10: Reaching the lab from other machines
 
-With `exposure = "network"` in the lab config, the lab runs on one machine, the lab host, and other machines on the network use it and manage it ([setting it up](configuration.md#network-access), [why it works this way](adr/0002-network-exposure.md)). Here the lab host is a Mac at `192.168.1.104`, and its domain is `192-168-1-104.sslip.io`, a public DNS name that resolves to that address, subdomains included.
+With network exposure (then `exposure = "network"` in the lab config; now `[publish]` in the lab host's `host.toml`), the lab runs on one machine, the lab host, and other machines on the network use it and manage it ([setting it up](configuration.md#network-access), [why it works this way](adr/0002-network-exposure.md)). Here the lab host is a Mac at `192.168.1.104`, and its domain is `192-168-1-104.sslip.io`, a public DNS name that resolves to that address, subdomains included.
 
 `setup cluster` publishes two ports through Docker, on every interface. minikube's own ports stay on loopback:
 

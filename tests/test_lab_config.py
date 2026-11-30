@@ -7,7 +7,9 @@ import pytest
 import tomli_w
 
 from llm_bonsai.config import lab_config, toml_file
-from llm_bonsai.config.lab_config import Access, LabConfig, Ports
+from llm_bonsai.config.access import Access
+from llm_bonsai.config.host_config import Publish
+from llm_bonsai.config.lab_config import AccessSettings, LabConfig, Ports
 from llm_bonsai.config.location import infra_file
 from llm_bonsai.core import pages
 from llm_bonsai.errors import LabError
@@ -38,32 +40,23 @@ TEAM = '[[teams]]\nalias = "search"\nmodels = ["chat-small"]\nrpm_limit = 60\nma
 def test_no_file_means_the_defaults(tmp_path: Path) -> None:
     config = lab_config.load(tmp_path)
     assert config == LabConfig() and config.path is None
-    assert config.access.langfuse_url == "http://localhost:3000"
+    assert Access.of(config.access, None).langfuse_url == "http://localhost:3000"
 
 
 def test_the_starter_file_spells_out_every_default(tmp_path: Path) -> None:
     config = load(tmp_path, lab_config.STARTER)
-    assert config.access == Access()
+    assert config.access == AccessSettings()
     # Its teams are an example, commented out: the default is none.
     assert all(set_in_file for key, _, set_in_file in lab_config.settings(config) if key != "teams")
 
 
 def test_the_file_overrides_only_what_it_sets(tmp_path: Path) -> None:
     config = load(tmp_path, 'version = 1\n[access]\ndomain = "Bonsai.Test"\n[access.ports]\nlangfuse = 3100\n')
-    assert config.access == Access(domain="bonsai.test", ports=Ports(langfuse=3100))
+    assert config.access == AccessSettings(domain="bonsai.test", ports=Ports(langfuse=3100))
     assert config.set_in_file == {"access.domain", "access.ports.langfuse"}
     rows = {key: set_in_file for key, _, set_in_file in lab_config.settings(config)}
     assert rows["access.domain"] and not rows["access.ports.gateway"]
-    assert config.access.url("gateway", "/ui") == "http://bonsai.test:4000/ui"
-
-
-def test_network_exposure_serves_every_page_over_https_on_its_own_host(tmp_path: Path) -> None:
-    config = load(tmp_path, 'version = 1\n[access]\nexposure = "network"\ndomain = "bonsai.lan"\n')
-    access = config.access
-    assert access.langfuse_url == "https://langfuse.bonsai.lan:8443"
-    assert access.url("gateway", "/ui") == "https://gateway.bonsai.lan:8443/ui"
-    assert access.url("prometheus") == "https://prometheus.bonsai.lan:8443"
-    assert access.kubernetes_url == "https://bonsai.lan:16443"
+    assert Access.of(config.access, None).url("gateway", "/ui") == "http://bonsai.test:4000/ui"
 
 
 @pytest.mark.parametrize(
@@ -117,17 +110,9 @@ def test_network_exposure_serves_every_page_over_https_on_its_own_host(tmp_path:
             "must be a host name",
         ),
         ("version = 1\n[access.ports]\ngateway = 3000\n", "must all be different"),
-        ("version = 1\n[access.ports]\nhttps = 16443\n", "must all be different"),
-        ('version = 1\n[access]\nexposure = "public"\n', "access.exposure should be 'local' or 'network'"),
-        ('version = 1\n[access]\nexposure = "network"\n', "access.domain: every machine resolves localhost"),
-        (
-            'version = 1\n[access]\nexposure = "network"\ndomain = "lab.localhost"\n',
-            "access.domain: every machine resolves localhost",
-        ),
-        (
-            'version = 1\n[access]\nexposure = "network"\ndomain = "192.168.1.20"\n',
-            "such as 192-168-1-20.sslip.io",
-        ),
+        # Whether the lab host publishes the lab is host.toml's to say now, not bonsai.toml's.
+        ('version = 1\n[access]\nexposure = "network"\n', "unknown key access.exposure"),
+        ("version = 1\n[access.ports]\nhttps = 8443\n", "unknown key access.ports.https"),
         ('version = 1\n[access\ndomain = "x"\n', "line 2"),
         (
             'version = 1\n[[teams]]\nalias = "search"\nmodels = ["chat-large"]\n',
@@ -209,7 +194,7 @@ def test_locations_read_like_the_file() -> None:
 def test_config_show_knows_which_step_applies_every_setting() -> None:
     steps = {key: lab_config.applied_by(key) for key, _, _ in lab_config.settings(LabConfig())}
     assert steps["access.ports.langfuse"] == "setup langfuse, then ui" and steps["access.ports.gateway"] == "ui"
-    assert steps["access.exposure"].startswith("to network: a new cluster") and "litellm" in steps["access.domain"]
+    assert steps["access.domain"].startswith("setup all")
     assert steps["models[1]"].startswith("setup ollama") and steps["ollama.memory_limit"] == "setup ollama"
 
 
@@ -231,8 +216,8 @@ def test_with_network_exposure_the_page_hosts_must_resolve(monkeypatch: pytest.M
     lan = {ipaddress.ip_address("192.0.2.1")}
     resolved = {f"{name}bonsai.lan": lan for name in ("", "langfuse.", "gateway.", "prometheus.")}
     monkeypatch.setattr(pages, "addresses", {**resolved, "langfuse.other.lan": lan}.get)
-    assert pages.domain_warning(Access(exposure="network", domain="bonsai.lan")) is None
-    warning = pages.domain_warning(Access(exposure="network", domain="other.lan")) or ""
+    assert pages.domain_warning(Access(domain="bonsai.lan", publish=Publish())) is None
+    warning = pages.domain_warning(Access(domain="other.lan", publish=Publish())) or ""
     assert warning.startswith("not resolved on this machine: gateway.other.lan, prometheus.other.lan, other.lan.")
 
 

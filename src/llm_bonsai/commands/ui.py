@@ -29,7 +29,7 @@ def command(ctx: typer.Context) -> None:
     With network exposure the lab's ingress serves them already, and this lists where.
     """
     lab = lab_of(ctx)
-    kube, access = lab.kube, lab.config.access
+    kube, access = lab.kube, lab.access
     selected = pages(access, prometheus_installed(kube))
     warnings = [domain_warning(access), login_mismatch(installed_langfuse_url(kube), access.langfuse_url)]
     if access.network and not ingress_installed(kube):

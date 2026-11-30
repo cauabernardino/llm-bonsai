@@ -8,8 +8,11 @@ import pytest
 from llm_bonsai.catalog import LAB_NAMESPACES
 from llm_bonsai.clients.kube import Kube
 from llm_bonsai.clients.lab import Lab
+from llm_bonsai.config import host_config
+from llm_bonsai.config.access import Access
 from llm_bonsai.config.env import EnvFile
-from llm_bonsai.config.lab_config import Access, LabConfig, ModelGroup, Ollama, Ports, Price
+from llm_bonsai.config.host_config import Cluster, HostSettings, Publish
+from llm_bonsai.config.lab_config import LabConfig, ModelGroup, Ollama, Ports, Price
 from llm_bonsai.config.location import INFRA, LabLocation, infra_file, lab_home
 from llm_bonsai.core import remote
 from llm_bonsai.core.install import infra, ingress
@@ -17,9 +20,9 @@ from llm_bonsai.core.install.credentials import GENERATORS
 from llm_bonsai.errors import LabError
 from llm_bonsai.models.lab import Chart
 
-LOCATION = LabLocation.from_environment()
-KUBE = Kube(LabLocation(home=LOCATION.home, kube_context="lab-ctx"))
-NETWORK = Access(exposure="network", domain="bonsai.lan")
+# Built at import, before conftest's fixtures: a lab home that can't exist, so a real one is never read.
+KUBE = Kube(LabLocation(home=Path("/nonexistent/llm-bonsai-home"), kube_context="lab-ctx"))
+NETWORK = Access(domain="bonsai.lan", publish=Publish())
 
 
 def test_upgrade_args_for_a_repo_chart_with_values_and_overrides() -> None:
@@ -48,9 +51,10 @@ def test_an_overlay_from_the_lab_config_comes_between_the_values_file_and_the_ov
 
 
 def test_langfuse_is_installed_for_the_configured_domain_and_port() -> None:
-    config = LabConfig(access=Access(domain="bonsai.test", ports=Ports(langfuse=3100)))
-    assert infra.langfuse_values(config) == {"langfuse": {"nextauth": {"url": "http://bonsai.test:3100"}}}
-    assert infra.langfuse_values(LabConfig()) == {"langfuse": {"nextauth": {"url": "http://localhost:3000"}}}
+    access = Access(domain="bonsai.test", ports=Ports(langfuse=3100))
+    assert infra.langfuse_values(access) == {"langfuse": {"nextauth": {"url": "http://bonsai.test:3100"}}}
+    assert infra.langfuse_values(Access()) == {"langfuse": {"nextauth": {"url": "http://localhost:3000"}}}
+    assert infra.langfuse_values(NETWORK) == {"langfuse": {"nextauth": {"url": "https://langfuse.bonsai.lan:8443"}}}
 
 
 def test_upgrade_args_for_an_oci_chart_creating_its_namespace() -> None:
@@ -161,7 +165,7 @@ def test_every_minikube_command_names_the_profile(monkeypatch: pytest.MonkeyPatc
         return ""
 
     monkeypatch.setattr(infra, "run", record)
-    infra.create_cluster("lab", Access())
+    infra.create_cluster("lab", HostSettings())
     infra.delete_cluster("lab")
     assert len(calls) == 3
     assert all(call[0] == "minikube" and call[call.index("-p") + 1] == "lab" for call in calls)
@@ -309,25 +313,33 @@ def test_teardown_removes_the_ingresses_it_finds_by_their_labels(
 
 def test_local_exposure_only_removes_the_ingresses(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     cluster = FakeCluster()
-    installer(monkeypatch, cluster, EnvFile(tmp_path / ".env")).install_ingress(LabConfig())
+    installer(monkeypatch, cluster, EnvFile(tmp_path / ".env")).install_ingress(Access())
     assert not any(call[0] in ("helm", "docker") for call in cluster.calls)
     assert any("delete" in call and ingress.SELECTOR in call for call in cluster.calls)
 
 
-def test_network_ingress_refuses_a_cluster_created_without_its_ports(
+def test_setup_cluster_refuses_to_record_ports_the_cluster_doesnt_publish(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    cluster = FakeCluster()
+    cluster = FakeCluster()  # `docker port` answers nothing: an older cluster, created without them
     with pytest.raises(LabError, match="teardown --cluster") as raised:
-        installer(monkeypatch, cluster, EnvFile(tmp_path / ".env")).install_ingress(LabConfig(access=NETWORK))
-    assert "HTTPS on port 8443 or the Kubernetes API on port 16443" in str(raised.value)
-    assert not any(call[0] == "helm" for call in cluster.calls)
+        installer(monkeypatch, cluster, EnvFile(tmp_path / ".env")).record_host(HostSettings(publish=Publish()))
+    assert "HTTPS on port 8443 or the Kubernetes API on port 16443, which host.toml asks for" in str(raised.value)
+    assert not cluster.applied
 
 
-def test_a_network_cluster_publishes_the_ingress_and_the_api_on_the_lab_host() -> None:
-    assert not any(arg.startswith("--ports") for arg in infra.cluster_args("lab", Access()))
-    network = Access(exposure="network", domain="bonsai.lan", ports=Ports(https=9443, kubernetes=17443))
-    published = [arg for arg in infra.cluster_args("lab", network) if arg.startswith("--ports")]
+def test_setup_cluster_records_what_the_lab_host_runs(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    cluster = FakeCluster()
+    installer(monkeypatch, cluster, EnvFile(tmp_path / ".env")).record_host(HostSettings(cluster=Cluster(cpus=8)))
+    assert cluster.applied and not any(call[0] == "docker" for call in cluster.calls)  # nothing published to check
+
+
+def test_the_cluster_is_sized_and_published_as_host_toml_says() -> None:
+    assert not any(arg.startswith("--ports") for arg in infra.cluster_args("lab", HostSettings()))
+    host = HostSettings(cluster=Cluster(cpus=8, memory_gib=12), publish=Publish(https=9443, kubernetes=17443))
+    args = infra.cluster_args("lab", host)
+    assert "--cpus=8" in args and "--memory=12g" in args and "--disk-size=40g" in args
+    published = [arg for arg in args if arg.startswith("--ports")]
     assert published == [f"--ports=9443:{ingress.NODE_PORT}", f"--ports=17443:{infra.APISERVER_PORT}"]
 
 
@@ -372,7 +384,7 @@ def test_the_lab_certificate_names_every_page_host_and_its_ca_only_the_domain() 
 def test_a_ca_made_for_another_domain_is_issued_again() -> None:
     (ca,) = (o for o in ingress.ca_objects(NETWORK) if o["kind"] == "Certificate")
     assert not ingress.ca_for_another_domain(ca, NETWORK)
-    assert ingress.ca_for_another_domain(ca, Access(exposure="network", domain="other.lan"))
+    assert ingress.ca_for_another_domain(ca, Access(domain="other.lan", publish=Publish()))
     assert ingress.ca_for_another_domain({"spec": {"isCA": True}}, NETWORK)  # made before name constraints
 
 
@@ -382,26 +394,29 @@ def test_only_an_unpublished_port_reads_as_a_cluster_to_recreate(monkeypatch: py
 
     monkeypatch.setattr(infra, "run", docker_down)
     with pytest.raises(LabError, match="Docker daemon"):
-        infra.unpublished("lab", NETWORK)
+        infra.unpublished("lab", Publish())
 
     def unpublished(*cmd: str, **kwargs: object) -> str:
         raise LabError("`docker port …` exited with 1: Error: No public port '30443/tcp' published for lab")
 
     monkeypatch.setattr(infra, "run", unpublished)
-    assert infra.unpublished("lab", NETWORK) == ["HTTPS on port 8443", "the Kubernetes API on port 16443"]
+    assert infra.unpublished("lab", Publish()) == ["HTTPS on port 8443", "the Kubernetes API on port 16443"]
 
 
 def test_export_writes_a_private_lab_home_for_another_machine(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     home = tmp_path / "home"
     (home / "evals").mkdir(parents=True)
     (home / "evals" / "capitals.toml").write_text("version = 1\n")
-    (home / "bonsai.toml").write_text('version = 1\n[access]\nexposure = "network"\ndomain = "bonsai.lan"\n')
+    (home / "bonsai.toml").write_text('version = 1\n[access]\ndomain = "bonsai.lan"\n')
     (home / "ca.crt").write_text("CA")
     EnvFile(home / ".env").set("LITELLM_MASTER_KEY", "sk-x")
     view = {"clusters": [{"name": "lab", "cluster": {"server": "https://127.0.0.1:1"}}], "users": []}
+    published = host_config.facts_configmap(HostSettings(publish=Publish()))  # what `setup cluster` recorded
 
     def run(*cmd: str, **kwargs: object) -> str:
-        return "lab-ctx\n" if "get-contexts" in cmd else json.dumps(view)
+        if "get-contexts" in cmd:
+            return "lab-ctx\n"
+        return json.dumps(published if "configmap" in cmd else view)
 
     monkeypatch.setattr("llm_bonsai.clients.kube.run", run)
     target = tmp_path / "out"

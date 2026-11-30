@@ -7,7 +7,9 @@ from llm_bonsai.clients.gateway import Gateway
 from llm_bonsai.clients.kube import Kube
 from llm_bonsai.clients.langfuse import Langfuse
 from llm_bonsai.clients.tunnels import Tunnels
+from llm_bonsai.config import host_config as host_file
 from llm_bonsai.config import lab_config
+from llm_bonsai.config.access import Access
 from llm_bonsai.config.location import LabLocation
 
 
@@ -27,8 +29,24 @@ class Lab:
         return lab_config.load(self.location.home)
 
     @cached_property
+    def host_config(self) -> host_file.HostConfig:
+        """This machine's host.toml: only meaningful on the lab host (`setup cluster`, `setup preflight`)."""
+        return host_file.load(self.location.home)
+
+    @cached_property
+    def host_facts(self) -> host_file.HostSettings | None:
+        """What the lab host's cluster runs and publishes, as `setup cluster` recorded it; None before that."""
+        return self.kube.host_facts()
+
+    @cached_property
+    def access(self) -> Access:
+        """How people reach the lab's pages: the lab config's domain, and what the lab host publishes."""
+        facts = self.host_facts
+        return Access.of(self.config.access, facts.publish if facts else None)
+
+    @cached_property
     def langfuse(self) -> Langfuse:
-        return Langfuse(self.tunnels, self.env, self.config.access.langfuse_url)
+        return Langfuse(self.tunnels, self.env, self.access.langfuse_url)
 
     def close(self) -> None:
         if "langfuse" in self.__dict__:  # only if a command used it

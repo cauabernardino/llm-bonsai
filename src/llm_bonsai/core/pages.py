@@ -7,7 +7,8 @@ from dataclasses import dataclass
 
 from llm_bonsai.catalog import GATEWAY, LANGFUSE, PROMETHEUS, PROMETHEUS_PASSWORD_ENV, PROMETHEUS_USER
 from llm_bonsai.clients.kube import Kube
-from llm_bonsai.config.lab_config import PAGES, Access
+from llm_bonsai.config.access import Access
+from llm_bonsai.config.lab_config import PAGES
 from llm_bonsai.core.install.infra import LANGFUSE as LANGFUSE_CHART
 from llm_bonsai.errors import LabError
 from llm_bonsai.models.lab import Service

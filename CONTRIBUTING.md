@@ -50,8 +50,9 @@ src/llm_bonsai/           the package behind the `llm-bonsai` command
   report.py               output conventions every probe follows
   errors.py               LabError, the expected failure every layer raises
   config/                 location (lab home, kube context, infra files), env (.env, the only source of
-                          credentials), lab_config (bonsai.toml), toml_file (strict, versioned TOML, shared
-                          with eval suites)
+                          credentials), lab_config (bonsai.toml), host_config (host.toml, and what the lab
+                          host records in the cluster), access (the URLs, from both), toml_file (strict,
+                          versioned TOML, shared with eval suites)
   models/                 records, one module per context: base, lab, kube, gateway, usage, langfuse
   clients/                shell, Kube (pinned kubectl/helm), port-forward tunnels, Gateway, Langfuse, and
                           Lab: the clients one command uses, closed (with its port-forwards) when it ends

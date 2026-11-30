@@ -32,21 +32,25 @@ def where(ctx: typer.Context) -> None:
 @app.command("preflight")
 def preflight_command(ctx: typer.Context) -> None:
     """Check the host against the hard requirements (OS, Docker memory and CPUs, disk, tool versions). Read-only."""
-    location = lab_of(ctx).location
-    location.require_lab_host("setup preflight")
-    if not preflight.run(location.kube_context):
+    lab = lab_of(ctx)
+    lab.location.require_lab_host("setup preflight")
+    if not preflight.run(lab.location.kube_context, lab.host_config.cluster):
         raise typer.Exit(code=1)
 
 
 @app.command("cluster")
 def cluster(ctx: typer.Context) -> None:
-    """Start the lab's own minikube profile (6 CPUs, 14 GiB, 40 GB of disk), plus metrics-server.
+    """Start the lab's own minikube profile as host.toml says (default 6 CPUs, 14 GiB, 40 GB), plus metrics-server.
 
-    With network exposure, a new cluster also publishes the HTTPS and Kubernetes API ports on this machine.
+    With [publish] in host.toml, a new cluster also publishes the HTTPS and Kubernetes API ports on this
+    machine. Either way, what it runs is recorded in the cluster, for workstations.
     """
     lab = lab_of(ctx)
     lab.location.require_lab_host("setup cluster")
-    infra.create_cluster(lab.location.minikube_profile, lab.config.access)
+    host = lab.host_config
+    infra.create_cluster(lab.location.minikube_profile, host)
+    installer_of(ctx).record_host(host)
+    report.line(("✓ lab host: ", "bold green"), host.describe())
 
 
 @app.command("namespaces")
@@ -99,7 +103,7 @@ def clickhouse_operator(ctx: typer.Context) -> None:
 @app.command("langfuse")
 def langfuse(ctx: typer.Context) -> None:
     """Install Langfuse v4 with ClickHouse, Postgres, Valkey and SeaweedFS (first run: up to 15 min)."""
-    installer_of(ctx).install_langfuse(lab_of(ctx).config)
+    installer_of(ctx).install_langfuse(lab_of(ctx).access)
 
 
 @app.command("litellm")
@@ -118,7 +122,7 @@ def litellm(
 def ingress(ctx: typer.Context) -> None:
     """With network exposure: Traefik, the lab's CA, and an Ingress per page over HTTPS. With local
     exposure: removes the Ingresses."""
-    installer_of(ctx).install_ingress(lab_of(ctx).config)
+    installer_of(ctx).install_ingress(lab_of(ctx).access)
 
 
 @app.command("all")
@@ -131,7 +135,7 @@ def all_steps(ctx: typer.Context) -> None:
         with lab.gateway.admin() as admin:
             teams.ensure_teams(admin, lab.env, teams.planned(lab.config), prune=False, confirm=lambda what: None)
 
-    installer_of(ctx).install_all(lab.config, then=[("teams", ensure_teams)])
+    installer_of(ctx).install_all(lab.config, lab.access, then=[("teams", ensure_teams)])
 
 
 @app.command("teams")
@@ -164,5 +168,5 @@ def prometheus_command(ctx: typer.Context) -> None:
     with lab.gateway.admin() as admin:
         scrape_key = prometheus.ensure_scrape_key(admin, lab.env)
     installer_of(ctx).install_prometheus(scrape_key)
-    prometheus_url = lab.config.access.url("prometheus")
+    prometheus_url = lab.access.url("prometheus")
     report.line(("✓ Prometheus is up; ", "bold green"), f"`llm-bonsai ui` lists it: {prometheus_url}")

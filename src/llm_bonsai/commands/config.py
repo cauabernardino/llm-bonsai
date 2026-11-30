@@ -12,7 +12,7 @@ from rich.text import Text
 
 from llm_bonsai import report
 from llm_bonsai.commands.context import lab_of
-from llm_bonsai.config import lab_config
+from llm_bonsai.config import host_config, lab_config
 from llm_bonsai.core.ollama import undeclared_downloads
 from llm_bonsai.core.pages import domain_warning
 from llm_bonsai.core.remote import describe_lab_host, export_home
@@ -32,9 +32,18 @@ class ShowFormat(StrEnum):
 
 
 @app.command("init")
-def init(ctx: typer.Context) -> None:
-    """Write a commented bonsai.toml with every default, to edit. Never overwrites one."""
-    path = lab_config.write_starter(lab_of(ctx).location.home)
+def init(
+    ctx: typer.Context,
+    host: Annotated[
+        bool, typer.Option("--host", help="Write host.toml instead: the lab host's cluster size and published ports.")
+    ] = False,
+) -> None:
+    """Write a commented bonsai.toml (the lab) or host.toml (the lab host) with every default, to edit.
+
+    Creates the lab home if needed, and never overwrites a file.
+    """
+    home = lab_of(ctx).location.home
+    path = host_config.write_starter(home) if host else lab_config.write_starter(home)
     report.line(("wrote ", "bold green"), str(path), " — edit it, then `llm-bonsai config show`")
 
 
@@ -76,7 +85,26 @@ def show(
             f"Ollama also has {', '.join(undeclared)} on disk, from model groups no longer declared. "
             "They stay until `llm-bonsai teardown`."
         )
-    warning = domain_warning(config.access)
+    if lab.location.on_lab_host:
+        host = lab.host_config
+        source = (
+            str(host.path) if host.path else f"no {host_config.FILE_NAME}: built-in defaults (`config init --host`)"
+        )
+        report.line(("Host config ", "bold"), f"{source}; {host.describe()}")
+    try:
+        facts = lab.host_facts
+    except LabError:
+        return  # no cluster to read: the files above are all there is to show
+    if facts is None:
+        report.note(
+            "The cluster has no record of its lab host yet: `llm-bonsai setup cluster` on the lab host adds it."
+        )
+    else:
+        report.line(("Lab host runs ", "bold"), facts.describe())
+    try:
+        warning = domain_warning(lab.access)
+    except LabError as error:
+        warning = str(error)
     if warning:
         report.line(("warning: ", "bold yellow"), warning)
 

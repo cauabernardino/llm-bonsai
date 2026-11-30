@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 import httpx
@@ -9,7 +10,10 @@ from typer.testing import CliRunner
 from llm_bonsai.cli import app, describe, unreachable
 from llm_bonsai.clients import shell
 from llm_bonsai.commands.probe import concurrency_levels
-from llm_bonsai.config.lab_config import Access, Ports
+from llm_bonsai.config import host_config
+from llm_bonsai.config.access import Access
+from llm_bonsai.config.host_config import HostSettings, Publish
+from llm_bonsai.config.lab_config import Ports
 from llm_bonsai.core import ollama, pages
 from llm_bonsai.errors import LabError
 
@@ -111,7 +115,7 @@ def test_ui_serves_each_page_on_the_lab_configs_domain_and_ports() -> None:
 
 
 def test_with_network_exposure_ui_lists_the_ingress_urls_and_prometheus_login() -> None:
-    network = pages.pages(Access(exposure="network", domain="bonsai.lan"), prometheus=True)
+    network = pages.pages(Access(domain="bonsai.lan", publish=Publish()), prometheus=True)
     assert [page.url for page in network] == [
         "https://langfuse.bonsai.lan:8443",
         "https://gateway.bonsai.lan:8443/ui",
@@ -124,9 +128,17 @@ def test_config_export_needs_network_exposure_and_a_new_directory(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.setenv("LLM_BONSAI_HOME", str(tmp_path))
+    monkeypatch.setenv("LLM_BONSAI_CONTEXT", "lab-ctx")
+    facts: dict[str, object] = {}  # the cluster's record of its lab host: none yet
+
+    def run(*cmd: str, **kwargs: object) -> str:
+        return "lab-ctx\n" if "get-contexts" in cmd else (json.dumps(facts) if facts else "")
+
+    monkeypatch.setattr("llm_bonsai.clients.kube.run", run)
     local = CliRunner().invoke(app, ["config", "export", str(tmp_path / "out")])
-    assert isinstance(local.exception, LabError) and 'exposure = "network"' in str(local.exception)
-    (tmp_path / "bonsai.toml").write_text('version = 1\n[access]\nexposure = "network"\ndomain = "bonsai.lan"\n')
+    assert isinstance(local.exception, LabError) and "add [publish]" in str(local.exception)
+    facts.update(host_config.facts_configmap(HostSettings(publish=Publish())))
+    (tmp_path / "bonsai.toml").write_text('version = 1\n[access]\ndomain = "bonsai.lan"\n')
     (tmp_path / "taken").mkdir()
     (tmp_path / "taken" / "file").touch()
     taken = CliRunner().invoke(app, ["config", "export", str(tmp_path / "taken")])

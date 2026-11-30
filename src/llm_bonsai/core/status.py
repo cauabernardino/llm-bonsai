@@ -12,7 +12,7 @@ from dataclasses import dataclass
 
 from llm_bonsai.catalog import COMPONENTS
 from llm_bonsai.clients.kube import Kube
-from llm_bonsai.core.install.infra import CLUSTER_CPUS, CLUSTER_MEMORY_GIB
+from llm_bonsai.config.host_config import Cluster
 from llm_bonsai.errors import LabError
 from llm_bonsai.models.kube import Node, NodeMetrics, Pod, PodMetrics
 from llm_bonsai.models.lab import Component
@@ -125,15 +125,15 @@ def gib(amount: float) -> str:
     return f"{amount / GIB:.1f}"
 
 
-def capacity_note(node: Node) -> str | None:
+def capacity_note(node: Node, cluster: Cluster) -> str | None:
     """For the lab's own minikube: with the docker driver the node reports the Docker host's CPUs and
     memory, not the smaller cap `setup cluster` gives its container, so `kubectl top` overstates the room."""
     cpus, memory = quantity(node.status.allocatable.get("cpu")), quantity(node.status.allocatable.get("memory"))
-    if cpus is None or memory is None or (cpus <= CLUSTER_CPUS and memory <= CLUSTER_MEMORY_GIB * GIB):
+    if cpus is None or memory is None or (cpus <= cluster.cpus and memory <= cluster.memory_gib * GIB):
         return None
     return (
-        f"The node reports {cpus:g} CPUs and {gib(memory)} GiB, the Docker host's: more than the {CLUSTER_CPUS} "
-        f"CPUs and {CLUSTER_MEMORY_GIB} GiB `setup cluster` gives minikube, so `kubectl top`'s percentages "
+        f"The node reports {cpus:g} CPUs and {gib(memory)} GiB, the Docker host's: more than the {cluster.cpus} "
+        f"CPUs and {cluster.memory_gib} GiB `setup cluster` gives minikube, so `kubectl top`'s percentages "
         "overstate the room."
     )
 
