@@ -1,93 +1,59 @@
-"""Score the support assistant over a small Langfuse dataset, as one experiment run per prompt version.
+"""Score the support assistant over a built-in eval suite, as one experiment run per prompt version.
 
-Every answer is scored by a deterministic keyword check and, optionally, by the default chat
-model group acting as a judge. Run it once per prompt version and compare the runs in Langfuse.
+The suite runs through the same runner as `llm-bonsai eval run`: every answer is scored by a keyword
+check and, optionally, by the default chat model group acting as a judge. Run it once per prompt
+version and compare the runs in Langfuse.
 """
 
+import dataclasses
 from collections import Counter
-from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
-from typing import TYPE_CHECKING, Any
+from pathlib import Path
 
-import langfuse as lf
-import openai
-from langfuse import Evaluation
-from langfuse.api import NotFoundError
-from langfuse.experiment import ExperimentItemResult
 from rich.text import Text
 
 from llm_bonsai import report
-from llm_bonsai.catalog import SUPPORT_BOT, key_var
+from llm_bonsai.catalog import SUPPORT_BOT
 from llm_bonsai.clients.lab import Lab
-from llm_bonsai.core.assistant import PROMPT_NAME, SupportAssistant, Variant, ensure_prompt
-from llm_bonsai.core.evals import scorers
-from llm_bonsai.core.evals.run import keyword as keyword_check
+from llm_bonsai.core.assistant import Variant
+from llm_bonsai.core.evals import run as runner
+from llm_bonsai.core.evals.suite import VERSION, Case, Suite, SuiteFile
 
-if TYPE_CHECKING:  # the SDK doesn't re-export it, so it can only come from its private package
-    from langfuse._client.datasets import DatasetClient  # pyright: ignore[reportMissingTypeStubs]
+DATASET = "support-faq"  # also its name in Langfuse, as before eval suites, rather than eval-<suite>
 
-DATASET = "support-faq"
-
-
-@dataclass(frozen=True)
-class Case:
-    id: str  # fixed, so re-runs update the item instead of adding a copy
-    question: str
-    answer: str
-    must_mention: tuple[str, ...]  # the answer passes the keyword check if it mentions any of these
-
-    @property
-    def input(self) -> dict[str, str]:
-        return {"question": self.question}
-
-    @property
-    def expected_output(self) -> dict[str, Any]:
-        return {"answer": self.answer, "must_mention": list(self.must_mention)}
-
-
+# Each case passes the keyword check if its answer mentions any of `must_mention`; `expected` is the judge's
+# reference answer.
 CASES = [
-    Case("support-faq-01", "How long do I have to ask for a refund?", "Within 30 days of purchase.", ("30 days",)),
-    Case("support-faq-02", "When will my refund arrive?", "In 5 to 10 business days.", ("5 to 10", "5-10")),
-    Case("support-faq-03", "How fast is express delivery?", "1 day.", ("1 day", "one day", "next day")),
-    Case("support-faq-04", "Can I pay with PayPal?", "Yes, PayPal is accepted.", ("yes",)),
-    Case("support-faq-05", "How soon do you answer a chargeback?", "With evidence within 7 days.", ("7 days",)),
-    Case("support-faq-06", "Which currencies can my card be charged in?", "EUR, USD or GBP.", ("usd", "gbp")),
-    Case("support-faq-07", "Can I cancel my order?", "Yes, free of charge until it ships.", ("until it ship",)),
-    Case("support-faq-08", "When is support available?", "9:00 to 17:00 CET, Monday to Friday.", ("9:00", "17:00")),
+    Case(id=id_, input=question, expected=answer, must_mention=must_mention)
+    for id_, question, answer, must_mention in [
+        ("refund-window", "How long do I have to ask for a refund?", "Within 30 days of purchase.", ("30 days",)),
+        ("refund-time", "When will my refund arrive?", "In 5 to 10 business days.", ("5 to 10", "5-10")),
+        ("express", "How fast is express delivery?", "1 day.", ("1 day", "one day", "next day")),
+        ("paypal", "Can I pay with PayPal?", "Yes, PayPal is accepted.", ("yes",)),
+        ("chargeback", "How soon do you answer a chargeback?", "With evidence within 7 days.", ("7 days",)),
+        ("currencies", "Which currencies can my card be charged in?", "EUR, USD or GBP.", ("usd", "gbp")),
+        ("cancel", "Can I cancel my order?", "Yes, free of charge until it ships.", ("until it ship",)),
+        ("support-hours", "When is support available?", "9:00 to 17:00 CET, Monday to Friday.", ("9:00", "17:00")),
+    ]
 ]  # fmt: skip
 
 
-def judge_with(client: openai.OpenAI, model: str) -> Callable[..., list[Evaluation]]:
-    """An evaluator that asks `model` to rate an answer from 1 to 5 (see `scorers.judge_evaluations`)."""
-
-    def judge(*, input: Any, output: Any, expected_output: Any, metadata: Any, **kwargs: Any) -> list[Evaluation]:
-        prompt = scorers.judge_prompt(input["question"], str(output), expected_output["answer"], scorers.DEFAULT_RUBRIC)
-        return scorers.judge_evaluations(scorers.judge(client, model, prompt))
-
-    return judge
-
-
-def ensure_dataset(sdk: lf.Langfuse) -> "DatasetClient":
-    """The dataset with every case in CASES; items are only written when missing or changed, so
-    re-runs don't create a new dataset version and runs stay comparable."""
-    try:
-        existing = {item.id: item for item in sdk.get_dataset(DATASET).items}
-    except NotFoundError:
-        sdk.create_dataset(name=DATASET, description="Support FAQ questions with the facts an answer must mention.")
-        existing = {}
-    for case in CASES:
-        item = existing.get(case.id)
-        if item is None or item.input != case.input or item.expected_output != case.expected_output:
-            sdk.create_dataset_item(
-                dataset_name=DATASET, id=case.id, input=case.input, expected_output=case.expected_output
-            )
-    return sdk.get_dataset(DATASET)
+def suite(variant: Variant) -> SuiteFile:
+    """The built-in suite, answered by the assistant with this prompt version."""
+    built_in = Suite.model_validate(
+        {
+            "version": VERSION,
+            "description": "Support FAQ questions with the facts an answer must mention.",
+            "scorers": ["keyword", "judge"],
+            "target": {"assistant": variant.value},
+            "cases": [case.model_dump(exclude_none=True) for case in CASES],
+        }
+    )
+    return SuiteFile(DATASET, Path(__file__), built_in, langfuse_name=DATASET)
 
 
 @dataclass(frozen=True)
 class Row:
-    id: str
     question: str
     answer: str
     keyword: bool
@@ -95,29 +61,15 @@ class Row:
     judge_reply: str | None  # None when the judge was off
 
 
-def row(result: ExperimentItemResult) -> Row:
-    scores = {evaluation.name: evaluation for evaluation in result.evaluations}
-    parsed = scores.get("judge-parsed")
-    judged = scores.get("judge")
-    item = result.item
-    assert not isinstance(item, dict), "the experiment runs on a Langfuse dataset, so items are DatasetItems"
+def row(result: runner.CaseResult) -> Row:
+    rating = result.scores.get("judge")
     return Row(
-        id=item.id,
-        question=item.input["question"],
-        answer=str(result.output),
-        keyword=bool(scores["keyword"].value) if "keyword" in scores else False,
-        rating=int(judged.value) if judged else None,
-        judge_reply=parsed.comment if parsed else None,
+        question=result.input,
+        answer=result.answer,
+        keyword=result.scores.get("keyword") == 1.0,
+        rating=None if rating is None else int(rating),
+        judge_reply=result.judge_reply,
     )
-
-
-def latest_experiment(sdk: lf.Langfuse, dataset: "DatasetClient", variant: Variant) -> str | None:
-    """The id of the dataset's most recently started experiment run with this prompt variant."""
-    found = sdk.api.experiments.list(
-        from_start_time=dataset.created_at, dataset_id=dataset.id, fields="core,metadata", limit=100
-    ).data
-    matching = [e for e in found if (e.metadata or {}).get("variant") == variant]
-    return max(matching, key=lambda e: e.start_time).id if matching else None
 
 
 def plural(n: int, noun: str) -> str:
@@ -179,50 +131,22 @@ def takeaways(rows: list[Row], total: int, judge: str | None) -> list[str]:
 
 
 def run(lab: Lab, variant: Variant, judge: bool) -> None:
-    lab.gateway.require()
-    model = lab.config.default_chat
-    judge_model = model if judge else None
-    sdk = lab.langfuse.sdk
-    prompt = ensure_prompt(sdk, variant)
-    dataset = ensure_dataset(sdk)
-    client = lab.gateway.client(lab.env.get(key_var(SUPPORT_BOT)), timeout_s=60)
-    assistant = SupportAssistant(sdk, client, prompt, model)
-    # Unique per run: runs with the same name on one dataset merge into one experiment. Our own id, kept in
-    # the run's metadata, is how the next run of the other variant finds this one to compare against.
-    run_name = f"{variant} v{prompt.version} ({datetime.now():%m-%d %H:%M:%S})"
-    experiment_id = lf.Langfuse.create_trace_id()
-    previous = latest_experiment(sdk, dataset, other_variant(variant))
+    plan = runner.plan(lab.config, suite(variant), SUPPORT_BOT)
+    if not judge:
+        plan = dataclasses.replace(plan, judge_model=None)
+    other = other_variant(variant)
+    # The comparison is with the other prompt version, which each run records in its metadata.
+    prepared = runner.prepare(lab, plan, compare_with={"assistant": other.value})
     report.header(
-        f"{SUPPORT_BOT} (long-lived key from `llm-bonsai setup teams`), for the app and the judge",
-        f"the {len(dataset.items)} questions of dataset {DATASET}, with prompt {PROMPT_NAME} v{prompt.version} "
-        f"(label {variant})",
+        f"{SUPPORT_BOT} (long-lived key from `llm-bonsai setup teams`), for the app"
+        + (" and the judge" if judge else ""),
+        f"the {len(prepared.dataset.items)} questions of dataset {DATASET}, with the {prepared.target}",
     )
-    report.line(
-        ("Experiment run ", "bold"),
-        repr(run_name),
-        (f": one item at a time (~5 s each{' with the judge' if judge else ''})", "dim"),
-    )
+    for change in runner.describe_changes(prepared.changes):
+        report.line(("Langfuse ", "bold"), change)
+    result = runner.run(prepared, lambda case: report.note(f"  · {case.input}"))
 
-    def task(*, item: Any, **kwargs: Any) -> str:
-        question: str = item.input["question"]
-        report.note(f"  · {question}")
-        return assistant.answer(question).text
-
-    # One at a time: the task is synchronous, so the SDK's event loop runs items serially anyway,
-    # and a CPU-bound model server gains little from parallel requests.
-    result = dataset.run_experiment(
-        name=f"{DATASET} eval",
-        run_name=run_name,
-        description=f"Prompt {PROMPT_NAME} v{prompt.version} ({variant}); keyword check"
-        + (f" and {judge_model} judge" if judge_model else ""),
-        task=task,
-        evaluators=[keyword_check, judge_with(client, judge_model)] if judge_model else [keyword_check],
-        max_concurrency=1,
-        experiment_id=experiment_id,
-        metadata={"prompt": f"{PROMPT_NAME} v{prompt.version}", "variant": variant, "experiment_id": experiment_id},
-    )
-
-    rows = sorted((row(item_result) for item_result in result.item_results), key=lambda r: r.id)
+    rows = [row(case_result) for case_result in result.results]
     scored = report.table(
         report.right("#"),
         report.fixed("keyword"),
@@ -241,18 +165,23 @@ def run(lab: Lab, variant: Variant, judge: bool) -> None:
         replies = ", ".join(f"{reply!r} ×{n}" if n > 1 else repr(reply) for reply, n in unparsed.most_common())
         report.line(("Judge replies that didn't parse (shown as ?): ", "yellow"), replies)
     report.console.print()
-    report.line(("UI ", "bold"), ("(`llm-bonsai ui` first): ", "dim"), lab.langfuse.experiments_url(experiment_id))
-    if previous:
+    report.line(
+        ("Run ", "bold"),
+        repr(result.run_name),
+        (" (`llm-bonsai ui` first): ", "dim"),
+        lab.langfuse.experiments_url(result.experiment_id),
+    )
+    if result.previous_id:
         report.line(
-            (f"Side by side with the latest {other_variant(variant)} run: ", "bold"),
-            lab.langfuse.experiments_url(previous, experiment_id),
+            (f"Side by side with the latest {other} run: ", "bold"),
+            lab.langfuse.experiments_url(result.previous_id, result.experiment_id),
         )
 
     report.summary(
-        *takeaways(rows, len(dataset.items), judge_model),
+        *takeaways(rows, result.cases, plan.judge_model),
         not_shown=None
-        if previous
-        else f"the comparison. Run `llm-bonsai probe eval --prompt {other_variant(variant)}` to get a run of the "
+        if result.previous_id
+        else f"the comparison. Run `llm-bonsai probe eval --prompt {other}` to get a run of the "
         "other prompt version, and a link that shows both side by side.",
     )
 

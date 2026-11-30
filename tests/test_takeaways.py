@@ -207,7 +207,7 @@ def test_app_tree_indents_children_under_their_parent() -> None:
 
 
 def eval_row(keyword: bool, rating: int | None) -> evaluation.Row:
-    return evaluation.Row("support-faq-01", "q", "a", keyword, rating, None if rating is None else str(rating))
+    return evaluation.Row("q", "a", keyword, rating, None if rating is None else str(rating))
 
 
 def test_eval_with_a_constant_judge_that_contradicts_the_keyword_check() -> None:

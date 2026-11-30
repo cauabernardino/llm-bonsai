@@ -148,8 +148,9 @@ class Suite(Table):
 @dataclass(frozen=True)
 class SuiteFile:
     name: str
-    path: Path
+    path: Path  # where errors point: the file, or the module that defines a built-in suite
     suite: Suite
+    langfuse_name: str  # the suite's prompt and dataset in Langfuse
 
 
 def folder(home: Path) -> Path:
@@ -170,7 +171,7 @@ def read(path: Path) -> SuiteFile:
         suite = Suite.model_validate(raw)
     except ValidationError as error:
         raise problem(path, error, Suite) from None
-    return SuiteFile(path.stem, path, suite)
+    return SuiteFile(path.stem, path, suite, f"eval-{path.stem}")
 
 
 def load(home: Path, name: str) -> SuiteFile:

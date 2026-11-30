@@ -7,10 +7,12 @@ from types import SimpleNamespace
 from typing import Any, cast, get_args
 
 import langfuse as lf
+import openai
 import pytest
 from langfuse.api import DatasetStatus, NotFoundError
 
 from llm_bonsai.config.lab_config import LabConfig
+from llm_bonsai.core.assistant import Variant
 from llm_bonsai.core.evals import scorers, suite
 from llm_bonsai.core.evals.run import (
     CaseResult,
@@ -20,6 +22,7 @@ from llm_bonsai.core.evals.run import (
     describe_changes,
     ensure_dataset,
     ensure_suite_prompt,
+    evaluators,
     item_id,
     judge_warnings,
     keyword,
@@ -28,6 +31,7 @@ from llm_bonsai.core.evals.run import (
     regex,
     summary,
 )
+from llm_bonsai.core.probes import evaluation
 from llm_bonsai.errors import LabError
 
 STARTER = suite.STARTER.replace("{suite}", "capitals")
@@ -233,10 +237,15 @@ def test_no_two_suites_share_an_item_id(tmp_path: Path) -> None:
 
 
 def test_the_previous_run_is_the_latest_started_not_the_latest_touched() -> None:
-    def experiment(id_: str, day: int) -> SimpleNamespace:
-        return SimpleNamespace(id=id_, start_time=datetime(2026, 11, day, tzinfo=UTC))
+    def experiment(id_: str, day: int, assistant: str | None = None) -> SimpleNamespace:
+        metadata = {"assistant": assistant} if assistant else None
+        return SimpleNamespace(id=id_, start_time=datetime(2026, 11, day, tzinfo=UTC), metadata=metadata)
 
-    listed = [experiment("old-but-rescored", 1), experiment("newest", 3), experiment("middle", 2)]
+    listed = [
+        experiment("old-but-rescored", 1, "strict"),
+        experiment("newest", 3),
+        experiment("middle", 2, "strict"),
+    ]
 
     def listing(found: list[SimpleNamespace]) -> Callable[..., SimpleNamespace]:
         def list_experiments(**kwargs: Any) -> SimpleNamespace:
@@ -248,6 +257,8 @@ def test_the_previous_run_is_the_latest_started_not_the_latest_touched() -> None
     sdk = cast(lf.Langfuse, SimpleNamespace(api=SimpleNamespace(experiments=experiments)))
     dataset = cast(Any, SimpleNamespace(id="ds", created_at=datetime(2026, 1, 1, tzinfo=UTC)))
     assert previous_experiment(sdk, dataset) == "newest"
+    assert previous_experiment(sdk, dataset, {"assistant": "strict"}) == "middle"
+    assert previous_experiment(sdk, dataset, {"assistant": "baseline"}) is None
     experiments.list = listing([])
     assert previous_experiment(sdk, dataset) is None
 
@@ -330,3 +341,17 @@ def test_changes_are_described_before_the_scores() -> None:
         "1 case restored: d",
         "2 cases archived: b, c",
     ]
+
+
+def test_probe_eval_is_a_built_in_suite_on_the_assistant() -> None:
+    built_in = evaluation.suite(Variant.strict)
+    assert built_in.langfuse_name == "support-faq" and built_in.suite.target.assistant == "strict"
+    assert item_id(built_in, built_in.suite.cases[0]) == "support-faq.refund-window"
+    client = cast(openai.OpenAI, None)
+    assert len(evaluators(built_in, client, judge_model="chat-small")) == 2
+    assert evaluators(built_in, client, judge_model=None) == [keyword]
+
+
+def test_the_default_lab_config_can_run_the_built_in_suite() -> None:
+    planned_run = plan(LabConfig(), evaluation.suite(Variant.baseline), "support-bot")
+    assert (planned_run.model, planned_run.judge_model) == ("chat-small", "chat-small")
