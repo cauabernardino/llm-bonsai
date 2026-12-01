@@ -49,8 +49,10 @@ def window(days: int | None, since: date | None, until: date | None, today: date
 
 
 def dollars(spend: float) -> str:
-    if abs(spend) < 5e-5:
+    if spend == 0:
         return "$0"
+    if abs(spend) < 5e-5:  # a provider's real prices: a short request costs a few hundred-thousandths
+        return "<$0.0001"
     return f"${spend:.2f}" if spend >= 1 else f"${spend:.4f}"
 
 
@@ -78,7 +80,10 @@ def print_table(rows: Sequence[Row], by: By, start: date, end: date) -> None:
         *numbers,
         *teams_column,
         title=f"UTC {start}" + ("" if start == end else f" to {end}"),
-        caption="in / out: prompt and completion tokens; spend in the model groups' made-up prices",
+        caption=(
+            "in / out: prompt and completion tokens; spend at the lab config's made-up prices for Ollama's model "
+            "groups, LiteLLM's real ones for a provider's"
+        ),
     )
 
     def add(row: Row, indent: str = "") -> None:

@@ -3,7 +3,7 @@ import pytest
 from llm_bonsai.commands.chat import Command, parse, split_typed, stats
 from llm_bonsai.config.lab_config import LabConfig
 from llm_bonsai.core.chat import Conversation, Reply, default_model
-from llm_bonsai.core.teams import key_holder, planned
+from llm_bonsai.core.teams import key_holder, planned, without_budget
 from llm_bonsai.errors import LabError
 
 
@@ -79,3 +79,24 @@ def test_the_default_model_is_the_first_chat_group_the_key_may_use() -> None:
     assert default_model(key_holder(teams, "search"), "search", CONFIG) == "large"
     with pytest.raises(LabError, match="search/alice's key may use no chat model group, only vectors"):
         default_model(key_holder(teams, "search/alice"), "search/alice", CONFIG)
+
+
+def test_a_key_that_may_use_a_providers_group_still_defaults_to_an_ollama_one() -> None:
+    config = LabConfig.model_validate(
+        {
+            "models": [
+                {"name": "cloud", "provider": "zai", "model": "glm-5.3-flash", "key": "ZAI_API_KEY", "kind": "chat"},
+                {"name": "small", "ollama": "qwen2.5:1.5b", "kind": "chat"},
+                {"name": "vectors", "ollama": "all-minilm", "kind": "embed"},
+            ],
+            "teams": [
+                {"alias": "both", "models": ["cloud", "small"]},
+                {"alias": "cloud-only", "models": ["cloud"], "max_budget": 1},
+            ],
+        }
+    )
+    teams = planned(config)
+    assert config.default_chat == "small"  # what the probes and the judge use
+    assert default_model(key_holder(teams, "both"), "both", config) == "small"
+    assert default_model(key_holder(teams, "cloud-only"), "cloud-only", config) == "cloud"
+    assert without_budget(config) == ["both"]

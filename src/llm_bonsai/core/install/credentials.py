@@ -1,5 +1,6 @@
 """Dev-only secrets: random values in the lab's credentials, mirrored into each component's Secrets."""
 
+import hashlib
 import json
 import secrets
 from collections.abc import Callable
@@ -13,6 +14,7 @@ from llm_bonsai.catalog import (
     OBSERVABILITY_NAMESPACE,
 )
 from llm_bonsai.clients.credentials import Credentials, secret
+from llm_bonsai.config.lab_config import LabConfig
 
 
 def password() -> str:
@@ -41,6 +43,7 @@ GENERATORS: dict[str, Callable[[], str]] = {
 
 
 UI_SECRET = "litellm-ui"  # noqa: S105 (a Secret's name, not a password)
+PROVIDERS_SECRET = "litellm-providers"  # noqa: S105 (written by `setup litellm`, from the lab config)
 
 # Generated values no database keeps, so `setup secrets` adds them to a lab whose databases already
 # started: a lab made before they existed gets them on its next run.
@@ -49,6 +52,17 @@ ADDABLE_LATER = frozenset({GATEWAY_UI_PASSWORD_ENV})
 # The Secrets holding passwords that Postgres and ClickHouse keep from their first start:
 # replacing them breaks the lab until its volumes are wiped.
 PERSISTED_SECRETS = (("litellm-db", GATEWAY_NAMESPACE), ("langfuse", OBSERVABILITY_NAMESPACE))
+
+
+def provider_keys(credentials: Credentials, config: LabConfig) -> dict[str, Any]:
+    """The keys of the providers the lab config's model groups use, for the gateway's environment."""
+    names = sorted({group.key for group in config.models if group.key})
+    return secret(PROVIDERS_SECRET, GATEWAY_NAMESPACE, {name: credentials.get(name) for name in names})
+
+
+def checksum(data: dict[str, str]) -> str:
+    """A short fingerprint of a Secret's data, which changes when any value does."""
+    return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()[:16]
 
 
 def kubernetes_secrets(credentials: Credentials) -> list[dict[str, Any]]:

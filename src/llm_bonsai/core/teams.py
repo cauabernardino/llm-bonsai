@@ -44,6 +44,22 @@ def planned(config: LabConfig) -> tuple[Team, ...]:
     return (*probe_teams(config.default_chat, config.default_embed), *configured)
 
 
+def without_budget(config: LabConfig) -> list[str]:
+    """The lab config's teams that may use a provider's model group with no max_budget: their team key's
+    spend has no cap, whatever their members' budgets."""
+    paid = {group.name for group in config.models if not group.local}
+    return [team.alias for team in config.teams if team.max_budget is None and paid & set(team.models)]
+
+
+def warn_without_budget(config: LabConfig) -> None:
+    unbudgeted = without_budget(config)
+    if unbudgeted:
+        report.note(
+            f"{', '.join(unbudgeted)} may use a provider's model group with no max_budget: nothing caps what its "
+            "team key spends of your money. Give each team that reaches one a max_budget."
+        )
+
+
 def ensure_teams(
     admin: GatewayAdmin,
     credentials: Credentials,

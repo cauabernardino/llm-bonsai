@@ -17,8 +17,9 @@ The lab was built in phases. Each one adds a piece of a real GenAI platform. Thi
 | [9](#phase-9-your-own-eval-suites) | Eval suites: your own cases, prompts and scorers | ✅ |
 | [10](#phase-10-reaching-the-lab-from-other-machines) | Network exposure: an ingress with TLS and logins, and managing the lab from another machine | ✅ |
 | [11](#phase-11-closing-what-doesnt-need-to-be-open) | Network policies, the LiteLLM UI's own login, a hidden API map, images by digest | ✅ |
-| 12 | vLLM on CPU (optional) | planned |
-| 13 | Argo CD (optional) | planned |
+| [12](#phase-12-your-own-providers-models) | Your own provider's models, with real prices | ✅ |
+| 13 | vLLM on CPU (optional) | planned |
+| 14 | Argo CD (optional) | planned |
 | — | Linux | run end to end on Debian 13 (amd64, 16 GB) as a lab host with network exposure; WSL2 not yet |
 
 [At scale](at-scale.md) says what each piece would change on a bigger platform.
@@ -466,3 +467,55 @@ POST /login admin / LITELLM_MASTER_KEY    401
 - **A policy follows labels, not Services.** A selector on `app.kubernetes.io/name: litellm` alone would also admit the migrations Job. The policies use the same `component=proxy` pair as the rest of the CLI.
 - **Port-forwards and the kubelet's probes don't cross a policy.** Both enter the pod from the node, so `ui`, the probes and the health checks work unchanged.
 - **Without a priority, Traefik's order is a tie.** It ranks routers by the length of their rule, and ``Path(`/routes`)`` is exactly as long as ``PathPrefix(`/`)``.
+
+## Phase 12: Your own provider's models
+
+Until now every price in the lab was made up. A model group can now send its requests to a provider, with your key, and the budgets, `usage` and Langfuse show what it really charged ([configuring it](configuration.md#a-providers-models-with-your-key), [why](adr/0004-your-own-provider.md)). Here it's z.ai's GLM-5.3-Flash, for a team `lab` with one member:
+
+```toml
+[[models]]
+name = "chat-glm"
+provider = "zai"
+model = "glm-5.3-flash"
+key = "ZAI_API_KEY"
+kind = "chat"
+
+[[teams]]
+alias = "lab"
+models = ["chat-glm"]
+max_budget = 5.00
+members = [{ name = "cbernardino" }]
+```
+
+`credentials set ZAI_API_KEY` asked for the key without echoing it. `apply` then reran only the gateway and the teams:
+
+```
+Steps to rerun on the lab host 192-168-1-105.sslip.io:
+  • litellm (the model groups)
+  • teams (the teams and members, their models and limits)
+ ⋮
+lab: team 6142d135-…, new key saved as LITELLM_KEY_LAB (models chat-glm; $0.5 budget for the whole team)
+  lab/cbernardino: member, new key saved as LITELLM_KEY_LAB_CBERNARDINO (models chat-glm; the team's limits)
+```
+
+One request with the member's key, through the ingress:
+
+```
+model: chat-glm → 'Blue.'
+usage: 19 prompt tokens, 75 completion tokens (72 of them reasoning)
+x-litellm-model-api-base: https://api.z.ai/api/paas/v4
+x-litellm-response-cost: 4.035e-05
+```
+
+That is z.ai's list price, from LiteLLM's own table: 19 × $0.15 + 75 × $0.50 per million tokens = $0.00004035. The same figure turned up in three places:
+
+- the gateway's spend for `lab`: `4.035e-05` of its budget;
+- Langfuse's generation: `totalCost: 4.035e-05`, tagged with the team and the key;
+- `usage`: `<$0.0001` for `lab/cbernardino`.
+
+The same key asking for `chat-small` got 403: a team reaches only its own model groups. `probe smoke` still ran on `chat-small`.
+
+- **The defaults never cost money.** They are the first Ollama group of each kind, wherever a provider's group sits in the list, and the lab config is refused without them. The probes, the probe teams and the eval judge use them, so nothing runs up a bill unless someone names the provider's group.
+- **The key never leaves the gateway.** The generated model list says `api_key: os.environ/ZAI_API_KEY`, and `setup litellm` puts the value in a Secret the gateway reads its environment from. A process reads its environment only when it starts, so a checksum of the keys goes on the gateway's pod: Helm rolls the pod when a key changed, and leaves it alone otherwise.
+- **A reasoning model spends most of its tokens thinking.** 72 of the 75 tokens billed for "Blue." were reasoning the answer never shows. A `max_tokens` sized for the visible answer can cut such a model off before it says anything.
+- **The cheapest requests round to nothing.** `usage` showed `$0` for a request that cost four thousandths of a cent, so it now prints `<$0.0001`.

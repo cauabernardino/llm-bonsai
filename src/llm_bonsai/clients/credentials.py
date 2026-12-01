@@ -68,7 +68,13 @@ class Credentials:
         if value is None:
             if not name.isupper():
                 raise LabError(f"{name} isn't a credential's name; `llm-bonsai credentials show` lists them")
-            step = WRITTEN_BY.get(name) or ("setup teams" if name.startswith("LITELLM_KEY_") else "setup secrets")
+            step = WRITTEN_BY.get(name) or (
+                "setup teams"
+                if name.startswith("LITELLM_KEY_")
+                else f"credentials set {name}"
+                if name.endswith("_API_KEY")  # a provider's key, which only you can give
+                else "setup secrets"
+            )
             raise LabError(f"{name} missing from the lab's credentials ({WHERE}); run `llm-bonsai {step}`")
         return value
 

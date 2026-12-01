@@ -177,7 +177,7 @@ def test_model_groups_add_up_over_days() -> None:
 
 
 def test_spend_is_shown_to_the_cent_or_to_the_hundredth_of_a_cent() -> None:
-    assert [dollars(spend) for spend in (0, 1.4228, 0.0127)] == ["$0", "$1.42", "$0.0127"]
+    assert [dollars(spend) for spend in (0, 1.4228, 0.0127, 4.035e-05)] == ["$0", "$1.42", "$0.0127", "<$0.0001"]
 
 
 def test_json_rows_round_away_float_noise() -> None:

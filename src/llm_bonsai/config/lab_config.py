@@ -47,13 +47,18 @@ class Ports(Table):
 # or hf.co/user/repo:Q4_K_M.
 GROUP_NAME = re.compile(r"[a-z0-9]([a-z0-9.-]{0,61}[a-z0-9])?")
 OLLAMA_TAG = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]*(:[A-Za-z0-9._-]+)?")
+# A provider group: LiteLLM's name for the provider (openai, anthropic, zai, …), the provider's own model name,
+# and the credential holding its key, which names it as a key so it can't take a name the lab uses.
+PROVIDER = re.compile(r"[a-z][a-z0-9_]*")
+PROVIDER_MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@-]*")
+PROVIDER_KEY = re.compile(r"[A-Z][A-Z0-9_]*_API_KEY")
 # A Kubernetes memory quantity in binary units, the ones the lab's limits use.
 MEMORY = re.compile(r"[1-9][0-9]*(Ki|Mi|Gi)")
 
 
-def without_library(tag: str) -> str:
+def without_library(tag: str | None) -> str | None:
     # `ollama list` drops the default namespace, so a declared library/x would never match its download.
-    if tag.startswith("library/"):
+    if tag is not None and tag.startswith("library/"):
         raise ValueError(f"should leave out the default namespace: {tag.removeprefix('library/')!r}")
     return tag
 
@@ -77,11 +82,33 @@ class ModelGroup(Table):
         matching(GROUP_NAME, "up to 63 lowercase letters, digits, dots and inner hyphens"),
         AfterValidator(group_name),
     ]
-    ollama: Annotated[
-        str, matching(OLLAMA_TAG, "an Ollama model tag such as qwen2.5:1.5b"), AfterValidator(without_library)
-    ]
     kind: Literal["chat", "embed"]
+    # Served by the lab's Ollama...
+    ollama: Annotated[
+        str | None, matching(OLLAMA_TAG, "an Ollama model tag such as qwen2.5:1.5b"), AfterValidator(without_library)
+    ] = None
     price: Price | None = None
+    # ...or by a provider, over the internet, with your key.
+    provider: Annotated[str | None, matching(PROVIDER, "LiteLLM's name for a provider, such as openai")] = None
+    model: Annotated[str | None, matching(PROVIDER_MODEL, "the provider's name for a model")] = None
+    key: Annotated[str | None, matching(PROVIDER_KEY, "a credential's name ending in _API_KEY")] = None
+
+    @property
+    def local(self) -> bool:
+        """Served by the lab's Ollama, at no cost; otherwise by a provider, which charges for it."""
+        return self.ollama is not None
+
+    @model_validator(mode="after")
+    def one_server(self) -> Self:
+        by_provider = (self.provider, self.model, self.key)
+        if self.ollama is not None:
+            if any(by_provider):
+                raise ValueError("takes either ollama, or provider, model and key, not both")
+        elif not all(by_provider):
+            raise ValueError("needs ollama, or provider, model and key")
+        elif self.price is not None:
+            raise ValueError("price: only for Ollama groups; LiteLLM prices a provider's models itself")
+        return self
 
 
 UNITS = {"Ki": 2**10, "Mi": 2**20, "Gi": 2**30}
@@ -176,9 +203,12 @@ class Settings(Table):
         repeated = sorted({name for name in names if names.count(name) > 1})
         if repeated:
             raise ValueError(f"models: each name must be unique, but {', '.join(repeated)} repeats")
-        kinds = {group.kind for group in self.models}
-        if kinds != {"chat", "embed"}:
-            raise ValueError('models: needs at least one kind = "chat" and one kind = "embed" model group')
+        served_locally = {group.kind for group in self.models if group.local}
+        if served_locally != {"chat", "embed"}:
+            raise ValueError(
+                'models: needs at least one kind = "chat" and one kind = "embed" model group served by Ollama, '
+                "the defaults the probes use"
+            )
         return self
 
     @model_validator(mode="after")
@@ -207,7 +237,9 @@ class Settings(Table):
         return self
 
     def first(self, kind: Literal["chat", "embed"]) -> ModelGroup:
-        return next(group for group in self.models if group.kind == kind)
+        """The default group of a kind: the first one Ollama serves. A provider's group costs real money,
+        so it's used only where it's named: a suite's target, `probe load --model`, a team's models."""
+        return next(group for group in self.models if group.kind == kind and group.local)
 
     @property
     def default_chat(self) -> str:
@@ -218,6 +250,11 @@ class Settings(Table):
     def chat_groups(self) -> list[str]:
         """The chat model groups, in the file's order."""
         return [group.name for group in self.models if group.kind == "chat"]
+
+    @property
+    def local_chat_groups(self) -> list[str]:
+        """The chat model groups Ollama serves, in the file's order: the ones that cost nothing."""
+        return [group.name for group in self.models if group.kind == "chat" and group.local]
 
     @property
     def default_embed(self) -> str:
@@ -348,6 +385,8 @@ def settings(config: LabConfig) -> list[tuple[str, str, bool]]:
 
 
 def describe(group: ModelGroup) -> str:
+    if not group.local:
+        return f"{group.name}: {group.kind}, {group.provider} {group.model}, key {group.key}, priced by LiteLLM"
     price = f", ${group.price.input:g}/${group.price.output:g} per token in/out" if group.price else ""
     return f"{group.name}: {group.kind}, Ollama {group.ollama}{price}"
 
@@ -388,10 +427,10 @@ langfuse = 3000
 gateway = 4000
 prometheus = 9090
 
-# The model groups the gateway offers, all served by Ollama. The list replaces the defaults below as a
-# whole, and needs at least one "chat" and one "embed" group: the first of each is the default that
-# probes, `chat` and the eval judge use. The probes also get chat-broken, which falls back to the
-# default chat group. After a change: `setup ollama`, `setup litellm`, then `setup teams`.
+# The model groups the gateway offers. The list replaces the defaults below as a whole, and needs at least
+# one "chat" and one "embed" group served by Ollama: the first of each is the default that probes, `chat`
+# and the eval judge use. The probes also get chat-broken, which falls back to the default chat group.
+# After a change: `setup ollama`, `setup litellm`, then `setup teams`.
 [[models]]
 name = "chat-small"
 ollama = "qwen2.5:1.5b"           # any tag from https://ollama.com/library
@@ -403,6 +442,18 @@ price = {{ input = 0.0001, output = 0.0002 }}
 name = "embed"
 ollama = "nomic-embed-text"
 kind = "embed"
+
+# A provider's model, with your own key, costs real money: the probes never use it by default, only where
+# it's named (a team's models, a suite's target, `probe load --model`). LiteLLM prices it from its own list.
+# Save the key with `llm-bonsai credentials set ZAI_API_KEY`, and give every team that may use it a
+# max_budget. For example:
+#
+# [[models]]
+# name = "chat-cloud"
+# provider = "zai"                  # LiteLLM's name for it: openai, anthropic, gemini, mistral, zai, …
+# model = "glm-5.3-flash"           # the provider's name for the model
+# key = "ZAI_API_KEY"               # the credential holding its key
+# kind = "chat"
 
 [ollama]
 # Enough for every model the lab keeps loaded, plus a KV cache per parallel request. Raise it with a
@@ -419,7 +470,7 @@ memory_limit = "2560Mi"
 # alias = "search"
 # models = ["chat-small", "embed"]  # declared model groups
 # rpm_limit = 60                    # requests per minute, for the whole team
-# max_budget = 10.0                 # made-up dollars, priced by the model groups
+# max_budget = 10.0                 # dollars, at the model groups' prices (made up for Ollama's)
 #
 # [[teams.members]]
 # name = "alice"

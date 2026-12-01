@@ -4,7 +4,7 @@
 
 > A real GenAI platform, deliberately kept tiny. Same structure, carefully pruned to fit small machines.
 
-llm-bonsai runs the core of a GenAI platform on your laptop, in a local Kubernetes cluster, with **no paid API keys**. Every piece is the real thing (official images and charts, real config), shrunk to one replica, small models and tight limits. One CLI, `llm-bonsai`, builds the lab and pokes at it, explaining what each run showed. It's a home lab for learning, not a production setup.
+llm-bonsai runs the core of a GenAI platform on your laptop, in a local Kubernetes cluster, with **no paid API keys** needed: add your own provider's, if you like, for real costs. Every piece is the real thing (official images and charts, real config), shrunk to one replica, small models and tight limits. One CLI, `llm-bonsai`, builds the lab and pokes at it, explaining what each run showed. It's a home lab for learning, not a production setup.
 
 | Component | Plays the role of | Namespace |
 |---|---|---|
@@ -157,7 +157,7 @@ The lab works at small scale. A platform for many teams and real traffic keeps t
 
 ## Security
 
-All credentials are random, dev-only values, kept in one Secret in the lab's cluster, and no real provider keys are ever needed. By default nothing listens beyond this machine: the web pages are reached only through `kubectl port-forward` on loopback. With [network exposure](docs/install.md#a-lab-host-and-a-workstation), which you turn on, other machines on your network reach the pages over HTTPS through an ingress, each page behind a login of its own (the LiteLLM UI's isn't the master key), and the Kubernetes API with a certificate per workstation. [Hardening](docs/hardening.md) narrows that to your LAN and your workstations. Inside the cluster, network policies keep each namespace to itself: the gateway's Valkey has no password, and only the gateway's namespace reaches it.
+All credentials are random, dev-only values, kept in one Secret in the lab's cluster. No real provider key is ever needed; one you add for a [provider's model group](docs/configuration.md#a-providers-models-with-your-key) stays in the gateway, and clients only hold the gateway's keys. By default nothing listens beyond this machine: the web pages are reached only through `kubectl port-forward` on loopback. With [network exposure](docs/install.md#a-lab-host-and-a-workstation), which you turn on, other machines on your network reach the pages over HTTPS through an ingress, each page behind a login of its own (the LiteLLM UI's isn't the master key), and the Kubernetes API with a certificate per workstation. [Hardening](docs/hardening.md) narrows that to your LAN and your workstations. Inside the cluster, network policies keep each namespace to itself: the gateway's Valkey has no password, and only the gateway's namespace reaches it.
 
 ## License
 
