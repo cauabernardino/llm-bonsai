@@ -43,8 +43,8 @@ Nothing has to keep running in the foreground. We rejected three alternatives:
 
 - the published API port, which needs the client certificate;
 - the three pages, over TLS, each behind its own login;
-- the gateway's public endpoints (health checks and its OpenAPI docs), as on any LiteLLM deployment.
+- the gateway's public endpoints, as on any LiteLLM deployment: its health checks, and at first its OpenAPI schema and route list, which the ingress now answers with 404.
 
 The cluster's other services (the databases, Valkey, Ollama) stay unreachable from outside, as before.
 
-**Docker publishes around the host firewall on Linux.** Its own iptables rules come before ufw's and firewalld's, so the two published ports are open to whatever network the lab host is on, firewall or not. Run network exposure only on a network you trust.
+**Docker publishes around the host firewall on Linux.** Its own iptables rules come before ufw's and firewalld's, so the two published ports are open to whatever network the lab host is on, firewall or not. Run network exposure only on a network you trust. [Hardening](../hardening.md) later added rules in Docker's `DOCKER-USER` chain, which it does honour.

@@ -110,6 +110,8 @@ class FakeCluster:
             return json.dumps(host_config.facts_configmap(HostSettings()))
         if "configmap" in cmd or "ingress" in cmd:
             return ""
+        if "secret" in cmd:  # the gateway's step checks its UI login's Secret exists
+            return "secret/litellm-ui\n"
         if "pods" in cmd:
             return "pod/litellm-0\n" if self.gateway_running else ""
         if "get" in cmd:

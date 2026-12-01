@@ -46,12 +46,12 @@ The lab host publishes two ports to your network: HTTPS for every page, through 
 | Page | URL | Log in with |
 |---|---|---|
 | Langfuse | `https://langfuse.<domain>:8443` | `LANGFUSE_INIT_USER_EMAIL` / `LANGFUSE_INIT_USER_PASSWORD` |
-| LiteLLM | `https://gateway.<domain>:8443/ui` | `admin` / `LITELLM_MASTER_KEY` |
+| LiteLLM | `https://gateway.<domain>:8443/ui` | `admin` / `LITELLM_UI_PASSWORD` |
 | The gateway's API | `https://gateway.<domain>:8443/v1` | a team or member key |
 | Prometheus | `https://prometheus.<domain>:8443` | `admin` / `PROMETHEUS_PASSWORD` (basic auth at the ingress) |
 | The Kubernetes API | `https://<domain>:16443` | the workstation's own client certificate, from `join` |
 
-Use it only on a network you trust: on Linux, Docker opens the ports around ufw and firewalld.
+Use it only on a network you trust: on Linux, Docker opens the ports around ufw and firewalld. [Hardening](hardening.md) narrows who reaches each one.
 
 ### 1. Prepare a Linux lab host
 
@@ -72,6 +72,7 @@ Skip this on a Mac with Docker Desktop. The steps below were run on Debian 13, o
 
   A short press of the power button then does nothing, and a long one powers off cleanly.
 - **Install [Docker Engine](https://docs.docker.com/engine/install/debian/)** from Docker's repository, then let your user run it: `sudo usermod -aG docker $USER`, and log in again. The docker group is root-equivalent, like on any Docker host. To keep Docker's data on a second disk, set `{ "data-root": "/srv/docker" }` in `/etc/docker/daemon.json` before the first start; preflight measures free disk there.
+- **Harden it** once the lab runs: SSH with a key only, security updates, a firewall that sees Docker's ports, and disk encryption ([Hardening](hardening.md)). Encryption is chosen in the installer.
 - **Install the tools:** [kubectl](https://kubernetes.io/docs/tasks/tools/install-kubectl-linux/) from the Kubernetes repository, and the [helm](https://helm.sh/docs/intro/install/) and [minikube](https://minikube.sigs.k8s.io/docs/start/) release binaries, checked against their published sha256. Then [uv](https://docs.astral.sh/uv/getting-started/installation/), and the CLI: `uv tool install git+https://github.com/cauabernardino/llm-bonsai`.
 
 ### 2. Pick a domain

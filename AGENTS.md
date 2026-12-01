@@ -58,6 +58,8 @@ The lab's credentials are its identity: their passwords are baked into the lab's
 ## Gotchas the code can't tell you
 
 - **Chart value keys drift between versions.** Read them from the pinned chart (`helm show values <chart> --version <pinned>`) or its templates. A guessed key is silently ignored.
+- **A connection between namespaces needs a NetworkPolicy.** kindnet enforces them (`setup cluster` asks minikube for it with `--cni=kindnet`; a plugin that doesn't would silently ignore them), and `infra/network-policies.yaml` lets each lab namespace take connections only from itself plus the paths it lists. A new caller of the gateway, Ollama or Langfuse from another namespace times out until it's listed there. Port-forwards and the kubelet's probes aren't affected.
+- **The plain manifests pin images by digest** (`image:tag@sha256:…`, the multi-arch index's). Bump both together: `docker buildx imagetools inspect image:tag`.
 - **After redeploying the gateway,** call `gateway.after_redeploy()` before the next request. A port-forward pins one pod and can land on a Terminating one that never answers.
 - **Select gateway pods with `GATEWAY_POD_LABELS`.** It adds `component=proxy`; `app.kubernetes.io/name=litellm` alone also matches the migrations Job.
 - **Langfuse v4 reads are eventually consistent and narrow.** Poll with `langfuse.wait_for_generations` or `wait_for_trace`. `/api/public/traces` is disabled, and the observations `tags` filter is silently ignored, which is why each run tags its requests with a unique user id (`langfuse.run_id`).

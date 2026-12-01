@@ -16,8 +16,9 @@ The lab was built in phases. Each one adds a piece of a real GenAI platform. Thi
 | [8](#phase-8-reading-the-lab-status-and-usage) | `status` for the pods, `usage` for requests and spend | ✅ |
 | [9](#phase-9-your-own-eval-suites) | Eval suites: your own cases, prompts and scorers | ✅ |
 | [10](#phase-10-reaching-the-lab-from-other-machines) | Network exposure: an ingress with TLS and logins, and managing the lab from another machine | ✅ |
-| 11 | vLLM on CPU (optional) | planned |
-| 12 | Argo CD (optional) | planned |
+| [11](#phase-11-closing-what-doesnt-need-to-be-open) | Network policies, the LiteLLM UI's own login, a hidden API map, images by digest | ✅ |
+| 12 | vLLM on CPU (optional) | planned |
+| 13 | Argo CD (optional) | planned |
 | — | Linux | run end to end on Debian 13 (amd64, 16 GB) as a lab host with network exposure; WSL2 not yet |
 
 [At scale](at-scale.md) says what each piece would change on a bigger platform.
@@ -421,3 +422,47 @@ all smoke checks passed
 - **The lab's CA may only sign names under the domain.** Clients trust it by hand, and whoever holds the exported kubeconfig can read its key, so X.509 name constraints keep it from vouching for any other site. cert-manager doesn't re-issue a CA when only its constraints change, and a new CA wouldn't re-sign the pages' certificate either, so after a domain change `setup ingress` issues both again from scratch.
 - **The API server's certificate doesn't name the domain, and needn't.** The exported kubeconfig sets `tls-server-name` to a name minikube already put in it, so changing the domain later needs a new export, not a new cluster.
 
+## Phase 11: Closing what doesn't need to be open
+
+Phase 10 put the lab on the network. This phase takes away what nobody needs to reach, inside the cluster and at the ingress. The lab host's own firewall, updates and disk are in [Hardening](hardening.md).
+
+**Network policies.** kindnet, minikube's network plugin, enforces NetworkPolicies through its `kube-network-policies` controller. minikube picks it by default for this lab, and `setup cluster` now asks for it by name (`--cni=kindnet`), since another plugin would ignore the policies without a word. In a throwaway namespace, a pod's Valkey answered another pod before a deny-all policy, and not after:
+
+```
+before: PONG
+after: BLOCKED
+```
+
+`setup namespaces` now applies [`network-policies.yaml`](../src/llm_bonsai/infra/network-policies.yaml). Each lab namespace takes connections only from itself, plus the paths the lab uses between namespaces: Traefik to the pages, the gateway to Ollama and to Langfuse's web pod, Prometheus to the gateway, and the ClickHouse operator to its servers. From a pod in `default`:
+
+```
+valkey from default: BLOCKED
+ollama from default: BLOCKED
+gateway from default: BLOCKED
+```
+
+`probe smoke` still passes, traces included, and Prometheus's scrape of the gateway stays `up`.
+
+**The LiteLLM UI's own login.** Without `UI_PASSWORD`, the UI's admin password is the master key, which then gets typed into browsers and kept by password managers. `setup secrets` now generates `LITELLM_UI_PASSWORD`, and the gateway reads it with `UI_USERNAME=admin`. Through the ingress:
+
+```
+POST /login admin / LITELLM_UI_PASSWORD   303 → /ui?login=success
+POST /login admin / LITELLM_MASTER_KEY    401
+```
+
+**The gateway's map, hidden.** LiteLLM answers `/routes` (79 kB, every route) and `/openapi.json` (2.2 MB) without a key. Clients don't need either, so with network exposure the ingress answers 404 for both. The Swagger and ReDoc pages (`/`, `/redoc`) still load, but have no schema to show. Traefik has no middleware that refuses everything, so a second Ingress sends those exact paths through an IP allow list that admits no client, and a priority above the page's own `/`. The health checks stay public:
+
+```
+/routes                404
+/openapi.json          404
+/routes/               404   (after the gateway's redirect to /routes)
+/%72outes              404
+/health/liveliness     200
+/v1/models             401   (no key, as before)
+```
+
+**Images by digest.** The plain manifests (Postgres, Valkey, Prometheus) and `probe replicas`' curl client name their image by tag and digest, so a tag pushed again can't change what runs. The digests are the multi-arch indexes', the same ones the cluster had already pulled by tag.
+
+- **A policy follows labels, not Services.** A selector on `app.kubernetes.io/name: litellm` alone would also admit the migrations Job. The policies use the same `component=proxy` pair as the rest of the CLI.
+- **Port-forwards and the kubelet's probes don't cross a policy.** Both enter the pod from the node, so `ui`, the probes and the health checks work unchanged.
+- **Without a priority, Traefik's order is a tie.** It ranks routers by the length of their rule, and ``Path(`/routes`)`` is exactly as long as ``PathPrefix(`/`)``.

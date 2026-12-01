@@ -82,7 +82,7 @@ def cluster(ctx: typer.Context) -> None:
 
 @app.command("namespaces")
 def namespaces(ctx: typer.Context) -> None:
-    """Create the gateway, models and observability namespaces."""
+    """Create the gateway, models and observability namespaces, and the network policies between them."""
     installer_of(ctx).install_namespaces()
 
 

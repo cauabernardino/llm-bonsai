@@ -83,7 +83,13 @@ def test_every_infra_file_ships_inside_the_package() -> None:
         infra.LANGFUSE,
         ingress.TRAEFIK,
     ]
-    manifests = ["namespaces.yaml", "postgres/postgres.yaml", "valkey/valkey.yaml", "prometheus/prometheus.yaml"]
+    manifests = [
+        "namespaces.yaml",
+        "network-policies.yaml",
+        "postgres/postgres.yaml",
+        "valkey/valkey.yaml",
+        "prometheus/prometheus.yaml",
+    ]
     for relative in [*(chart.values for chart in charts if chart.values), *manifests]:
         assert infra_file(relative).is_relative_to(INFRA)
 
@@ -144,6 +150,21 @@ def test_namespaces_yaml_creates_exactly_the_lab_namespaces_with_its_label() -> 
     names = [re.search(r"^  name: (\S+)$", document, re.MULTILINE) for document in documents]
     assert [match.group(1) for match in names if match] == list(LAB_NAMESPACES)
     assert all("app.kubernetes.io/part-of: llm-bonsai" in document for document in documents)
+
+
+def test_a_policy_covers_every_pod_in_each_lab_namespace_and_none_admits_everyone() -> None:
+    text = infra_file("network-policies.yaml").read_text()
+    covering_every_pod = {
+        match.group(1)
+        for document in text.split("\n---\n")
+        if "\n  podSelector: {}\n  policyTypes: [Ingress]\n" in document
+        for match in [re.search(r"^  namespace: (\S+)$", document, re.MULTILINE)]
+        if match
+    }
+    assert covering_every_pod == set(LAB_NAMESPACES)
+    # An empty peer (`- {}`) or an ingress rule without `from` would admit any source.
+    assert not re.search(r"^\s+- \{\}$", text, re.MULTILINE)
+    assert text.count("  ingress:\n    - from:") == text.count("  ingress:\n")
 
 
 def test_manifests_only_use_the_lab_namespaces() -> None:
@@ -275,6 +296,25 @@ def test_a_missing_secret_is_created_rather_than_patched(monkeypatch: pytest.Mon
     assert "apply" in applied_cmd and "patch" not in applied_cmd
     item = json.loads(applied or "")["items"][0]
     assert item["metadata"] == {"name": "creds", "namespace": "kube-system"} and item["data"] == {"B": "Mg=="}
+
+
+def test_secrets_adds_the_ui_password_to_a_lab_made_before_it(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    lab_credentials = held()
+    lab_credentials.fill_missing({name: make for name, make in GENERATORS.items() if name != "LITELLM_UI_PASSWORD"})
+    cluster = FakeCluster("litellm-db", "langfuse")
+    installer(monkeypatch, cluster, tmp_path, lab_credentials).install_secrets()
+    assert lab_credentials.missing(GENERATORS) == [] and cluster.applied
+
+
+def test_the_gateway_step_asks_for_setup_secrets_on_a_lab_without_the_ui_login(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    cluster = FakeCluster()  # credentials imported, say, but no Secret applied from them
+    with pytest.raises(
+        LabError, match=r"gateway/litellm-ui, the LiteLLM UI's login, is missing; run `llm-bonsai setup secrets`"
+    ):
+        installer(monkeypatch, cluster, tmp_path, held(LITELLM_UI_PASSWORD="pw")).install_litellm(LabConfig())
+    assert not cluster.applied
 
 
 def test_secrets_force_writes_new_values_anyway(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -419,6 +459,7 @@ def test_the_cluster_is_sized_and_published_as_host_toml_says() -> None:
     )
     args = infra.cluster_args("lab", host)
     assert "--cpus=8" in args and "--memory=12g" in args and "--disk-size=40g" in args
+    assert "--cni=kindnet" in args  # what enforces infra/network-policies.yaml
     published = [arg for arg in args if arg.startswith("--ports")]
     assert published == [f"--ports=9443:{ingress.NODE_PORT}", f"--ports=17443:{infra.APISERVER_PORT}"]
 
@@ -435,6 +476,7 @@ def test_every_page_gets_an_ingress_on_its_host_and_only_prometheus_gets_basic_a
     assert {name: o["spec"]["rules"][0]["host"] for name, o in ingresses.items()} == {
         "langfuse": "langfuse.bonsai.lan",
         "gateway": "gateway.bonsai.lan",
+        "gateway-not-found": "gateway.bonsai.lan",
         "prometheus": "prometheus.bonsai.lan",
     }
     assert ingresses["gateway"]["metadata"]["namespace"] == "gateway"
@@ -445,12 +487,26 @@ def test_every_page_gets_an_ingress_on_its_host_and_only_prometheus_gets_basic_a
     assert middlewares == {
         "langfuse": None,
         "gateway": None,
+        "gateway-not-found": "gateway-not-found@kubernetescrd",
         "prometheus": "observability-prometheus-basic-auth@kubernetescrd",
     }
     # Everything it makes in the lab's namespaces carries the labels teardown deletes it by.
     assert all(o["metadata"]["labels"] == ingress.LABELS for o in objects)
     (auth,) = (o for o in objects if o["kind"] == "Secret")
     assert auth["type"] == "kubernetes.io/basic-auth"
+
+
+def test_the_ingress_hides_the_gateways_api_map_ahead_of_its_catch_all() -> None:
+    objects = ingress.ingress_objects(NETWORK, "pw")
+    hidden = next(o for o in objects if o["metadata"]["name"] == "gateway-not-found" and o["kind"] == "Ingress")
+    paths = hidden["spec"]["rules"][0]["http"]["paths"]
+    assert [(p["path"], p["pathType"]) for p in paths] == [("/routes", "Exact"), ("/openapi.json", "Exact")]
+    assert int(hidden["metadata"]["annotations"]["traefik.ingress.kubernetes.io/router.priority"]) > len(
+        "Host(`gateway.bonsai.lan`) && PathPrefix(`/`)"
+    )
+    (refusal,) = (o for o in objects if o["kind"] == "Middleware" and o["metadata"]["name"] == "not-found")
+    assert refusal["metadata"]["namespace"] == "gateway"
+    assert refusal["spec"]["ipAllowList"]["rejectStatusCode"] == 404
 
 
 def test_the_lab_certificate_names_every_page_host_and_its_ca_only_the_domain() -> None:

@@ -5,7 +5,7 @@ The lab is a complete platform that works at small scale: the real software, cut
 | Piece | In the lab | At scale | Seen in |
 |---|---|---|---|
 | Gateway | one LiteLLM pod, everything in one process | several replicas behind a load balancer, autoscaled, drained before they stop | `probe chaos`, `probe replicas` |
-| Shared state | Valkey without auth, one pod | managed Redis, highly available, with auth and TLS, shared by every replica | `probe replicas` |
+| Shared state | Valkey without auth, one pod, reached only from its namespace | managed Redis, highly available, with auth and TLS, shared by every replica | `probe replicas` |
 | System of record | one Postgres pod, no backups | managed Postgres with backups, behind a connection pooler | — |
 | Model serving | Ollama on CPU, two requests at a time | vLLM on GPU node pools, scaled on queue depth | `probe load` |
 | Tracing and evals | Langfuse with one ClickHouse and one Keeper | a replicated ClickHouse cluster (or Langfuse Cloud), object storage, evals in CI | `probe eval`, `eval run` |
@@ -60,10 +60,13 @@ By default, every page in the lab is reached through `kubectl port-forward` on l
 - basic auth in front of Prometheus, which has no login of its own;
 - administration through the Kubernetes API with a client certificate.
 
-At scale, three things change:
+Inside the cluster, network policies let each namespace take connections only from itself, plus the few paths between namespaces the lab uses: the ingress to the pages, the gateway to Ollama and to Langfuse, Prometheus to the gateway. That is what keeps the rest of the cluster away from Valkey, which has no password. Connections out stay open.
+
+At scale, four things change:
 
 - **The certificate** comes from a public CA, or from a company CA every laptop already trusts. The lab's own CA has to be trusted by hand.
 - **Single sign-on** sits in front of every page, backed by the company's identity provider. In the lab, each page has its own login.
+- **Network policies cover connections out too,** so a compromised pod can't reach the internet or the cloud's metadata endpoint, and each team owns the policies for its own namespace. Services authenticate each other with mutual TLS from a service mesh, rather than trusting whoever can connect.
 - **People get their own access to the cluster,** through OIDC and RBAC, from the company's identity provider. The lab issues each workstation a certificate of its own, which is as far as a lab without an identity provider goes.
 
 Widening the port-forwards to `0.0.0.0` would have been one flag, and it would have put unauthenticated admin pages on the network. [ADR 0001](adr/0001-local-first-network-later.md) records why the lab didn't.

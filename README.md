@@ -112,12 +112,12 @@ Every command takes `--help`, and `llm-bonsai -v <command>` echoes each `kubectl
 
 ## Where to look
 
-`llm-bonsai ui` opens the web pages until Ctrl-C, on these default URLs (`llm-bonsai config show` has yours). With [network exposure](docs/install.md#a-lab-host-and-a-workstation), an ingress serves them over HTTPS to other machines instead, and `ui` lists where. The passwords are in the lab's [credentials](docs/configuration.md#credentials): `llm-bonsai credentials show LITELLM_MASTER_KEY` prints one.
+`llm-bonsai ui` opens the web pages until Ctrl-C, on these default URLs (`llm-bonsai config show` has yours). With [network exposure](docs/install.md#a-lab-host-and-a-workstation), an ingress serves them over HTTPS to other machines instead, and `ui` lists where. The passwords are in the lab's [credentials](docs/configuration.md#credentials): `llm-bonsai credentials show LITELLM_UI_PASSWORD` prints one.
 
 | Page | URL | Log in with |
 |---|---|---|
 | Langfuse | http://localhost:3000 | `LANGFUSE_INIT_USER_EMAIL` / `LANGFUSE_INIT_USER_PASSWORD` |
-| LiteLLM | http://localhost:4000/ui | `admin` / `LITELLM_MASTER_KEY` |
+| LiteLLM | http://localhost:4000/ui | `admin` / `LITELLM_UI_PASSWORD` |
 | Prometheus (if installed) | http://localhost:9090 | no login |
 
 A short tour:
@@ -157,7 +157,7 @@ The lab works at small scale. A platform for many teams and real traffic keeps t
 
 ## Security
 
-All credentials are random, dev-only values, kept in one Secret in the lab's cluster, and no real provider keys are ever needed. By default nothing listens beyond this machine: the web pages are reached only through `kubectl port-forward` on loopback. With [network exposure](docs/install.md#a-lab-host-and-a-workstation), which you turn on, other machines on your network reach the pages over HTTPS through an ingress, each page behind a login, and the Kubernetes API with the cluster's client certificate. Inside the cluster, the gateway's Valkey runs without auth.
+All credentials are random, dev-only values, kept in one Secret in the lab's cluster, and no real provider keys are ever needed. By default nothing listens beyond this machine: the web pages are reached only through `kubectl port-forward` on loopback. With [network exposure](docs/install.md#a-lab-host-and-a-workstation), which you turn on, other machines on your network reach the pages over HTTPS through an ingress, each page behind a login of its own (the LiteLLM UI's isn't the master key), and the Kubernetes API with a certificate per workstation. [Hardening](docs/hardening.md) narrows that to your LAN and your workstations. Inside the cluster, network policies keep each namespace to itself: the gateway's Valkey has no password, and only the gateway's namespace reaches it.
 
 ## License
 

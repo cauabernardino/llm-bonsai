@@ -119,7 +119,8 @@ def cluster_args(profile: str, host: HostSettings) -> list[str]:
     API server on every interface of the lab host; minikube only publishes ports when it creates the cluster."""
     cluster = host.cluster
     args = [
-        "start", "-p", profile, "--driver=docker", f"--kubernetes-version={KUBERNETES_VERSION}",
+        # kindnet enforces NetworkPolicies (infra/network-policies.yaml); minikube's default CNI may not.
+        "start", "-p", profile, "--driver=docker", "--cni=kindnet", f"--kubernetes-version={KUBERNETES_VERSION}",
         f"--cpus={cluster.cpus}", f"--memory={cluster.memory_gib}g", f"--disk-size={cluster.disk_gb}g",
     ]  # fmt: skip
     if host.publish is not None:
@@ -286,10 +287,14 @@ class Installer:
         report.line(("✓ ", "green"), f"all {count} workloads in {namespace} are ready")
 
     def install_namespaces(self) -> None:
+        """The lab's namespaces, and who may connect to the pods in each."""
         self._applied(self._kube.apply_file("namespaces.yaml"))
+        self._applied(self._kube.apply_file("network-policies.yaml"))
 
     def install_secrets(self, force: bool = False) -> None:
-        missing = self._credentials.missing(generated.GENERATORS)
+        missing = [
+            name for name in self._credentials.missing(generated.GENERATORS) if name not in generated.ADDABLE_LATER
+        ]
         if missing and not force:
             self._refuse_to_replace(missing)
         added = self._credentials.fill_missing(generated.GENERATORS)
@@ -439,6 +444,14 @@ class Installer:
         `set_values` are one-off `helm --set` overrides on top of values.yaml; a later run
         without them puts the gateway back to normal.
         """
+        # Fails fast on a lab older than the UI's login: its pod wouldn't start without the Secret.
+        if not self._kube.kubectl(
+            "get", "secret", generated.UI_SECRET, "--ignore-not-found", "-o", "name", namespace=GATEWAY_NAMESPACE
+        ):
+            raise LabError(
+                f"{GATEWAY_NAMESPACE}/{generated.UI_SECRET}, the LiteLLM UI's login, is missing; "
+                "run `llm-bonsai setup secrets` first"
+            )
         values = litellm_values(config)
         self._kube.helm_upgrade(LITELLM, set_values, overlay=values, show_output=not quiet)
         self._wait_ready(GATEWAY_NAMESPACE, quiet=quiet)
