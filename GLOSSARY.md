@@ -63,7 +63,7 @@ A name clients ask the gateway for, which maps to one or more backend models.
 _Avoid_: model, deployment, alias
 
 **Provider**:
-A company serving models over the internet (OpenAI, Anthropic, z.ai, …) that a model group can send its requests to, with your own key, at its real prices.
+A company serving models over the internet (OpenAI, Anthropic, Mistral, …) that a model group can send its requests to, with your own key, at its real prices.
 _Avoid_: cloud model, backend
 
 **Default model group**:

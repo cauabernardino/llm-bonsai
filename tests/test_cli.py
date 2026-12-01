@@ -304,14 +304,20 @@ def test_credentials_set_reads_a_provider_key_from_stdin_and_sends_it_on_stdin_o
         return '{"data": {}}' if "secret" in cmd and "get" in cmd else ""
 
     monkeypatch.setattr("llm_bonsai.clients.kube.run", run)
-    result = CliRunner().invoke(app, ["credentials", "set", "ZAI_API_KEY"], input="sk-zai-123\n")
+    result = CliRunner().invoke(app, ["credentials", "set", "OPENAI_API_KEY"], input="sk-openai-123\n")
     assert result.exit_code == 0, result.output
     assert "No model group uses it yet" in result.output
     patch_cmd, patch = calls[-1]
-    assert "patch" in patch_cmd and "sk-zai-123" not in " ".join(patch_cmd)
-    assert json.loads(patch or "")["data"] == {"ZAI_API_KEY": base64.b64encode(b"sk-zai-123").decode()}
+    assert "patch" in patch_cmd and "sk-openai-123" not in " ".join(patch_cmd)
+    assert json.loads(patch or "")["data"] == {"OPENAI_API_KEY": base64.b64encode(b"sk-openai-123").decode()}
 
 
 def test_credentials_set_takes_only_a_providers_key() -> None:
     result = CliRunner().invoke(app, ["credentials", "set", "LITELLM_MASTER_KEY"], input="x\n")
     assert isinstance(result.exception, LabError) and "isn't a provider's key" in str(result.exception)
+
+
+def test_credentials_show_never_prints_a_providers_key() -> None:
+    result = CliRunner().invoke(app, ["credentials", "show", "OPENAI_API_KEY"])
+    assert isinstance(result.exception, LabError)
+    assert "never prints" in str(result.exception) and "credentials set OPENAI_API_KEY" in str(result.exception)

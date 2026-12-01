@@ -19,7 +19,7 @@ The lab's passwords and keys aren't in the lab home: they live in the cluster, i
 
 ```bash
 llm-bonsai credentials show                       # every credential's name
-llm-bonsai credentials show LITELLM_MASTER_KEY    # one value, alone on its line, for $(…)
+llm-bonsai credentials show LITELLM_MASTER_KEY    # one value, alone on its line, for $(…); never a provider's key
 llm-bonsai credentials set OPENAI_API_KEY         # a provider's key, asked for without echoing it
 llm-bonsai credentials backup ~/lab.env           # all of them, to a new file only you can read
 llm-bonsai credentials import ~/lab.env           # back into the cluster: adds, never replaces
@@ -98,19 +98,27 @@ memory_limit = "2560Mi"           # room for the loaded models plus a KV cache p
 
 #### A provider's models, with your key
 
-A model group can also send its requests to a provider (OpenAI, Anthropic, Gemini, Mistral, z.ai, or any other [LiteLLM supports](https://docs.litellm.ai/docs/providers) with a single API key), over the internet, at its real prices:
+A model group can also send its requests to a provider (OpenAI, Anthropic, Gemini, Mistral, or any other [LiteLLM supports](https://docs.litellm.ai/docs/providers) with a single API key), over the internet, at its real prices:
 
 ```toml
 [[models]]
-name = "chat-glm"
-provider = "zai"                  # LiteLLM's name for the provider
-model = "glm-5.3-flash"           # the provider's name for the model
-key = "ZAI_API_KEY"               # the credential holding its key: a name ending in _API_KEY
+name = "chat-cloud"
+provider = "openai"               # LiteLLM's name for the provider
+model = "gpt-5-mini"              # the provider's name for the model
+key = "OPENAI_API_KEY"            # the credential holding its key: a name ending in _API_KEY
 kind = "chat"
+
+[[models]]
+name = "embed-cloud"
+provider = "mistral"
+model = "mistral-embed"
+key = "MISTRAL_API_KEY"
+kind = "embed"
 ```
 
 ```bash
-llm-bonsai credentials set ZAI_API_KEY    # asks for it without echoing; never as an argument
+llm-bonsai credentials set OPENAI_API_KEY    # asks for it without echoing; never as an argument
+llm-bonsai credentials set MISTRAL_API_KEY
 llm-bonsai apply                          # the gateway's model list and keys, then the teams
 ```
 
@@ -119,6 +127,7 @@ llm-bonsai apply                          # the gateway's model list and keys, t
 - **LiteLLM prices it,** from its own list of every provider's prices, so a provider's group takes no `price`. `usage`, the gateway's spend and Langfuse's costs all show what the provider charges.
 - **The key stays in the gateway.** `setup litellm` copies the keys the model groups name from the lab's [credentials](#credentials) into the gateway's environment, and a checksum of them on its pod restarts it when one changed. `apply` follows the lab config, not the keys: after `credentials set`, run `setup litellm`. The model list in its config names only the variable. Clients only ever hold the gateway's keys.
 - **A missing key stops `setup litellm`,** naming the `credentials set` that fixes it.
+- **A provider's key is write-only.** `credentials show` lists its name but never prints it; `credentials set` replaces it, and `credentials backup` keeps a copy with the rest.
 
 ### Teams
 

@@ -17,5 +17,5 @@ Until now the lab took no paid API keys: every model group was served by Ollama,
 **We rejected:**
 
 - **Prices in the lab config for providers too.** They would drift from what the provider charges. LiteLLM's list is maintained, and what the gateway already uses.
-- **A single LiteLLM model string (`zai/glm-5.3-flash`).** Separate fields let the lab config check each one, and say which credential to set.
+- **A single LiteLLM model string (`openai/gpt-5-mini`).** Separate fields let the lab config check each one, and say which credential to set.
 - **Providers that need more than one key** (Bedrock, Vertex, Azure). They take regions, projects or deployments. They can come later, with fields of their own.

@@ -25,7 +25,13 @@ def show(
     ctx: typer.Context,
     name: Annotated[str | None, typer.Argument(help="A credential, such as LITELLM_MASTER_KEY.")] = None,
 ) -> None:
-    """Print a credential's value, alone on its line, for `$(…)`; without a name, list them all (names only)."""
+    """Print a credential's value, alone on its line, for `$(…)`; without a name, list them all (names only).
+    A provider's key is never printed: it spends your money, and only the gateway needs it."""
+    if name is not None and PROVIDER_KEY.fullmatch(name):
+        raise LabError(
+            f"{name} is a provider's key, which `credentials show` never prints: only the gateway needs it. "
+            f"`llm-bonsai credentials set {name}` replaces it, and `credentials backup` keeps a copy."
+        )
     credentials = lab_of(ctx).credentials
     if name is not None:
         sys.stdout.write(credentials.get(name) + "\n")

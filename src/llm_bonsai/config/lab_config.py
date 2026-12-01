@@ -47,7 +47,7 @@ class Ports(Table):
 # or hf.co/user/repo:Q4_K_M.
 GROUP_NAME = re.compile(r"[a-z0-9]([a-z0-9.-]{0,61}[a-z0-9])?")
 OLLAMA_TAG = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]*(:[A-Za-z0-9._-]+)?")
-# A provider group: LiteLLM's name for the provider (openai, anthropic, zai, …), the provider's own model name,
+# A provider group: LiteLLM's name for the provider (openai, anthropic, mistral, …), the provider's own model name,
 # and the credential holding its key, which names it as a key so it can't take a name the lab uses.
 PROVIDER = re.compile(r"[a-z][a-z0-9_]*")
 PROVIDER_MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@-]*")
@@ -445,14 +445,14 @@ kind = "embed"
 
 # A provider's model, with your own key, costs real money: the probes never use it by default, only where
 # it's named (a team's models, a suite's target, `probe load --model`). LiteLLM prices it from its own list.
-# Save the key with `llm-bonsai credentials set ZAI_API_KEY`, and give every team that may use it a
+# Save the key with `llm-bonsai credentials set OPENAI_API_KEY`, and give every team that may use it a
 # max_budget. For example:
 #
 # [[models]]
 # name = "chat-cloud"
-# provider = "zai"                  # LiteLLM's name for it: openai, anthropic, gemini, mistral, zai, …
-# model = "glm-5.3-flash"           # the provider's name for the model
-# key = "ZAI_API_KEY"               # the credential holding its key
+# provider = "openai"               # LiteLLM's name for it: openai, anthropic, gemini, mistral, …
+# model = "gpt-5-mini"              # the provider's name for the model
+# key = "OPENAI_API_KEY"            # the credential holding its key
 # kind = "chat"
 
 [ollama]
