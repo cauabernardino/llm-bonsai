@@ -5,6 +5,7 @@ Langfuse and the gateway keep their own logins and keys: an outer login would ta
 header that the gateway's keys and Langfuse's API keys travel in. See docs/adr/0002.
 """
 
+from collections.abc import Sequence
 from typing import Any
 
 from llm_bonsai.catalog import (
@@ -46,6 +47,10 @@ BASIC_AUTH = "prometheus-basic-auth"
 LABELS = {PART_OF_LABEL: PART_OF, COMPONENT_LABEL: "ingress"}
 SELECTOR = ",".join(f"{key}={value}" for key, value in LABELS.items())
 MIDDLEWARE_CRD = "middlewares.traefik.io"
+# The gateway answers these without a key, and together they map its whole API (the OpenAPI schema is 2 MB):
+# the ingress answers 404 instead. Its health checks stay public. With local exposure, only loopback reaches them.
+HIDDEN_GATEWAY_PATHS = ("/routes", "/openapi.json")
+NOT_FOUND = "not-found"
 
 SERVICES: dict[PageName, Service] = {"langfuse": LANGFUSE, "gateway": GATEWAY, "prometheus": PROMETHEUS}
 
@@ -147,8 +152,29 @@ def ingress(access: Access, page: PageName, middleware: str | None = None) -> di
     }
 
 
+def hidden(access: Access, page: PageName, paths: Sequence[str]) -> dict[str, Any]:
+    """An Ingress of its own that answers 404 for these exact paths of a page."""
+    found = ingress(access, page, middleware=NOT_FOUND)
+    metadata, http = found["metadata"], found["spec"]["rules"][0]["http"]
+    metadata["name"] = f"{page}-{NOT_FOUND}"
+    # Ahead of the page's own "/", whatever the rules' lengths, which Traefik orders by otherwise.
+    metadata["annotations"]["traefik.ingress.kubernetes.io/router.priority"] = "1000"
+    backend = http["paths"][0]["backend"]
+    http["paths"] = [{"path": path, "pathType": "Exact", "backend": backend} for path in paths]
+    return found
+
+
+def middleware(name: str, namespace: str, spec: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "apiVersion": "traefik.io/v1alpha1",
+        "kind": "Middleware",
+        "metadata": {"name": name, "namespace": namespace, "labels": LABELS},
+        "spec": spec,
+    }
+
+
 def ingress_objects(access: Access, prometheus_password: str) -> list[dict[str, Any]]:
-    """An Ingress per page, and basic auth in front of Prometheus.
+    """An Ingress per page, the gateway's API map hidden, and basic auth in front of Prometheus.
 
     Prometheus' Ingress exists even before `setup prometheus`: until then Traefik answers 404,
     as for any host it has no route to."""
@@ -156,6 +182,12 @@ def ingress_objects(access: Access, prometheus_password: str) -> list[dict[str, 
     return [
         ingress(access, "langfuse"),
         ingress(access, "gateway"),
+        # Traefik has no middleware that refuses every request, so this one allows only an address no client
+        # comes from.
+        middleware(
+            NOT_FOUND, GATEWAY.namespace, {"ipAllowList": {"sourceRange": ["0.0.0.0/32"], "rejectStatusCode": 404}}
+        ),
+        hidden(access, "gateway", HIDDEN_GATEWAY_PATHS),
         # Traefik reads plain username and password keys from a basic-auth Secret.
         secret(
             BASIC_AUTH,
@@ -164,12 +196,7 @@ def ingress_objects(access: Access, prometheus_password: str) -> list[dict[str, 
             type_="kubernetes.io/basic-auth",
             labels=LABELS,
         ),
-        {
-            "apiVersion": "traefik.io/v1alpha1",
-            "kind": "Middleware",
-            "metadata": {"name": BASIC_AUTH, "namespace": namespace, "labels": LABELS},
-            "spec": {"basicAuth": {"secret": BASIC_AUTH}},
-        },
+        middleware(BASIC_AUTH, namespace, {"basicAuth": {"secret": BASIC_AUTH}}),
         ingress(access, "prometheus", middleware=BASIC_AUTH),
     ]
 

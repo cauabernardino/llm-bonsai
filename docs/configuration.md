@@ -26,8 +26,8 @@ llm-bonsai credentials import ~/lab.env           # back into the cluster: adds,
 
 - **`setup secrets` generates them once,** as random dev values, and keeps them on re-runs. `setup teams` adds a key per team and member, `setup ingress` Prometheus's password, and `setup prometheus` its scrape key.
 - **`teardown` keeps them; `teardown --cluster` deletes them.** A rebuilt lab gets the same passwords and keys. Before deleting the cluster, `credentials backup` keeps a copy; `credentials import` restores it into a new cluster, before `setup all`.
-- **Their values are baked into the lab's databases.** `setup secrets` refuses to generate new ones while the databases' Secrets exist, and `import` refuses to replace a value (`setup secrets --force` overrides).
-- **They're stored as a Kubernetes Secret,** base64, without encryption at rest in the cluster's etcd. On a lab host, encrypt its disk; anyone with the kubeconfig can read them, like everything else in the lab.
+- **Their values are baked into the lab's databases.** `setup secrets` refuses to generate new ones while the databases' Secrets exist, and `import` refuses to replace a value (`setup secrets --force` overrides). The LiteLLM UI's password, `LITELLM_UI_PASSWORD`, is the exception: nothing stores it, so a lab made before it existed gets one from its next `setup secrets`.
+- **They're stored as a Kubernetes Secret,** base64, without encryption at rest in the cluster's etcd. On a lab host, [encrypt its disk](hardening.md#encrypt-the-disk); anyone with the kubeconfig can read them, like everything else in the lab.
 
 ## The lab config
 

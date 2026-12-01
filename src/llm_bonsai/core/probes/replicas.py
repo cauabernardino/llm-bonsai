@@ -24,7 +24,7 @@ from llm_bonsai.core.install.infra import Installer
 
 RPM_LIMIT = 3
 BURST = 16
-CLIENT_IMAGE = "curlimages/curl:8.23.0"
+CLIENT_IMAGE = "curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93"
 PROMPT = "hi"
 SERVICE_URL = f"http://{GATEWAY.name}.{GATEWAY.namespace}.svc.cluster.local:{GATEWAY.port}"
 ACCESS_LOG = re.compile(r'"POST /v1/chat/completions HTTP/1\.1" (\d{3})')

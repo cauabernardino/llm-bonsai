@@ -5,7 +5,13 @@ import secrets
 from collections.abc import Callable
 from typing import Any
 
-from llm_bonsai.catalog import GATEWAY_NAMESPACE, MASTER_KEY_ENV, OBSERVABILITY_NAMESPACE
+from llm_bonsai.catalog import (
+    GATEWAY_NAMESPACE,
+    GATEWAY_UI_PASSWORD_ENV,
+    GATEWAY_UI_USER,
+    MASTER_KEY_ENV,
+    OBSERVABILITY_NAMESPACE,
+)
 from llm_bonsai.clients.credentials import Credentials, secret
 
 
@@ -16,6 +22,7 @@ def password() -> str:
 GENERATORS: dict[str, Callable[[], str]] = {
     # LiteLLM requires the master key to start with "sk-".
     MASTER_KEY_ENV: lambda: f"sk-{password()}",
+    GATEWAY_UI_PASSWORD_ENV: password,
     "LITELLM_DB_PASSWORD": password,
     "LANGFUSE_SALT": password,
     "LANGFUSE_ENCRYPTION_KEY": lambda: secrets.token_hex(32),  # must be 64 hex chars
@@ -32,6 +39,12 @@ GENERATORS: dict[str, Callable[[], str]] = {
     "LANGFUSE_INIT_USER_PASSWORD": password,
 }
 
+
+UI_SECRET = "litellm-ui"  # noqa: S105 (a Secret's name, not a password)
+
+# Generated values no database keeps, so `setup secrets` adds them to a lab whose databases already
+# started: a lab made before they existed gets them on its next run.
+ADDABLE_LATER = frozenset({GATEWAY_UI_PASSWORD_ENV})
 
 # The Secrets holding passwords that Postgres and ClickHouse keep from their first start:
 # replacing them breaks the lab until its volumes are wiped.
@@ -55,6 +68,12 @@ def kubernetes_secrets(credentials: Credentials) -> list[dict[str, Any]]:
     }
     return [
         secret("litellm-master-key", GATEWAY_NAMESPACE, {"master-key": credentials.get(MASTER_KEY_ENV)}),
+        # The gateway reads both as environment variables (envSecrets in infra/litellm/values.yaml).
+        secret(
+            UI_SECRET,
+            GATEWAY_NAMESPACE,
+            {"UI_USERNAME": GATEWAY_UI_USER, "UI_PASSWORD": credentials.get(GATEWAY_UI_PASSWORD_ENV)},
+        ),
         secret(
             "litellm-db", GATEWAY_NAMESPACE, {"username": "litellm", "password": credentials.get("LITELLM_DB_PASSWORD")}
         ),

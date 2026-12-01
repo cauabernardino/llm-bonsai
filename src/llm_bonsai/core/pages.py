@@ -4,7 +4,15 @@ import json
 import socket
 from dataclasses import dataclass
 
-from llm_bonsai.catalog import GATEWAY, LANGFUSE, PROMETHEUS, PROMETHEUS_PASSWORD_ENV, PROMETHEUS_USER
+from llm_bonsai.catalog import (
+    GATEWAY,
+    GATEWAY_UI_PASSWORD_ENV,
+    GATEWAY_UI_USER,
+    LANGFUSE,
+    PROMETHEUS,
+    PROMETHEUS_PASSWORD_ENV,
+    PROMETHEUS_USER,
+)
 from llm_bonsai.clients.kube import Kube
 from llm_bonsai.config.access import Access
 from llm_bonsai.config.lab_config import PAGES
@@ -42,7 +50,7 @@ def pages(access: Access, prometheus: bool) -> list[Page]:
             ports.gateway,
             "LiteLLM UI",
             access.url("gateway", "/ui"),
-            "admin / LITELLM_MASTER_KEY",
+            f"{GATEWAY_UI_USER} / {GATEWAY_UI_PASSWORD_ENV}",
         ),
     ]
     if prometheus:

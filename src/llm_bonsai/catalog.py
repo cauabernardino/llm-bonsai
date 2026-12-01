@@ -97,6 +97,9 @@ PAYMENTS_AI = "payments-ai"
 SUPPORT_BOT = "support-bot"
 PROBE_TEAMS = (PAYMENTS_AI, SUPPORT_BOT)
 MASTER_KEY_ENV = "LITELLM_MASTER_KEY"
+# The LiteLLM UI's admin login (UI_USERNAME/UI_PASSWORD), so the master key is never typed into a browser.
+GATEWAY_UI_USER = "admin"
+GATEWAY_UI_PASSWORD_ENV = "LITELLM_UI_PASSWORD"  # noqa: S105 (a credential's name, not a password)
 # The key Prometheus scrapes the gateway with (`setup prometheus`).
 SCRAPE_KEY_ENV = "LITELLM_KEY_PROMETHEUS"
 # The basic-auth password the ingress puts in front of Prometheus, which has no login (`setup ingress`).

@@ -31,7 +31,7 @@ A PR that breaks one of these needs to say why.
 ## Where things live
 
 - **Chart versions and the Kubernetes version:** `src/llm_bonsai/core/install/infra.py`. Images installed by a chart follow its version; the first line of each values file records which.
-- **Image tags of the plain manifests** (Postgres, Valkey, Prometheus): the manifests under `src/llm_bonsai/infra/`.
+- **Images of the plain manifests** (Postgres, Valkey, Prometheus): the manifests under `src/llm_bonsai/infra/`, and `probe replicas`' curl client in `core/probes/replicas.py`. Each is pinned by tag and digest, `image:tag@sha256:…`, so a re-pushed tag can't change what runs. The digest is the multi-arch index's, which serves both arm64 and amd64: `docker buildx imagetools inspect image:tag` prints it.
 - **Tool floors and host requirements:** `src/llm_bonsai/core/install/preflight.py`. The kubectl floor follows the Kubernetes version.
 - **Python dependencies:** `pyproject.toml` sets the ranges, `uv.lock` pins them. Run `uv lock` after changing them; CI fails on a stale lock. Each range stops below the next breaking release, because `uv tool install` ignores the lock and the caps are all an installed CLI gets. Dependabot widens them monthly.
 

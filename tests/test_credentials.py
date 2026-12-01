@@ -33,7 +33,10 @@ def test_component_secrets_come_from_the_credentials_not_the_shell(monkeypatch: 
 
     by_name = {secret["metadata"]["name"]: secret for secret in credentials.kubernetes_secrets(lab)}
 
-    assert set(by_name) == {"litellm-master-key", "litellm-db", "litellm-langfuse", "langfuse"}
+    assert set(by_name) == {"litellm-master-key", "litellm-ui", "litellm-db", "litellm-langfuse", "langfuse"}
+    ui = {k: base64.b64decode(v).decode() for k, v in by_name["litellm-ui"]["data"].items()}
+    assert ui == {"UI_USERNAME": "admin", "UI_PASSWORD": lab.get("LITELLM_UI_PASSWORD")}
+    assert ui["UI_PASSWORD"] != lab.get("LITELLM_MASTER_KEY")
     langfuse = {k: base64.b64decode(v).decode() for k, v in by_name["langfuse"]["data"].items()}
     identity = json.loads(langfuse["seaweedfs_s3_config"])["identities"][0]
     assert identity["credentials"][0]["secretKey"] == langfuse["s3-password"]
