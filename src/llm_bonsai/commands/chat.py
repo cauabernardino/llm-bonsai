@@ -19,9 +19,9 @@ from rich.markdown import Markdown
 from rich.text import Text
 
 from llm_bonsai import report
-from llm_bonsai.catalog import SUPPORT_BOT
 from llm_bonsai.commands.context import lab_of
 from llm_bonsai.core.chat import Conversation, Reply, open_chat
+from llm_bonsai.core.teams import default_as
 
 # POSIX only. On Windows the chat still works; it just echoes keys typed during a reply.
 if sys.platform != "win32":
@@ -166,16 +166,17 @@ def command(
     ] = None,
     system: Annotated[str | None, typer.Option(help="A system prompt for the whole conversation.")] = None,
     as_: Annotated[
-        str,
+        str | None,
         typer.Option(
             "--as",
             metavar="TEAM[/MEMBER]",
-            help="Whose key to chat with: a team, or one of its members from the lab config.",
+            help="Whose key to chat with: a team, or one of its members (default: the lab config's first member).",
         ),
-    ] = SUPPORT_BOT,
+    ] = None,
 ) -> None:
     """Chat with a model through the gateway, streamed; the conversation is one Langfuse session."""
     lab = lab_of(ctx)
+    as_ = as_ or default_as(lab.config)
     chat = open_chat(lab, model, as_)
     conversation = Conversation(system)
     keyboard = Keyboard()

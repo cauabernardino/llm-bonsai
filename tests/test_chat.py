@@ -7,7 +7,7 @@ from llm_bonsai import report
 from llm_bonsai.commands.chat import Command, parse, split_typed, stats, streamed_markdown
 from llm_bonsai.config.lab_config import LabConfig
 from llm_bonsai.core.chat import Conversation, Reply, default_model
-from llm_bonsai.core.teams import key_holder, planned, without_budget
+from llm_bonsai.core.teams import default_as, key_holder, planned, without_budget
 from llm_bonsai.errors import LabError
 
 
@@ -115,3 +115,13 @@ def test_an_answer_keeps_html_as_text_and_prints_once_when_it_finishes(monkeypat
     printed = out.getvalue()
     assert printed.count("Types") == 1  # not once per redraw
     assert "Vec<T>" in printed and "<Vec<T>>" in printed and "**" not in printed
+
+
+def test_without_as_the_key_is_the_lab_configs_first_member_and_support_bot_only_without_one() -> None:
+    def config(*teams: dict[str, object]) -> LabConfig:
+        return LabConfig.model_validate({"teams": list(teams)})
+
+    assert default_as(config()) == "support-bot"
+    assert default_as(config({"alias": "ops", "models": ["chat-small"]})) == "ops"
+    lab: dict[str, object] = {"alias": "lab", "models": ["chat-small"], "members": [{"name": "jane"}, {"name": "bob"}]}
+    assert default_as(config({"alias": "ops", "models": ["chat-small"]}, lab)) == "lab/jane"

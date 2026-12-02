@@ -6,12 +6,12 @@ import typer
 from rich.text import Text
 
 from llm_bonsai import report
-from llm_bonsai.catalog import SUPPORT_BOT
 from llm_bonsai.commands.context import lab_of
 from llm_bonsai.core.evals import run as runner
 from llm_bonsai.core.evals import suite as suites
 from llm_bonsai.core.evals.scorers import SCORERS
 from llm_bonsai.core.evals.suite import Case, Suite
+from llm_bonsai.core.teams import default_as
 
 app = typer.Typer(
     rich_markup_mode="markdown",
@@ -87,13 +87,13 @@ def run(
     ctx: typer.Context,
     name: SuiteName,
     as_: Annotated[
-        str,
+        str | None,
         typer.Option(
             "--as",
             metavar="TEAM[/MEMBER]",
-            help="Whose key answers and judges: a team, or one of its members from the lab config.",
+            help="Whose key answers and judges: a team or one of its members (default: the lab config's first member).",
         ),
-    ] = SUPPORT_BOT,
+    ] = None,
 ) -> None:
     """Run a suite as one Langfuse experiment, scored by its scorers, and link a comparison with its last run.
 
@@ -101,6 +101,7 @@ def run(
     becomes a new prompt version, and changed cases update the dataset.
     """
     lab = lab_of(ctx)
+    as_ = as_ or default_as(lab.config)
     planned = runner.plan(lab.config, suites.load(lab.location.home, name), as_)
     s = planned.suite.suite
     report.pairs(

@@ -10,7 +10,7 @@ from collections.abc import Callable, Sequence
 from typing import Any
 
 from llm_bonsai import report
-from llm_bonsai.catalog import SCRAPE_KEY_ENV, key_alias, key_var, member_id, probe_teams
+from llm_bonsai.catalog import SCRAPE_KEY_ENV, SUPPORT_BOT, key_alias, key_var, member_id, probe_teams
 from llm_bonsai.clients.credentials import Credentials
 from llm_bonsai.clients.gateway import GatewayAdmin
 from llm_bonsai.config.lab_config import TEAM_NAME, LabConfig, limits
@@ -42,6 +42,15 @@ def planned(config: LabConfig) -> tuple[Team, ...]:
         for team in config.teams
     )
     return (*probe_teams(config.default_chat, config.default_embed), *configured)
+
+
+def default_as(config: LabConfig) -> str:
+    """Whose key `chat` and `eval run` use without --as: the lab config's first member (the one `config init`
+    made for whoever ran it), else its first team, else the probe team support-bot."""
+    for team in config.teams:
+        if team.members:
+            return f"{team.alias}/{team.members[0].name}"
+    return config.teams[0].alias if config.teams else SUPPORT_BOT
 
 
 def without_budget(config: LabConfig) -> list[str]:

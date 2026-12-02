@@ -6,7 +6,7 @@ The probes show one thing each. This page is for poking at the lab directly: cha
 
 ```
 $ llm-bonsai chat --system "You are a concise assistant."
-Model     chat-small, through the gateway as support-bot
+Model     chat-small, through the gateway as lab/jane
 Session   http://localhost:3000/project/llm-bonsai/sessions/chat-b3a7bb48 (`llm-bonsai ui` first)
 Commands  /reset, /exit, /help
 
@@ -24,7 +24,7 @@ Replies stream token by token, rendered as Markdown: headings, lists, tables and
 - Ctrl-C stops a reply; `/exit`, `/quit`, `exit` or Ctrl-D leaves.
 - Anything starting with `/` is a command and never reaches the model.
 - Keys you press while a reply streams aren't echoed into it; they show up at the next prompt.
-- Each turn is a normal request with the support-bot key, so it counts against that team's limits and budget. `--as lab/<you>`, the member `config init` made for you, chats with the key of a [team or member](configuration.md#teams) from the lab config instead. Langfuse and the gateway see that team or member as the user, and the whole conversation as one **Langfuse session** (`metadata.session_id`). `--model` picks another model group; the default is the first chat group the key may use, an Ollama one when it may use any.
+- Each turn is a normal request with your own key: the lab config's first member, `lab/<you>` from `config init`. It counts against that team's limits and budget. `--as` picks another [team or member](configuration.md#teams), or a probe team such as `support-bot`, which is also the default when the lab config has no members. Langfuse and the gateway see that team or member as the user, and the whole conversation as one **Langfuse session** (`metadata.session_id`). `--model` picks another model group; the default is the first chat group the key may use, an Ollama one when it may use any.
 
 ## Talk to the gateway
 
@@ -78,7 +78,7 @@ Not shown: 226 requests ($1.35) from the probe teams and the master key (--inclu
 ```
 
 - **Each team lists its keys:** the team key and each member. A key `setup teams` didn't make shows as an unknown key, and keys the gateway didn't itemise as `other keys`.
-- **`--include-probe`** adds the probes' traffic: the probe teams' keys, their throwaway keys, and the master key, which only `probe smoke` sends requests with. `chat` without `--as` talks as `support-bot`, a probe team, so its turns count here too.
+- **`--include-probe`** adds the probes' traffic: the probe teams' keys, their throwaway keys, and the master key, which only `probe smoke` sends requests with. `chat --as support-bot` talks as a probe team, so its turns count here too; without `--as`, `chat` uses your own key and shows up by default.
 - **`--include-deleted`** adds deleted teams and keys, whose history the gateway keeps. A deleted team is named after its keys and marked `deleted team`.
 - **Other views:** `--by model` sums by model group. `--by end-user` sums by the request's `user`: the probes send a run id there, `chat` the team or member it talks as. Requests that name no `user` aren't in it; it says how many. End users are listed under the teams of the keys they used, as those teams are now, and `--team` picks them the same way.
 - **Narrowing it:** `--team search` (a team that still exists), `--days 1`, `--since 2026-11-01 --until 2026-11-15`, at most 401 days at once. `--format json` prints the same rows, and what was left out, for a script.
@@ -119,7 +119,7 @@ must_mention = ["Canberra"]  # keyword: any one of these
 
   Each of the first three grades only the cases that set its field, so a format check can cover a few cases; the judge grades them all. A case field no listed scorer reads is an error, so a typo can't go unscored. The run warns when the judge would grade its own answers.
 - **Iterating is editing the file and running it again.** A changed prompt, model group or `max_tokens` becomes a new version of the Langfuse prompt `eval-<suite>`, a changed case updates its dataset item, and a removed case is archived, so earlier runs keep it. The run says what it changed, then links the comparison with the suite's previous run. For example, asking the capitals suite for "a full sentence" leaves `keyword` at 4 of 4 and the judge at a mean of 5.0, and drops `exact` to 0.
-- **`--as TEAM[/MEMBER]`** picks whose key answers and judges (`support-bot` by default). The run is that key's traffic, counted against its limits and budget; a model target's requests also name it as the end user.
+- **`--as TEAM[/MEMBER]`** picks whose key answers and judges (the lab config's first member by default, like `chat`). The run is that key's traffic, counted against its limits and budget; a model target's requests also name it as the end user.
 - **It exits with 1** when a case fails to run, such as a timeout. A judge call that fails leaves that case unrated, and the run says so, without failing.
 
 ## Metrics
