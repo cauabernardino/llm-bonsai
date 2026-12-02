@@ -1,6 +1,6 @@
 [project]
 name = "llm-bonsai"
-version = "0.2.0"
+version = "0.3.0"
 description = "A real GenAI platform, kept tiny: an OpenAI-compatible LLM gateway with team keys, budgets, traces and evals over local models or your own provider, on a laptop or a home server, built and probed by one CLI."
 readme = "README.md"
 authors = [{ name = "Cauã Bernardino" }]
