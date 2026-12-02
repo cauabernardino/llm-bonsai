@@ -219,5 +219,5 @@ sudo apt install cockpit     # then open https://<lab host>:9090 and log in with
 
 ## Upgrading and uninstalling
 
-- **Upgrading:** `uv tool upgrade llm-bonsai` on each machine, then `llm-bonsai setup all`. The [release notes](https://github.com/cauabernardino/llm-bonsai/releases) say when a release needs more; `uv tool install git+…@v0.2.0` pins a release instead of the latest commit.
+- **Upgrading:** `uv tool upgrade llm-bonsai` on each machine, then `llm-bonsai setup all`. The [release notes](https://github.com/cauabernardino/llm-bonsai/releases) say when a release needs more; `uv tool install git+…@v0.3.0` pins a release instead of the latest commit.
 - **Uninstalling:** `llm-bonsai teardown --cluster` on the lab host, `uv tool uninstall llm-bonsai`, then delete the lab home (`~/.config/llm-bonsai/`), which holds your own files. `teardown --cluster` deletes the credentials with the cluster: `credentials backup` first, to keep them.
