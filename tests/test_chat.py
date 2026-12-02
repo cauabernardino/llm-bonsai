@@ -1,9 +1,13 @@
-import pytest
+import io
 
-from llm_bonsai.commands.chat import Command, parse, split_typed, stats
+import pytest
+from rich.console import Console
+
+from llm_bonsai import report
+from llm_bonsai.commands.chat import Command, parse, split_typed, stats, streamed_markdown
 from llm_bonsai.config.lab_config import LabConfig
 from llm_bonsai.core.chat import Conversation, Reply, default_model
-from llm_bonsai.core.teams import key_holder, planned, without_budget
+from llm_bonsai.core.teams import default_as, key_holder, planned, without_budget
 from llm_bonsai.errors import LabError
 
 
@@ -100,3 +104,24 @@ def test_a_key_that_may_use_a_providers_group_still_defaults_to_an_ollama_one() 
     assert default_model(key_holder(teams, "both"), "both", config) == "small"
     assert default_model(key_holder(teams, "cloud-only"), "cloud-only", config) == "cloud"
     assert without_budget(config) == ["both"]
+
+
+def test_an_answer_keeps_html_as_text_and_prints_once_when_it_finishes(monkeypatch: pytest.MonkeyPatch) -> None:
+    out = io.StringIO()
+    monkeypatch.setattr(report, "console", Console(file=out, width=60, markup=False))
+    with streamed_markdown() as show:
+        for chunk in ("# Types\n\n", "Use `Vec<T>` or <Vec<T>> ", "for **lists**."):
+            show(chunk)
+    printed = out.getvalue()
+    assert printed.count("Types") == 1  # not once per redraw
+    assert "Vec<T>" in printed and "<Vec<T>>" in printed and "**" not in printed
+
+
+def test_without_as_the_key_is_the_lab_configs_first_member_and_support_bot_only_without_one() -> None:
+    def config(*teams: dict[str, object]) -> LabConfig:
+        return LabConfig.model_validate({"teams": list(teams)})
+
+    assert default_as(config()) == "support-bot"
+    assert default_as(config({"alias": "ops", "models": ["chat-small"]})) == "ops"
+    lab: dict[str, object] = {"alias": "lab", "models": ["chat-small"], "members": [{"name": "jane"}, {"name": "bob"}]}
+    assert default_as(config({"alias": "ops", "models": ["chat-small"]}, lab)) == "lab/jane"

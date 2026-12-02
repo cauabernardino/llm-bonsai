@@ -222,9 +222,11 @@ def test_config_init_creates_the_lab_home(monkeypatch: pytest.MonkeyPatch, tmp_p
 
 def test_config_init_writes_the_starter_once(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("LLM_BONSAI_HOME", str(tmp_path))
+    monkeypatch.setattr("getpass.getuser", lambda: "Jane.Doe")
     assert CliRunner().invoke(app, ["config", "init"]).exit_code == 0
-    assert (tmp_path / "bonsai.toml").read_text().startswith("# The lab config")
-    again = CliRunner().invoke(app, ["config", "init"])
+    written = (tmp_path / "bonsai.toml").read_text()
+    assert written.startswith("# The lab config") and 'alias = "lab"' in written and 'name = "jane-doe"' in written
+    again = CliRunner().invoke(app, ["config", "init"])  # the second time
     assert again.exit_code == 1 and isinstance(again.exception, LabError) and "already exists" in str(again.exception)
 
 
@@ -321,3 +323,15 @@ def test_credentials_show_never_prints_a_providers_key() -> None:
     result = CliRunner().invoke(app, ["credentials", "show", "OPENAI_API_KEY"])
     assert isinstance(result.exception, LabError)
     assert "never prints" in str(result.exception) and "credentials set OPENAI_API_KEY" in str(result.exception)
+
+
+def test_config_init_names_the_member_me_when_the_system_cant_say_who(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    def no_login() -> str:
+        raise OSError("no passwd entry")
+
+    monkeypatch.setenv("LLM_BONSAI_HOME", str(tmp_path))
+    monkeypatch.setattr("getpass.getuser", no_login)
+    assert CliRunner().invoke(app, ["config", "init"]).exit_code == 0
+    assert 'name = "me"' in (tmp_path / "bonsai.toml").read_text()

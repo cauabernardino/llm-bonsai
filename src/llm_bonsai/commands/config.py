@@ -1,6 +1,7 @@
 """`llm-bonsai config`: write a starter bonsai.toml, and show the effective lab config."""
 
 import contextlib
+import getpass
 import shutil
 import sys
 from enum import StrEnum
@@ -39,6 +40,14 @@ class ShowFormat(StrEnum):
     toml = "toml"
 
 
+def login_name() -> str:
+    """Who runs this, for the lab team's member; `me` where the system can't say (a container's bare uid)."""
+    try:
+        return getpass.getuser()
+    except (KeyError, OSError):
+        return "me"
+
+
 @app.command("init")
 def init(
     ctx: typer.Context,
@@ -51,7 +60,7 @@ def init(
     Creates the lab home if needed, and never overwrites a file.
     """
     home = lab_of(ctx).location.home
-    path = host_config.write_starter(home) if host else lab_config.write_starter(home)
+    path = host_config.write_starter(home) if host else lab_config.write_starter(home, login_name())
     report.line(("wrote ", "bold green"), str(path), " — edit it, then `llm-bonsai config show`")
 
 

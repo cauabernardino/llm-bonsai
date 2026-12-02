@@ -10,6 +10,7 @@ version at a time (UPGRADES), and one from a newer llm-bonsai is refused.
 
 import re
 import tomllib
+import unicodedata
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Annotated, Any, Literal, Self, cast, get_args
@@ -323,14 +324,26 @@ def parse(text: str, path: Path, notice: bool = True) -> LabConfig:
     return LabConfig(**settings_of(document), path=path, set_in_file=frozenset(set_in_file), text=text)
 
 
-def write_starter(home: Path) -> Path:
-    """A commented bonsai.toml with every default, for the user to edit; never over an existing one."""
+def write_starter(home: Path, user: str) -> Path:
+    """A commented bonsai.toml with every default and a `lab` team with `user` in it, for the user to edit;
+    never over an existing one."""
     path = home / FILE_NAME
     if path.exists():
         raise LabError(f"{path} already exists; edit it, or delete it to start over")
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    path.write_text(STARTER)
+    path.write_text(starter(user))
     return path
+
+
+def starter(user: str) -> str:
+    return STARTER.replace("{user}", member_name(user))
+
+
+def member_name(user: str) -> str:
+    """A login name as a member's name: lowercase letters, digits and inner hyphens; `me` if nothing is left."""
+    plain = unicodedata.normalize("NFKD", user).encode("ascii", "ignore").decode()  # José → Jose
+    name = re.sub(r"[^a-z0-9-]+", "-", plain.lower()).strip("-")[:63].strip("-")
+    return name if TEAM_NAME.fullmatch(name) else "me"
 
 
 def upgrade(path: Path, document: dict[str, Any], notice: bool = True) -> dict[str, Any]:
@@ -430,7 +443,7 @@ prometheus = 9090
 # The model groups the gateway offers. The list replaces the defaults below as a whole, and needs at least
 # one "chat" and one "embed" group served by Ollama: the first of each is the default that probes, `chat`
 # and the eval judge use. The probes also get chat-broken, which falls back to the default chat group.
-# After a change: `setup ollama`, `setup litellm`, then `setup teams`.
+# After a change: `setup ollama`, `setup litellm`, then `setup teams`; keep the lab team's models below in step.
 [[models]]
 name = "chat-small"
 ollama = "qwen2.5:1.5b"           # any tag from https://ollama.com/library
@@ -463,17 +476,18 @@ memory_limit = "2560Mi"
 # Teams of your own, next to the probe teams (payments-ai and support-bot), which always exist. Each
 # team gets a team key, saved to the lab's credentials as LITELLM_KEY_<ALIAS>, and each member a key of their own,
 # LITELLM_KEY_<ALIAS>_<NAME>. The team's limits are shared by all its keys; a member's, all optional,
-# narrow theirs further. After a change: `setup teams` (with --prune to delete teams and members you
-# removed). For example:
+# narrow theirs further. Without [[teams]], there are none besides the probe teams. After a change:
+# `setup teams` (with --prune to delete teams and members you removed).
 #
-# [[teams]]
-# alias = "search"
-# models = ["chat-small", "embed"]  # declared model groups
-# rpm_limit = 60                    # requests per minute, for the whole team
-# max_budget = 10.0                 # dollars, at the model groups' prices (made up for Ollama's)
-#
-# [[teams.members]]
-# name = "alice"
-# models = ["chat-small"]           # a subset of the team's; all of them when left out
-# rpm_limit = 20
+# The lab's own team, with you in it: `chat --as lab/{{user}}` talks through your key. Add each model group
+# you declare to its models, and give it a max_budget, in real dollars, once one of them is a provider's.
+[[teams]]
+alias = "lab"
+models = ["chat-small"]           # declared model groups
+# rpm_limit = 60                  # requests per minute, for the whole team
+# max_budget = 5.00               # dollars, at the model groups' prices (made up for Ollama's)
+
+[[teams.members]]
+name = "{{user}}"
+# models = ["chat-small"]         # a subset of the team's; all of them when left out
 """

@@ -6,19 +6,22 @@ The keyboard handling lives here; the conversation and the gateway call are `cor
 import os
 import re
 import sys
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from enum import Enum
 from typing import Annotated
 
 import openai
 import typer
+from markdown_it import MarkdownIt
+from rich.live import Live
+from rich.markdown import Markdown
 from rich.text import Text
 
 from llm_bonsai import report
-from llm_bonsai.catalog import SUPPORT_BOT
 from llm_bonsai.commands.context import lab_of
 from llm_bonsai.core.chat import Conversation, Reply, open_chat
+from llm_bonsai.core.teams import default_as
 
 # POSIX only. On Windows the chat still works; it just echoes keys typed during a reply.
 if sys.platform != "win32":
@@ -132,6 +135,29 @@ def stats(reply: Reply) -> str:
     return " · ".join(details)
 
 
+class Answer(Markdown):
+    """A model's answer as Markdown, with HTML kept as text: rich drops HTML tags, and an answer about `Vec<T>`
+    or `<div>` must show them."""
+
+    def __init__(self, markup: str) -> None:
+        super().__init__(markup)
+        self.parsed = MarkdownIt("commonmark", {"html": False}).enable(["strikethrough", "table"]).parse(markup)
+
+
+@contextmanager
+def streamed_markdown() -> Generator[Callable[[str], None]]:
+    """Show the answer as Markdown while it streams in, then print it once, whole.
+
+    While streaming, an answer taller than the terminal is cut at its bottom: a redraw can't reach lines that
+    scrolled away, so it would leave copies of them behind."""
+    parts: list[str] = []
+    with Live(
+        console=report.console, get_renderable=lambda: Answer("".join(parts)), refresh_per_second=10, transient=True
+    ):
+        yield parts.append
+    report.console.print(Answer("".join(parts)))
+
+
 def command(
     ctx: typer.Context,
     model: Annotated[
@@ -140,16 +166,17 @@ def command(
     ] = None,
     system: Annotated[str | None, typer.Option(help="A system prompt for the whole conversation.")] = None,
     as_: Annotated[
-        str,
+        str | None,
         typer.Option(
             "--as",
             metavar="TEAM[/MEMBER]",
-            help="Whose key to chat with: a team, or one of its members from the lab config.",
+            help="Whose key to chat with: a team, or one of its members (default: the lab config's first member).",
         ),
-    ] = SUPPORT_BOT,
+    ] = None,
 ) -> None:
     """Chat with a model through the gateway, streamed; the conversation is one Langfuse session."""
     lab = lab_of(ctx)
+    as_ = as_ or default_as(lab.config)
     chat = open_chat(lab, model, as_)
     conversation = Conversation(system)
     keyboard = Keyboard()
@@ -180,19 +207,16 @@ def command(
         if not entered:
             continue
 
-        report.console.print(Text("model ", style="bold magenta"), end="")
+        report.console.print(Text("model", style="bold magenta"))
         try:
-            with keyboard.quiet():
-                reply = chat.reply(
-                    conversation.messages(entered), lambda text: report.console.print(text, end="", soft_wrap=True)
-                )
+            with keyboard.quiet(), streamed_markdown() as show:
+                reply = chat.reply(conversation.messages(entered), show)
         except openai.APIStatusError as error:
             report.line(report.http(error.status_code), f" {error.message}")
             continue
         except openai.APIConnectionError as error:
             report.line(("the gateway didn't answer: ", "red"), str(error))
             continue
-        report.console.print()
         report.note(stats(reply))
         if reply.text:
             conversation.record(entered, reply.text)

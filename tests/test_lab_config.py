@@ -43,10 +43,26 @@ def test_no_file_means_the_defaults(tmp_path: Path) -> None:
 
 
 def test_the_starter_file_spells_out_every_default(tmp_path: Path) -> None:
-    config = load(tmp_path, lab_config.STARTER)
+    config = load(tmp_path, lab_config.starter("Jane.Doe"))
     assert config.ports == Ports()
-    # Its teams are an example, commented out: the default is none.
-    assert all(set_in_file for key, _, set_in_file in lab_config.settings(config) if key != "teams")
+    assert all(set_in_file for _, _, set_in_file in lab_config.settings(config))
+    # The lab's own team, with the person who ran `config init` in it, on the default chat group.
+    (team,) = config.teams
+    assert (team.alias, team.models, [m.name for m in team.members]) == ("lab", ("chat-small",), ["jane-doe"])
+    assert "chat --as lab/jane-doe" in lab_config.starter("Jane.Doe")
+
+
+def test_a_login_name_becomes_a_valid_member_name() -> None:
+    assert [lab_config.member_name(user) for user in ("cbernardino", "Jane.Doe", "x_1", "--", "")] == [
+        "cbernardino",
+        "jane-doe",
+        "x-1",
+        "me",
+        "me",
+    ]
+    assert lab_config.member_name("x" * 70) == "x" * 63
+    assert lab_config.member_name("José") == "jose"
+    assert lab_config.member_name("CORP\\Jane") == "corp-jane"
 
 
 def test_the_file_overrides_only_what_it_sets(tmp_path: Path) -> None:
