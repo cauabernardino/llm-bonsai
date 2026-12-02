@@ -51,13 +51,17 @@ def step(number: int, total: int, name: str) -> None:
 
 
 def pairs(*rows: tuple[str, str], label_style: str = "bold") -> None:
+    console.print(aligned(*rows, label_style=label_style))
+
+
+def aligned(*rows: tuple[str, str], label_style: str = "bold") -> Table:
     """Labels on the left, values on the right, aligned."""
     grid = Table.grid(padding=(0, 2))
     grid.add_column(style=label_style)
     grid.add_column()
     for label, value in rows:
         grid.add_row(label, value)
-    console.print(grid)
+    return grid
 
 
 def header(key: str, prompt: str) -> None:

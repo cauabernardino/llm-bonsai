@@ -14,9 +14,14 @@ from typing import Annotated
 import openai
 import typer
 from markdown_it import MarkdownIt
-from rich.console import RenderableType
+from rich.align import Align
+from rich.cells import cell_len
+from rich.console import Group, RenderableType
+from rich.control import Control
 from rich.live import Live
 from rich.markdown import Markdown
+from rich.padding import Padding
+from rich.segment import ControlType
 from rich.text import Text
 
 from llm_bonsai import report
@@ -81,8 +86,9 @@ def split_typed(partial: str, typed: str) -> tuple[list[str], str]:
 
 
 class Keyboard:
-    """Reads the user's lines. While a reply streams, keys aren't echoed, so they can't land in the
-    middle of the reply; what was typed comes back at the next prompt instead."""
+    """Reads the user's lines, and takes the typing off the screen so the chat shows each message its own way.
+    While a reply streams, keys aren't echoed, so they can't land in the middle of the reply; what was typed
+    comes back at the next prompt instead."""
 
     def __init__(self) -> None:
         self._fd = sys.stdin.fileno() if sys.platform != "win32" and sys.stdin.isatty() else None
@@ -112,7 +118,6 @@ class Keyboard:
     def read(self, prompt: Text) -> str:
         if self._lines:
             line = self._lines.pop(0)
-            report.console.print(prompt, line, sep="")
             if (
                 sys.platform != "win32"
                 and line
@@ -122,13 +127,34 @@ class Keyboard:
             return line
         prefill, self._partial = self._partial, ""
         if sys.platform == "win32" or self._fd is None:  # no readline in play
-            return report.console.input(prompt)
-        if prefill:
-            readline.set_startup_hook(lambda: readline.insert_text(prefill))
-        try:
-            return input(readline_prompt(prompt))
-        finally:
-            readline.set_startup_hook(None)
+            line = report.console.input(prompt)
+            if not sys.stdin.isatty():
+                report.console.print()  # the line wasn't echoed, nor its Enter
+                return line
+        else:
+            if prefill:
+                readline.set_startup_hook(lambda: readline.insert_text(prefill))
+            try:
+                line = input(readline_prompt(prompt))
+            finally:
+                readline.set_startup_hook(None)
+        if sys.stdout.isatty() and report.console.is_terminal:
+            width = report.console.width + report.console.legacy_windows  # which reports a column short
+            rows = rows_taken(prompt.plain + line, width)
+            report.console.control(*[Control.move_to_column(0, -1), Control((ControlType.ERASE_IN_LINE, 2))] * rows)
+        return line
+
+
+def rows_taken(typed: str, width: int) -> int:
+    """The rows a line typed at the prompt took: the terminal wraps it at its width, moving a wide character
+    that doesn't fit whole to the next row; Enter then moves below the last one."""
+    rows, used = 1, 0
+    for char in typed:
+        cells = cell_len(char)
+        if used + cells > width:
+            rows, used = rows + 1, 0
+        used += cells
+    return rows
 
 
 def readline_prompt(prompt: Text) -> str:
@@ -139,6 +165,21 @@ def readline_prompt(prompt: Text) -> str:
     with report.console.capture() as captured:
         report.console.print(prompt, end="")
     return re.sub(r"(\x1b\[[0-9;]*m)", "\001\\1\002", captured.get())
+
+
+MARGIN = 1  # columns kept clear on each side of the conversation
+
+
+def say(renderable: RenderableType, style: str = "") -> None:
+    """Print a part of the conversation inside its margins."""
+    report.console.print(Padding(renderable, (0, MARGIN)), style=style)
+
+
+def your_message(message: str) -> RenderableType:
+    """A message the user sent, on the right as a chat app shows it, wrapping at two thirds of the width."""
+    you = Text("you", style="bold green", justify="right")
+    width = min(max(cell_len(message), you.cell_len), (report.console.width - 2 * MARGIN) * 2 // 3)
+    return Align.right(Group(you, Text(message, justify="right")), width=width)
 
 
 def stats(reply: Reply) -> str:
@@ -172,7 +213,7 @@ def streamed_markdown() -> Generator[Callable[[str], None]]:
     streaming = True
 
     def frame() -> RenderableType:
-        return Answer("".join(parts)) if streaming else Text("")
+        return Padding(Answer("".join(parts)), (0, MARGIN)) if streaming else Text("")
 
     try:
         with Live(console=report.console, get_renderable=frame, refresh_per_second=10, transient=True):
@@ -182,7 +223,7 @@ def streamed_markdown() -> Generator[Callable[[str], None]]:
                 streaming = False
     finally:
         if parts:
-            report.console.print(Answer("".join(parts)))
+            say(Answer("".join(parts)))
 
 
 def command(
@@ -216,38 +257,45 @@ def command(
     while True:
         try:
             report.console.print()
-            entered = parse(keyboard.read(Text("you ", style="bold green")))
+            line = keyboard.read(Text(" " * MARGIN + "› ", style="bold green")).strip()
+            entered = parse(line)
+            if isinstance(entered, str) and entered:
+                say(your_message(entered))
+            elif line:
+                say(line, style="dim")  # a command: shown, but not as a message
         except (EOFError, KeyboardInterrupt):
             entered = Command.EXIT
         if entered is Command.EXIT:
-            report.note("\nbye")
+            report.console.print()
+            say("bye", style="dim")
             return
         if entered is Command.HELP:
-            report.pairs(*HELP)
+            say(report.aligned(*HELP))
             continue
         if entered is Command.RESET:
             conversation.turns.clear()
-            report.note("conversation cleared: the model starts from scratch")
+            say("conversation cleared: the model starts from scratch", style="dim")
             continue
         if entered is Command.UNKNOWN:
-            report.note("unknown command; /help lists them (nothing was sent)")
+            say("unknown command; /help lists them (nothing was sent)", style="dim")
             continue
         if not entered:
             continue
 
-        report.console.print(Text(chat.model, style="bold magenta"))
+        report.console.print()
+        say(Text(chat.model, style="bold magenta"))
         try:
             with keyboard.quiet(), streamed_markdown() as show:
                 reply = chat.reply(conversation.messages(entered), show)
         except openai.APIStatusError as error:
-            report.line(report.http(error.status_code), f" {error.message}")
+            say(Text.assemble(report.http(error.status_code), f" {error.message}"))
             continue
         except openai.APIConnectionError as error:  # also a connection dropped mid-reply
-            report.line(("the gateway stopped answering: ", "red"), str(error))
+            say(Text.assemble(("the gateway stopped answering: ", "red"), str(error)))
             continue
         except openai.APIError as error:  # any other, e.g. an error event mid-stream
-            report.line(("the reply failed: ", "red"), error.message)
+            say(Text.assemble(("the reply failed: ", "red"), error.message))
             continue
-        report.note(stats(reply))
+        say(stats(reply), style="dim")
         if reply.text:
             conversation.record(entered, reply.text)

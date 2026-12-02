@@ -9,7 +9,18 @@ from rich.console import Console
 from rich.text import Text
 
 from llm_bonsai import report
-from llm_bonsai.commands.chat import Command, parse, readline_prompt, split_typed, stats, streamed_markdown
+from llm_bonsai.commands.chat import (
+    MARGIN,
+    Command,
+    parse,
+    readline_prompt,
+    rows_taken,
+    say,
+    split_typed,
+    stats,
+    streamed_markdown,
+    your_message,
+)
 from llm_bonsai.config.lab_config import LabConfig
 from llm_bonsai.core.chat import Chat, Conversation, Reply, default_model
 from llm_bonsai.core.teams import default_as, key_holder, planned, without_budget
@@ -141,6 +152,34 @@ def test_readline_gets_the_prompt_with_its_colour_codes_marked_as_taking_no_widt
 
     monkeypatch.setattr(report, "console", Console(file=io.StringIO(), force_terminal=False))
     assert readline_prompt(Text("you ", style="bold green")) == "you "  # piped: nothing to mark
+
+
+def test_your_message_sits_on_the_right_inside_the_margin_and_wraps_at_two_thirds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    out = io.StringIO()
+    width = 40
+    monkeypatch.setattr(report, "console", Console(file=out, width=width))
+    say(your_message("hi"))
+    say(your_message("a message long enough to wrap well before the left edge"))
+    rows = [row.rstrip() for row in out.getvalue().splitlines()]
+    edge = width - MARGIN
+    assert rows[:2] == ["you".rjust(edge), "hi".rjust(edge)]
+    assert all(len(row) == edge for row in rows)  # flush right, inside the margin
+    assert max(len(row.strip()) for row in rows[2:]) == (width - 2 * MARGIN) * 2 // 3
+
+
+@pytest.mark.parametrize(
+    ("typed", "rows"),
+    [
+        ("› hi", 1),
+        ("x" * 80, 1),
+        ("x" * 81, 2),
+        ("› a" + "語" * 78 + "b", 3),
+    ],  # the last: 160 cells, a wide character pushed past the edge
+)
+def test_the_rows_a_typed_line_took_follow_the_terminals_wrapping(typed: str, rows: int) -> None:
+    assert rows_taken(typed, 80) == rows
 
 
 def test_an_answer_taller_than_the_terminal_is_printed_once(monkeypatch: pytest.MonkeyPatch) -> None:
