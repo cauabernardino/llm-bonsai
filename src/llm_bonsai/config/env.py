@@ -1,6 +1,6 @@
 """Credentials as a .env file: what `credentials backup` writes and `credentials import` reads.
 
-The lab itself keeps them in the cluster (clients/credentials.py); a file is only a copy.
+The platform itself keeps them in the cluster (clients/credentials.py); a file is only a copy.
 """
 
 import os
@@ -19,7 +19,7 @@ def read(path: Path) -> dict[str, str]:
 
 
 def write(path: Path, values: Mapping[str, str]) -> None:
-    """A new file, readable by its owner only: it holds every password and key of the lab."""
+    """A new file, readable by its owner only: it holds every password and key of the platform."""
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     try:
         os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))  # created private, never reused

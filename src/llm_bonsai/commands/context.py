@@ -1,4 +1,4 @@
-"""What a command takes from the Typer context: the Lab the root command opened."""
+"""What a command takes from the Typer context: the `Lab` the root command opened."""
 
 import typer
 
@@ -16,7 +16,7 @@ def lab_of(ctx: typer.Context) -> Lab:
 
 
 def on_lab_host(lab: Lab) -> str:
-    """on the lab host <name>, when the lab runs on another machine; nothing on the lab host itself."""
+    """on the lab host <name>, when the platform runs on another machine; nothing on the lab host itself."""
     host = lab.kube.remote_host()
     return f" on the lab host {host}" if host else ""
 

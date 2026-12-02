@@ -46,7 +46,9 @@ def test_component_secrets_come_from_the_credentials_not_the_shell(monkeypatch: 
 
 def test_a_missing_value_names_the_step_that_writes_it() -> None:
     lab = held(LITELLM_MASTER_KEY="sk-x")
-    with pytest.raises(LabError, match=r"missing from the lab's credentials \(kube-system/llm-bonsai-credentials\); "):
+    with pytest.raises(
+        LabError, match=r"missing from the platform's credentials \(kube-system/llm-bonsai-credentials\); "
+    ):
         credentials.kubernetes_secrets(lab)
     with pytest.raises(LabError, match="run `llm-bonsai setup teams`"):
         lab.get("LITELLM_KEY_SUPPORT_BOT")

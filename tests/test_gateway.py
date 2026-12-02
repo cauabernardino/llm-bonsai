@@ -310,7 +310,7 @@ def test_prune_asks_first_and_stops_when_refused(tmp_path: Path) -> None:
 def test_prune_leaves_alone_what_setup_teams_didnt_make(tmp_path: Path) -> None:
     env = held()
     env.set(SCRAPE_KEY_ENV, "sk-scrape")
-    # UI-made teams whose names map onto keys the lab uses, and one with no alias at all.
+    # UI-made teams whose names map onto keys the platform uses, and one with no alias at all.
     fake = FakeLiteLLM({"prometheus": "id-prom", "support_bot": "id-sb"})
     fake.unnamed.append("id-anonymous")
     fake.members["id-prom"] = {"carol"}

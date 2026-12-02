@@ -4,7 +4,20 @@
 
 > A real GenAI platform, deliberately kept tiny. Same structure, carefully pruned to fit small machines.
 
-llm-bonsai runs the core of a GenAI platform on your laptop, in a local Kubernetes cluster, with **no paid API keys** needed: add your own provider's, if you like, for real costs. Every piece is the real thing (official images and charts, real config), shrunk to one replica, small models and tight limits. One CLI, `llm-bonsai`, builds the lab and pokes at it, explaining what each run showed. It's a home lab for learning, not a production setup.
+llm-bonsai runs the core of a GenAI platform in a small Kubernetes cluster: an OpenAI-compatible endpoint with keys, budgets, traces and evals, in front of local models and, if you add them, your own provider keys.
+
+- **Run it on your laptop,** or on a spare machine at home that your laptop drives.
+- **One lab config, one CLI.** `bonsai.toml` describes the platform: its models, teams and ports (a spare machine adds `host.toml`, for what it publishes). `llm-bonsai` builds the platform from it, checks it, and explains what each run showed, with real numbers.
+- **Real components, shrunk.** Official images and charts with real config, at one replica, small models and tight limits. No paid API key needed.
+- **Opinionated.** One tool for each job (LiteLLM, Ollama, Langfuse, Prometheus, Traefik, on minikube), wired one way. The lab config changes the models, teams and ports, not the pieces. Why each choice was made is written down in [the ADRs](docs/adr/) and [How it's built](docs/how-its-built.md).
+
+It's a home setup for exploring, not for production: one replica of everything, generated dev-only credentials, and network access meant for a trusted home network.
+
+## Who it's for
+
+- **Platform engineers** who want to see a gateway, per-team budgets, tracing and evals working together.
+- **Developers building on LLMs** who want a local OpenAI-compatible endpoint with real keys, limits and traces.
+- **Anyone learning how a GenAI platform fits together**, by poking at a running one: the probes exhaust budgets, kill pods and overload the model, then say what happened.
 
 | Component | Plays the role of | Namespace |
 |---|---|---|
@@ -26,6 +39,10 @@ flowchart LR
 ```
 
 ## Quick start
+
+Two ways to run it: [on one machine](#on-one-machine), your laptop or desktop, or [on a spare machine at home](#on-a-spare-machine-at-home) that your laptop drives.
+
+### On one machine
 
 You need:
 
@@ -62,13 +79,34 @@ PASS  failed call traced in Langfuse (4.2s): ERROR generation: litellm.APIConnec
 all smoke checks passed
 ```
 
-Every step is safe to re-run, and each runs on its own (`llm-bonsai setup --help`). After editing the [lab config](docs/configuration.md#the-lab-config), `llm-bonsai apply` reruns only the steps the change needs. When you're done, `llm-bonsai teardown` removes the lab and its data but keeps the cluster, and `teardown --cluster` deletes the cluster too. Both ask first.
+Every step is safe to re-run, and each runs on its own (`llm-bonsai setup --help`). After editing the [lab config](docs/configuration.md#the-lab-config), `llm-bonsai apply` reruns only the steps the change needs. When you're done, `llm-bonsai teardown` removes the platform and its data but keeps the cluster, and `teardown --cluster` deletes the cluster too. Both ask first.
 
-- **On a spare machine:** the lab can run on a lab host on your network, a 16 GB Linux notebook for instance, and you use it from your laptop. [Installing](docs/install.md#a-lab-host-and-a-workstation) walks through it, from preparing the lab host to trusting its CA.
+### On a spare machine at home
+
+A lab host, such as a 16 GB Linux notebook without a desktop, runs the cluster and publishes it to your network. Your laptop, the workstation, drives it over the Kubernetes API and opens its pages over HTTPS:
+
+```bash
+# on the lab host: Docker, kubectl, helm, minikube and the CLI installed
+llm-bonsai config init --host     # host.toml: uncomment [publish]; domain = "192-168-1-20.sslip.io" needs no DNS
+llm-bonsai setup preflight
+llm-bonsai setup cluster          # publishes HTTPS and the Kubernetes API to your network
+
+# on your laptop: kubectl, helm and the CLI installed
+llm-bonsai join you@<lab host>    # this laptop's own certificate, over SSH
+llm-bonsai setup all              # the platform, plus an ingress with TLS from the platform's own CA
+llm-bonsai probe smoke
+llm-bonsai ui                     # lists the pages' URLs
+# then trust ~/.config/llm-bonsai/ca.crt in your browser (Installing, step 8)
+```
+
+[Installing](docs/install.md#a-lab-host-and-a-workstation) walks through each step, from preparing the lab host and picking a domain to trusting the CA. [Hardening](docs/hardening.md) then narrows who on your network reaches it.
+
+### Notes
+
 - **On Linux:** tested end to end on Debian 13 on a 16 GB notebook without a desktop (Docker Engine 29.10, kubectl 1.37, helm 4.3, minikube 1.39). [Installing](docs/install.md#1-prepare-a-linux-lab-host) lists what to install.
 - **On macOS:** use Homebrew's `kubectl`; the one Docker Desktop ships can be too old. Tested end to end on macOS 26 on Apple Silicon (24 GB, Docker Engine 29.9, kubectl 1.37, helm 4.3, minikube 1.39).
 - **Upgrading and uninstalling:** see [Installing](docs/install.md#upgrading-and-uninstalling).
-- **Your other clusters are safe:** the lab has its own kube context, and every command names it. See [Configuration](docs/configuration.md) for that, for where the credentials live, and for changing the models, teams or ports.
+- **Your other clusters are safe:** the platform has its own kube context, and every command names it. See [Configuration](docs/configuration.md) for that, for where the credentials live, and for changing the models, teams or ports.
 
 ## What to try
 
@@ -112,7 +150,7 @@ Every command takes `--help`, and `llm-bonsai -v <command>` echoes each `kubectl
 
 ## Where to look
 
-`llm-bonsai ui` opens the web pages until Ctrl-C, on these default URLs (`llm-bonsai config show` has yours). With [network exposure](docs/install.md#a-lab-host-and-a-workstation), an ingress serves them over HTTPS to other machines instead, and `ui` lists where. The passwords are in the lab's [credentials](docs/configuration.md#credentials): `llm-bonsai credentials show LITELLM_UI_PASSWORD` prints one.
+`llm-bonsai ui` opens the web pages until Ctrl-C, on these default URLs (`llm-bonsai config show` has yours). With [network exposure](docs/install.md#a-lab-host-and-a-workstation), an ingress serves them over HTTPS to other machines instead, and `ui` lists where. The passwords are in the platform's [credentials](docs/configuration.md#credentials): `llm-bonsai credentials show LITELLM_UI_PASSWORD` prints one.
 
 | Page | URL | Log in with |
 |---|---|---|
@@ -128,16 +166,16 @@ A short tour:
 4. **App and gateway in one trace:** follow the link `probe app` prints. Its spans and the gateway's call share a trace through one `traceparent` header.
 5. **Prompt versions and experiments:** Langfuse → Prompts → `support-answer`. Then `probe eval` and `probe eval --prompt strict`: the second prints a link comparing the two runs side by side.
 6. **Your own eval suite:** `llm-bonsai eval init capitals`, then `llm-bonsai eval run capitals`. Edit `[prompt]` in `evals/capitals.toml` (in the lab home) and run it again: Langfuse → Prompts → `eval-capitals` has both versions, and the run prints a link comparing it with the first.
-7. **Metrics:** after `llm-bonsai setup prometheus`, Prometheus → Status → Targets shows the gateway pod `UP`. [Using the lab](docs/using-the-lab.md#metrics) has queries to paste.
+7. **Metrics:** after `llm-bonsai setup prometheus`, Prometheus → Status → Targets shows the gateway pod `UP`. [Using the platform](docs/using-the-lab.md#metrics) has queries to paste.
 
 ## At scale
 
-The lab works at small scale. A platform for many teams and real traffic keeps the same shape, with more of each piece and guards around it:
+The platform works at small scale. A platform for many teams and real traffic keeps the same shape, with more of each piece and guards around it:
 
 - a gateway with several replicas sharing a highly available Redis (`probe replicas` shows why);
 - vLLM on GPU node pools, scaled on queue depth rather than CPU (`probe load` shows why);
 - Langfuse on a replicated ClickHouse cluster, and eval suites run in CI on every prompt change;
-- single sign-on in front of every page, where the lab's network exposure has each page's own login;
+- single sign-on in front of every page, where the platform's network exposure has each page's own login;
 - Argo CD applying all of it from git.
 
 [The same platform, at scale](docs/at-scale.md) goes through it piece by piece.
@@ -146,9 +184,9 @@ The lab works at small scale. A platform for many teams and real traffic keeps t
 
 - [How it's built](docs/how-its-built.md): the path of one request, then phase by phase with real output and the lessons, from why the node overstates its size to why model servers scale on queue depth.
 - [At scale](docs/at-scale.md): what each piece would change on a bigger platform, and which probe shows why.
-- [Using the lab yourself](docs/using-the-lab.md): `chat`, `curl` and the OpenAI SDK against the gateway, `usage` per team, member and model, your own eval suites, and PromQL for its metrics.
+- [Using the platform yourself](docs/using-the-lab.md): `chat`, `curl` and the OpenAI SDK against the gateway, `usage` per team, member and model, your own eval suites, and PromQL for its metrics.
 - [Installing](docs/install.md): step by step, on one machine, or on a lab host on your network used from a workstation.
-- [Configuration](docs/configuration.md): the lab home, every setting in `bonsai.toml` (ports, models, teams) and `host.toml` (the cluster's size, what it publishes), and how the lab stays in its own cluster.
+- [Configuration](docs/configuration.md): the lab home, every setting in `bonsai.toml` (ports, models, teams) and `host.toml` (the cluster's size, what it publishes), and how the platform stays in its own cluster.
 - [Memory budget](docs/memory.md): what each piece uses, idle and at peak.
 - [Troubleshooting](docs/troubleshooting.md): known symptoms, causes and fixes.
 - [Pinned versions](docs/pinned-versions.md): every chart, image and tool version.
@@ -157,7 +195,7 @@ The lab works at small scale. A platform for many teams and real traffic keeps t
 
 ## Security
 
-All credentials are random, dev-only values, kept in one Secret in the lab's cluster. No real provider key is ever needed; one you add for a [provider's model group](docs/configuration.md#a-providers-models-with-your-key) stays in the gateway, and clients only hold the gateway's keys. By default nothing listens beyond this machine: the web pages are reached only through `kubectl port-forward` on loopback. With [network exposure](docs/install.md#a-lab-host-and-a-workstation), which you turn on, other machines on your network reach the pages over HTTPS through an ingress, each page behind a login of its own (the LiteLLM UI's isn't the master key), and the Kubernetes API with a certificate per workstation. [Hardening](docs/hardening.md) narrows that to your LAN and your workstations. Inside the cluster, network policies keep each namespace to itself: the gateway's Valkey has no password, and only the gateway's namespace reaches it.
+All credentials are random, dev-only values, kept in one Secret in the platform's cluster. No real provider key is ever needed; one you add for a [provider's model group](docs/configuration.md#a-providers-models-with-your-key) stays in the gateway, and clients only hold the gateway's keys. By default nothing listens beyond this machine: the web pages are reached only through `kubectl port-forward` on loopback. With [network exposure](docs/install.md#a-lab-host-and-a-workstation), which you turn on, other machines on your network reach the pages over HTTPS through an ingress, each page behind a login of its own (the LiteLLM UI's isn't the master key), and the Kubernetes API with a certificate per workstation. [Hardening](docs/hardening.md) narrows that to your LAN and your workstations. Inside the cluster, network policies keep each namespace to itself: the gateway's Valkey has no password, and only the gateway's namespace reaches it.
 
 ## License
 

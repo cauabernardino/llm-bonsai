@@ -3,7 +3,7 @@
 Each such step records the inputs it applied (Ollama's values, the gateway's model list, Langfuse's URL, the
 ingress's domain, the planned teams) as canonical JSON, under its name in one ConfigMap. `apply` compares them
 with what the lab config and the lab host ask for now, and reruns only the steps that differ. Every machine
-that drives the lab reads the same record, so a step run from one machine counts on all of them.
+that drives the platform reads the same record, so a step run from one machine counts on all of them.
 """
 
 import json
@@ -29,10 +29,10 @@ def record(kube: Kube, step: str, value: object) -> None:
 
 
 def forget(kube: Kube, step: str | None = None) -> None:
-    """One step's record, when what it applied no longer follows the lab config; or all of them, with the lab."""
+    """One step's record, when what it applied no longer follows the lab config; or all of them, with the platform."""
     if step is None:
         kube.kubectl("delete", "configmap", CONFIGMAP, "--ignore-not-found", namespace=NAMESPACE)
-        # The lab config stays shared: it's the file to set the lab up again with, not a record of what runs.
+        # The lab config stays shared: it's the file to set the platform up again with, not a record of what runs.
     elif step in recorded(kube):
         kube.patch_configmap(NAMESPACE, CONFIGMAP, {step: None})
 

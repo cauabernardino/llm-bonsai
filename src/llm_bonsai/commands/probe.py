@@ -1,4 +1,4 @@
-"""`llm-bonsai probe`: poke the running lab and explain what happened."""
+"""`llm-bonsai probe`: poke the running platform and explain what happened."""
 
 from typing import Annotated
 
@@ -12,7 +12,7 @@ from llm_bonsai.core.probes import cache, chaos, evaluation, fallback, limits, l
 
 app = typer.Typer(
     rich_markup_mode="markdown",
-    help="Poke the running lab and explain what happened.",
+    help="Poke the running platform and explain what happened.",
     no_args_is_help=True,
 )
 
@@ -22,7 +22,7 @@ def where(ctx: typer.Context) -> None:
     host = lab_of(ctx).kube.remote_host()
     if host:
         report.note(
-            f"Probing the lab on the lab host {host}: every request crosses the network to it, "
+            f"Probing the platform on the lab host {host}: every request crosses the network to it, "
             "through a port-forward over its Kubernetes API, so timings include that hop."
         )
 

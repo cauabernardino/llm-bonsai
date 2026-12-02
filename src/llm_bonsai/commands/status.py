@@ -1,4 +1,4 @@
-"""`llm-bonsai status`: the node and each piece of the lab, with the memory each uses against its limit."""
+"""`llm-bonsai status`: the node and each piece of the platform, with the memory each uses against its limit."""
 
 from collections.abc import Sequence
 
@@ -35,10 +35,10 @@ def memory_total(statuses: Sequence[ComponentStatus]) -> str:
     total = gib(sum(status.memory_used or 0 for status in statuses))
     unmeasured = [s.component.name for s in statuses if s.pods and s.memory_used is None]
     if not unmeasured:
-        return f"The lab's pods use {total} GiB in all."
+        return f"The platform's pods use {total} GiB in all."
     # metrics-server samples about once a minute, so a new pod has no figure yet.
     missing = ", ".join(unmeasured)
-    return f"The lab's pods use {total} GiB, not counting {missing}: metrics-server hasn't measured them yet."
+    return f"The platform's pods use {total} GiB, not counting {missing}: metrics-server hasn't measured them yet."
 
 
 def node_line(node: Node, metrics: NodeMetrics | None) -> list[str | tuple[str, str]]:
@@ -113,7 +113,7 @@ def show(kube: Kube) -> bool:
 
 
 def command(ctx: typer.Context) -> None:
-    """Show the node and each piece of the lab: pods ready, restarts, memory used. Read-only, kubectl only.
+    """Show the node and each piece of the platform: pods ready, restarts, memory used. Read-only, kubectl only.
 
     Exits with 1 when the node or a required piece isn't ready. Whether the gateway answers requests is
     `probe smoke`'s job.

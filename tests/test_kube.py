@@ -550,7 +550,7 @@ def test_every_page_gets_an_ingress_on_its_host_and_only_prometheus_gets_basic_a
         "gateway-not-found": "gateway-not-found@kubernetescrd",
         "prometheus": "observability-prometheus-basic-auth@kubernetescrd",
     }
-    # Everything it makes in the lab's namespaces carries the labels teardown deletes it by.
+    # Everything it makes in the platform's namespaces carries the labels teardown deletes it by.
     assert all(o["metadata"]["labels"] == ingress.LABELS for o in objects)
     (auth,) = (o for o in objects if o["kind"] == "Secret")
     assert auth["type"] == "kubernetes.io/basic-auth"
@@ -631,7 +631,7 @@ def test_the_lab_host_is_named_with_how_it_is_reached_from_another_machine(tmp_p
 
 
 def remote_kube(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Kube:
-    """A Kube for a lab on another machine, whose kubeconfig points at https://bonsai.lan:16443."""
+    """A Kube for a platform on another machine, whose kubeconfig points at https://bonsai.lan:16443."""
 
     def run(*cmd: str, **kwargs: object) -> str:
         if "get-contexts" in cmd:

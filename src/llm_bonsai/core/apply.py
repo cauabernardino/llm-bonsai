@@ -62,7 +62,7 @@ def teams_inputs(config: LabConfig) -> list[object]:
 @dataclass(frozen=True)
 class Change:
     step: str
-    recorded: bool  # False: the step has no record yet, from a lab set up before records were kept
+    recorded: bool  # False: the step has no record yet, from a platform set up before records were kept
 
     def describe(self) -> str:
         why = STEPS[self.step] if self.recorded else f"{STEPS[self.step]}; no record of an earlier run"
@@ -75,14 +75,14 @@ def plan(wanted: Mapping[str, str], recorded: Mapping[str, str]) -> list[Change]
 
 
 def changes(kube: Kube, config: LabConfig, publish: Publish | None) -> list[Change] | None:
-    """The steps to rerun on the lab now; None when there's no lab to bring up to date (`setup all` first)."""
+    """The steps to rerun on the platform now; None when there's no platform to bring up to date (`setup all` first)."""
     if not lab_installed(kube):
         return None
     return plan(wanted(config, publish), applied.recorded(kube))
 
 
 def lab_installed(kube: Kube) -> bool:
-    """Whether the gateway runs: without it, there's a lab to set up, not one to bring up to date."""
+    """Whether the gateway runs: without it, there's a platform to set up, not one to bring up to date."""
     return bool(kube.kubectl("get", "pods", "-l", GATEWAY_POD_LABELS, "-o", "name", namespace=GATEWAY_NAMESPACE))
 
 

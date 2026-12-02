@@ -1,4 +1,4 @@
-"""kubectl and helm, pinned to the lab's context."""
+"""kubectl and helm, pinned to the platform's context."""
 
 import base64
 import json
@@ -17,10 +17,13 @@ from llm_bonsai.models.lab import Chart
 
 def missing_context(context: str, kubeconfig: Path | None) -> str:
     if kubeconfig is not None:
-        return f"no kube context {context!r} in {kubeconfig}; join the lab again with `llm-bonsai join you@<lab host>`"
+        return (
+            f"no kube context {context!r} in {kubeconfig}; "
+            "join the platform again with `llm-bonsai join you@<lab host>`"
+        )
     return (
-        f"no kube context {context!r}: create the lab's cluster with `llm-bonsai setup cluster`. "
-        "A lab created by an earlier llm-bonsai runs in the `minikube` context instead: "
+        f"no kube context {context!r}: create the platform's cluster with `llm-bonsai setup cluster`. "
+        "A platform created by an earlier llm-bonsai runs in the `minikube` context instead: "
         "`export LLM_BONSAI_CONTEXT=minikube`."
     )
 
@@ -30,7 +33,7 @@ def revoked(detail: str) -> LabError | None:
     if f'is forbidden: User "{WORKSTATION_USER_PREFIX}' not in detail:
         return None
     return LabError(
-        "this workstation's certificate no longer grants access to the lab: it was revoked with "
+        "this workstation's certificate no longer grants access to the platform: it was revoked with "
         "`llm-bonsai workstations remove`. `llm-bonsai join you@<lab host>` restores it."
     )
 
@@ -47,7 +50,7 @@ class Kube:
         self._context_found = False
 
     def require_context(self) -> None:
-        """Fail with a pointer to `setup cluster` instead of kubectl's own error when the lab's context is missing."""
+        """Fail with a pointer to `setup cluster`, not kubectl's own error, when the platform's context is missing."""
         if self._context_found:
             return
         contexts = run(*self._kubeconfig_argv("kubectl"), "config", "get-contexts", "-o", "name").split()
@@ -71,12 +74,12 @@ class Kube:
             raise self.lab_host_unreachable(str(error)) or revoked(str(error)) or error from error
 
     def api_server(self) -> str:
-        """The Kubernetes API the lab's context points at, read from the kubeconfig: no request is made."""
+        """The Kubernetes API the platform's context points at, read from the kubeconfig: no request is made."""
         self.require_context()
         return run(*self.kubectl_argv(), "config", "view", "--minify", "-o", "jsonpath={.clusters[0].cluster.server}")
 
     def remote_host(self) -> str | None:
-        """The lab host's name when the lab runs on another machine; None on the lab host."""
+        """The lab host's name when the platform runs on another machine; None on the lab host."""
         if self.location.on_lab_host:
             return None
         server = self.api_server()

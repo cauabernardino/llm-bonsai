@@ -2,18 +2,18 @@
 
 A small but real GenAI platform (gateway, self-hosted models, tracing and evals) that runs in a local Kubernetes cluster, built and examined by one CLI.
 
-## The lab
+## The platform
 
-**Lab**:
-One running installation of the platform in its own cluster context.
-_Avoid_: environment, deployment, stack
+**Platform**:
+One running installation of llm-bonsai in its own cluster context: the gateway, its models, tracing and evals. Small in scale, but a platform. The older word survives in three terms (lab host, lab home, lab config) and in the team `lab`, which is what the platform serves.
+_Avoid_: lab (on its own), environment, deployment, stack
 
 **Lab host**:
-The machine that runs a lab's cluster. With network exposure, other machines use and manage the lab through it.
+The machine that runs a platform's cluster. With network exposure, other machines use and manage the platform through it.
 _Avoid_: server, node (that is Kubernetes')
 
 **Workstation**:
-The machine you work from: it holds the lab config and drives the lab over the Kubernetes API, with a certificate of its own that `join` issues and `workstations remove` revokes. On one machine, the lab host is its own workstation.
+The machine you work from: it holds the lab config and drives the platform over the Kubernetes API, with a certificate of its own that `join` issues and `workstations remove` revokes. On one machine, the lab host is its own workstation.
 _Avoid_: controller (that's Kubernetes'), client, remote
 
 **Host config**:
@@ -21,11 +21,11 @@ The lab host's `host.toml`: how big its cluster is, and what it publishes to the
 _Avoid_: machine config, cluster config
 
 **Lab home**:
-The directory holding a machine's files for a lab: its lab config, eval suites, host config on the lab host, and kubeconfig on a workstation.
+The directory holding a machine's files for a platform: its lab config, eval suites, host config on the lab host, and kubeconfig on a workstation.
 _Avoid_: config dir, workspace
 
 **Shared lab config**:
-The `bonsai.toml` last applied to the lab, from whichever workstation, kept in the cluster with who applied it. `config pull` takes it into a lab home.
+The `bonsai.toml` last applied to the platform, from whichever workstation, kept in the cluster with who applied it. `config pull` takes it into a lab home.
 _Avoid_: remote config, synced config
 
 **Apply**:
@@ -33,23 +33,23 @@ Rerunning only the setup steps whose part of the lab config changed since they l
 _Avoid_: sync, deploy, reconcile (in output)
 
 **Credentials**:
-The lab's passwords and keys: one Secret in the cluster, `kube-system/llm-bonsai-credentials`, shared by every machine that drives the lab. `credentials backup` copies them to a file.
+The platform's passwords and keys: one Secret in the cluster, `kube-system/llm-bonsai-credentials`, shared by every machine that drives the platform. `credentials backup` copies them to a file.
 _Avoid_: secrets (those are Kubernetes'), .env
 
 **Lab config**:
-The user's hand-written description of their lab: its model groups, teams, and the local ports `ui` serves pages on. When it is absent, the built-in defaults apply.
+The user's hand-written description of their platform: its model groups, teams, and the local ports `ui` serves pages on. When it is absent, the built-in defaults apply.
 _Avoid_: settings, values
 
 **Component**:
-One installable piece of the lab, such as the gateway, Ollama or Langfuse, and the pods that run it. It is not a Kubernetes Service, which is one of the objects a component installs.
+One installable piece of the platform, such as the gateway, Ollama or Langfuse, and the pods that run it. It is not a Kubernetes Service, which is one of the objects a component installs.
 _Avoid_: app, release
 
 **Domain**:
-The host name other machines reach a published lab on, set in the host config's `[publish]`; each page has a host under it, such as `langfuse.<domain>`. With local exposure it is `localhost`.
+The host name other machines reach a published platform on, set in the host config's `[publish]`; each page has a host under it, such as `langfuse.<domain>`. With local exposure it is `localhost`.
 _Avoid_: hostname, URL, base URL
 
 **Exposure**:
-Who can reach the lab's web pages. With local exposure, only this machine, through port-forwards on loopback. With network exposure, other machines too, through an ingress over HTTPS. The lab host decides it: `[publish]` in its host config.
+Who can reach the platform's web pages. With local exposure, only this machine, through port-forwards on loopback. With network exposure, other machines too, through an ingress over HTTPS. The lab host decides it: `[publish]` in its host config.
 _Avoid_: mode, visibility
 
 ## The gateway
@@ -75,7 +75,7 @@ A group of members that owns keys and shares limits and a budget.
 _Avoid_: tenant, org, project
 
 **Probe team**:
-A team the lab always creates, with fixed limits that the probes rely on. It is never configured or pruned by the user.
+A team the platform always creates, with fixed limits that the probes rely on. It is never configured or pruned by the user.
 _Avoid_: demo team, test team, default team
 
 **Member**:
@@ -94,10 +94,10 @@ _Avoid_: user (on its own), customer
 Requests, tokens and spend, attributed to teams and end users over a time window.
 _Avoid_: spend (that is only the money part), consumption
 
-## Examining the lab
+## Examining the platform
 
 **Probe**:
-A command that does something to the lab and explains, from what it measured, what just happened. `probe smoke` is the pass/fail one.
+A command that does something to the platform and explains, from what it measured, what just happened. `probe smoke` is the pass/fail one.
 _Avoid_: demo
 
 **Eval suite**:

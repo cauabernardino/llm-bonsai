@@ -1,4 +1,4 @@
-"""Workstations: the machines that drive the lab, each with a client certificate of its own (docs/adr/0003).
+"""Workstations: the machines that drive the platform, each with a client certificate of its own (docs/adr/0003).
 
 `join`, on the workstation, makes a private key that never leaves it and sends only a certificate signing
 request, over SSH, to `workstations add` on the lab host. That submits it to the cluster's
@@ -28,7 +28,7 @@ from llm_bonsai.clients.kube import Kube
 from llm_bonsai.config.access import Access
 from llm_bonsai.errors import LabError
 
-# What minikube's API server certificate names: the published port is reached by the lab's domain instead.
+# What minikube's API server certificate names: the published port is reached by the platform's domain instead.
 TLS_SERVER_NAME = "control-plane.minikube.internal"
 OBJECT_PREFIX = "llm-bonsai-workstation-"  # the CertificateSigningRequest and the ClusterRoleBinding
 LABELS = {PART_OF_LABEL: PART_OF, COMPONENT_LABEL: "workstation"}
@@ -77,7 +77,7 @@ class Issued(BaseModel):
 
 
 def kubeconfig(issued: Issued, key: ec.EllipticCurvePrivateKey, context: str) -> dict[str, Any]:
-    """Named after this machine's kube context for the lab, which may not be the lab host's."""
+    """Named after this machine's kube context for the platform, which may not be the lab host's."""
     key_pem = key.private_bytes(
         serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
     )
@@ -109,7 +109,7 @@ def kubeconfig(issued: Issued, key: ec.EllipticCurvePrivateKey, context: str) ->
     }
 
 
-# On the lab host, or any machine with the lab's admin rights.
+# On the lab host, or any machine with the platform's admin rights.
 
 
 def issue(kube: Kube, access: Access, name: str, request_pem: str, address: str, renew: bool = False) -> Issued:

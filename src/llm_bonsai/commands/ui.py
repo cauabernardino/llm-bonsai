@@ -1,4 +1,4 @@
-"""`llm-bonsai ui`: the lab's web pages, forwarded to this machine until Ctrl-C, or served by its ingress."""
+"""`llm-bonsai ui`: the platform's web pages, forwarded to this machine until Ctrl-C, or served by its ingress."""
 
 import threading
 
@@ -21,37 +21,37 @@ from llm_bonsai.core.pages import (
 )
 from llm_bonsai.errors import LabError
 
-LOGINS = "Logins name the lab's credentials: `llm-bonsai credentials show NAME` prints one."
+LOGINS = "Logins name the platform's credentials: `llm-bonsai credentials show NAME` prints one."
 
 
 def command(ctx: typer.Context) -> None:
     """Serve Langfuse, the LiteLLM UI and, if installed, Prometheus to your browser, until Ctrl-C.
 
     They are served on localhost, on the ports in the lab config (default 3000, 4000 and 9090). When the
-    lab host publishes the lab, its ingress serves them already, and this lists where.
+    lab host publishes the platform, its ingress serves them already, and this lists where.
     """
     lab = lab_of(ctx)
     kube, access = lab.kube, lab.access
     selected = pages(access, prometheus_installed(kube))
     warnings = [domain_warning(access), login_mismatch(installed_langfuse_url(kube), access.langfuse_url)]
     if access.network and not ingress_installed(kube):
-        warnings.append("the lab has no ingress yet; run `llm-bonsai setup ingress`")
+        warnings.append("the platform has no ingress yet; run `llm-bonsai setup ingress`")
     for warning in warnings:
         if warning:
             report.line(("warning: ", "bold yellow"), warning)
     if access.network:
-        report.console.print(pages_table(selected, f"Served by the lab's ingress{on_lab_host(lab)}"))
+        report.console.print(pages_table(selected, f"Served by the platform's ingress{on_lab_host(lab)}"))
         report.note(LOGINS)
         ca = lab.location.home / CA_FILE
         if ca.is_file():
-            report.note(f"Signed by the lab's CA: trust {ca} where you open them.")
+            report.note(f"Signed by the platform's CA: trust {ca} where you open them.")
         return
     busy = [page.port for page in selected if port_in_use(page.port)]
     if busy:
         raise LabError(f"port {' and '.join(map(str, busy))} already in use (an old `kubectl port-forward`?)")
     try:
         for page in selected:
-            lab.tunnels.forward(page.service, page.port)  # closed with the Lab when the command ends
+            lab.tunnels.forward(page.service, page.port)  # closed with the `Lab` when the command ends
         report.console.print(pages_table(selected, "Forwarded to this machine"))
         report.note(LOGINS)
         report.note("Ctrl-C closes them.")

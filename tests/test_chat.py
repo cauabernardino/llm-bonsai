@@ -69,7 +69,7 @@ def test_as_names_a_team_or_one_of_its_members() -> None:
     teams = planned(CONFIG)
     assert key_holder(teams, "support-bot").env_var == "LITELLM_KEY_SUPPORT_BOT"
     assert key_holder(teams, "search/alice").env_var == "LITELLM_KEY_SEARCH_ALICE"
-    with pytest.raises(LabError, match="no team 'serch'; the lab has payments-ai, support-bot, search"):
+    with pytest.raises(LabError, match="no team 'serch'; the platform has payments-ai, support-bot, search"):
         key_holder(teams, "serch")
     with pytest.raises(LabError, match=r"no member 'bob' in the lab config \(its members: search/alice\)"):
         key_holder(teams, "search/bob")

@@ -1,4 +1,4 @@
-"""What the lab is made of: Services, Helm releases, the components `status` reports on, and teams."""
+"""What the platform is made of: Services, Helm releases, the components `status` reports on, and teams."""
 
 from typing import Any
 
@@ -25,7 +25,7 @@ class Chart(Record):
 
 
 class Member(Record):
-    """A team member as the gateway knows it: a user in the team, with a key of its own saved to the lab's
+    """A team member as the gateway knows it: a user in the team, with a key of its own saved to the platform's
     credentials as `env_var`. Its limits apply to its key, within the team's."""
 
     user_id: str
@@ -40,7 +40,7 @@ class Member(Record):
 
 
 class Component(Record):
-    """A piece of the lab `status` reports on: the pods in `namespace` matching `selector`."""
+    """A piece of the platform `status` reports on: the pods in `namespace` matching `selector`."""
 
     name: str
     namespace: str
@@ -50,7 +50,7 @@ class Component(Record):
 
 
 class Team(Record):
-    """A gateway team with one long-lived team key, saved to the lab's credentials as `env_var`, and its members.
+    """A gateway team with one long-lived team key, saved to the platform's credentials as `env_var`, and its members.
 
     A team's limits are the team's own, shared by all its keys. A probe team keeps them on its team key
     instead (`limits_on_key`), so the throwaway keys the probes make under it aren't held to them.

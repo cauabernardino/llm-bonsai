@@ -1,4 +1,4 @@
-"""The cluster and each piece of the lab, as Kubernetes sees them.
+"""The cluster and each piece of the platform, as Kubernetes sees them.
 
 Read-only and kubectl only: no port-forwards, so it works while the gateway or Langfuse is down.
 Whether they answer requests is `probe smoke`'s job. A rollout counts as not ready while its new
@@ -126,7 +126,7 @@ def gib(amount: float) -> str:
 
 
 def capacity_note(node: Node, cluster: Cluster) -> str | None:
-    """For the lab's own minikube: with the docker driver the node reports the Docker host's CPUs and
+    """For the platform's own minikube: with the docker driver the node reports the Docker host's CPUs and
     memory, not the smaller cap `setup cluster` gives its container, so `kubectl top` overstates the room."""
     cpus, memory = quantity(node.status.allocatable.get("cpu")), quantity(node.status.allocatable.get("memory"))
     if cpus is None or memory is None or (cpus <= cluster.cpus and memory <= cluster.memory_gib * GIB):

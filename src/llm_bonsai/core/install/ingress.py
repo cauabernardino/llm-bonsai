@@ -1,5 +1,5 @@
 """Network exposure: Traefik serves every page over HTTPS on <page>.<domain>, with a certificate from the
-lab's own CA in cert-manager, and basic auth in front of Prometheus, which has no login of its own.
+platform's own CA in cert-manager, and basic auth in front of Prometheus, which has no login of its own.
 
 Langfuse and the gateway keep their own logins and keys: an outer login would take the Authorization
 header that the gateway's keys and Langfuse's API keys travel in. See docs/adr/0002.
@@ -43,7 +43,7 @@ TLS_CERTIFICATE = "llm-bonsai-tls"  # also in infra/traefik/values.yaml, as the 
 CA_ISSUER = "llm-bonsai-ca"
 CA_FILE = "ca.crt"  # in the lab home: what browsers and clients on other machines trust
 BASIC_AUTH = "prometheus-basic-auth"
-# On what `setup ingress` creates in the lab's namespaces, so `teardown` and local exposure can find it.
+# On what `setup ingress` creates in the platform's namespaces, so `teardown` and local exposure can find it.
 LABELS = {PART_OF_LABEL: PART_OF, COMPONENT_LABEL: "ingress"}
 SELECTOR = ",".join(f"{key}={value}" for key, value in LABELS.items())
 MIDDLEWARE_CRD = "middlewares.traefik.io"
@@ -63,7 +63,7 @@ CERT_MANAGER_API = "cert-manager.io/v1"
 
 
 def ca_objects(access: Access) -> list[dict[str, Any]]:
-    """A CA of the lab's own, started by a self-signed issuer, and the issuer that signs with it.
+    """A CA of the platform's own, started by a self-signed issuer, and the issuer that signs with it.
 
     The CA may only sign names under the domain: clients trust it by hand, and anyone holding the exported
     kubeconfig can read its key, so it must not be able to vouch for any other site.

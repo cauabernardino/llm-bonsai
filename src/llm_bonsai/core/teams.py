@@ -1,5 +1,5 @@
 """The teams on the gateway: the probe teams, then the lab config's, each with a long-lived team key and
-a key per member, all saved to the lab's credentials.
+a key per member, all saved to the platform's credentials.
 
 Safe to re-run: teams are matched by alias and members by user id, and a key already in the credentials is kept
 as long as the gateway still recognises it, with its models and limits updated to match. Teams and
@@ -207,7 +207,7 @@ def key_holder(teams: Sequence[Team], name: str) -> Team | Member:
     alias, slash, member = name.partition("/")
     team = next((team for team in teams if team.alias == alias), None)
     if team is None:
-        raise LabError(f"no team {alias!r}; the lab has {', '.join(team.alias for team in teams)}")
+        raise LabError(f"no team {alias!r}; the platform has {', '.join(team.alias for team in teams)}")
     if not slash:
         return team
     found = next((m for m in team.members if m.user_id == name), None)

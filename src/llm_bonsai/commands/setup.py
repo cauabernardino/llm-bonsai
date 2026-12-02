@@ -1,4 +1,4 @@
-"""`llm-bonsai setup`: build the lab, one step at a time or all at once."""
+"""`llm-bonsai setup`: build the platform, one step at a time or all at once."""
 
 from typing import Annotated
 
@@ -15,7 +15,7 @@ from llm_bonsai.errors import LabError
 
 app = typer.Typer(
     rich_markup_mode="markdown",
-    help="Build the lab, one step at a time or all at once. Every step is safe to re-run.",
+    help="Build the platform, one step at a time or all at once. Every step is safe to re-run.",
     no_args_is_help=True,
 )
 
@@ -33,17 +33,17 @@ def where(ctx: typer.Context) -> None:
     lab = lab_of(ctx)
     host = lab.kube.remote_host()
     if host:
-        report.note(f"Setting up the lab on the lab host {host}, through its Kubernetes API.")
+        report.note(f"Setting up the platform on the lab host {host}, through its Kubernetes API.")
     if ctx.invoked_subcommand in APPLY_LAB_CONFIG:
         confirm_lab_config(lab)
 
 
 def recorded_access(lab: Lab) -> Access:
-    """How people reach the pages, refusing to guess for a network lab whose cluster has no record of its lab
-    host: guessing local would remove its Ingresses and move Langfuse's login to localhost."""
+    """How people reach the pages, refusing to guess for a platform with network exposure whose cluster has no
+    record of its lab host: guessing local would remove its Ingresses and move Langfuse's login to localhost."""
     if lab.host_facts is None and ingress_installed(lab.kube):
         raise LabError(
-            "this cluster serves the lab through an ingress, but has no record of what its lab host publishes; "
+            "this cluster serves the platform through an ingress, but has no record of what its lab host publishes; "
             "run `llm-bonsai setup cluster` on the lab host first"
         )
     return lab.access
@@ -60,7 +60,7 @@ def preflight_command(ctx: typer.Context) -> None:
 
 @app.command("cluster")
 def cluster(ctx: typer.Context) -> None:
-    """Start the lab's own minikube profile as host.toml says (default 6 CPUs, 14 GiB, 40 GB), plus metrics-server.
+    """Start the platform's own minikube profile as host.toml says (default 6 CPUs, 14 GiB, 40 GB), plus metrics-server.
 
     With [publish] in host.toml, a new cluster also publishes the HTTPS and Kubernetes API ports on this
     machine. Either way, what it runs is recorded in the cluster, for workstations.
@@ -90,10 +90,11 @@ def namespaces(ctx: typer.Context) -> None:
 def secrets(
     ctx: typer.Context,
     force: Annotated[
-        bool, typer.Option("--force", help="Generate missing values even if the lab already has its Secrets.")
+        bool, typer.Option("--force", help="Generate missing values even if the platform already has its Secrets.")
     ] = False,
 ) -> None:
-    """Fill the lab's credentials with random dev secrets, keeping existing ones; apply each component's Secrets."""
+    """Fill the platform's credentials with random dev secrets, keeping existing ones; apply each component's
+    Secrets."""
     installer_of(ctx).install_secrets(force)
 
 
@@ -154,14 +155,14 @@ def litellm(
 
 @app.command("ingress")
 def ingress(ctx: typer.Context) -> None:
-    """With network exposure: Traefik, the lab's CA, and an Ingress per page over HTTPS. With local
+    """With network exposure: Traefik, the platform's CA, and an Ingress per page over HTTPS. With local
     exposure: removes the Ingresses."""
     installer_of(ctx).install_ingress(recorded_access(lab_of(ctx)))
 
 
 @app.command("all")
 def all_steps(ctx: typer.Context) -> None:
-    """Run every step from namespaces to teams, in order: the whole lab but its cluster. Safe to re-run."""
+    """Run every step from namespaces to teams, in order: the whole platform but its cluster. Safe to re-run."""
     lab = lab_of(ctx)
     matched: list[bool] = []
 
@@ -176,7 +177,7 @@ def all_steps(ctx: typer.Context) -> None:
         teams.warn_without_budget(lab.config)
 
     installer_of(ctx).install_all(lab.config, recorded_access(lab), then=[("teams", ensure_teams)])
-    if all(matched):  # teams beyond the file left on the gateway: the lab doesn't run it as it is
+    if all(matched):  # teams beyond the file left on the gateway: the platform doesn't run it as it is
         apply.share(lab.kube, lab.config)
 
 
@@ -192,7 +193,7 @@ def teams_command(
     ] = False,
     yes: Annotated[bool, typer.Option("--yes", "-y", help="With --prune, don't ask for confirmation.")] = False,
 ) -> None:
-    """Create the probe teams and the lab config's, with a key per team and member in the lab's credentials.
+    """Create the probe teams and the lab config's, with a key per team and member in the platform's credentials.
 
     Safe to re-run.
     """
@@ -205,7 +206,7 @@ def teams_command(
     with lab.gateway.admin() as admin:
         matches = teams.ensure_teams(admin, lab.credentials, teams.planned(lab.config), prune=prune, confirm=confirm)
     apply.record_teams(lab.kube, lab.config, matches)
-    if matches:  # with teams beyond the file left on the gateway, the lab doesn't run it as it is
+    if matches:  # with teams beyond the file left on the gateway, the platform doesn't run it as it is
         apply.share(lab.kube, lab.config)
     teams.warn_without_budget(lab.config)
 

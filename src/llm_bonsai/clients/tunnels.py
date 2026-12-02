@@ -113,7 +113,7 @@ class PortForward:
         service = f"svc/{self.service.name} in namespace {self.service.namespace}"
         raise LabError(
             f"could not port-forward {service}: {self._last_error or 'no answer'}. "
-            "Is the lab installed and the cluster running? (`llm-bonsai setup all`)"
+            "Is the platform installed and the cluster running? (`llm-bonsai setup all`)"
         )
 
 

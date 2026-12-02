@@ -26,7 +26,7 @@ def ensure_scrape_key(admin: GatewayAdmin, credentials: Credentials) -> str:
 
     key, new = ensure_key(admin, credentials, SCRAPE_KEY_ENV, SCRAPE_KEY_ALIAS, SCRAPE_LIMITS, generate)
     if new:
-        said = f"new key for read-only admin {SCRAPE_USER!r}, limited to /metrics, saved to the lab's credentials"
+        said = f"new key for read-only admin {SCRAPE_USER!r}, limited to /metrics, saved to the platform's credentials"
     else:
         said = f"existing key kept, limited to {', '.join(SCRAPE_LIMITS['allowed_routes'])}"
     report.line((SCRAPE_KEY_ENV, "bold"), f": {said}")

@@ -1,4 +1,4 @@
-"""llm-bonsai: a tiny local GenAI platform lab (LiteLLM + Langfuse + Ollama on Kubernetes)."""
+"""llm-bonsai: a tiny local GenAI platform (LiteLLM + Langfuse + Ollama on Kubernetes)."""
 
 from importlib.metadata import version
 
