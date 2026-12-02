@@ -1,6 +1,6 @@
 # Pinned versions
 
-Everything the lab installs is pinned; nothing floats. The images of the lab's own manifests (Postgres, Valkey, Prometheus) are pinned by digest too; charts pin theirs by tag. To bump one, see [where things live](../CONTRIBUTING.md#where-things-live).
+Everything the platform installs is pinned; nothing floats. The images of the platform's own manifests (Postgres, Valkey, Prometheus) are pinned by digest too; charts pin theirs by tag. To bump one, see [where things live](../CONTRIBUTING.md#where-things-live).
 
 | Component | Version |
 |---|---|

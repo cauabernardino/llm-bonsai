@@ -173,7 +173,7 @@ def answer(request_pem: str) -> str:
 
 
 def join_cluster(monkeypatch: pytest.MonkeyPatch, home: Path, lab_host_says: str = "") -> list[tuple[str, ...]]:
-    """A workstation whose lab context is `my-lab`, a lab host whose login shell prints `lab_host_says` first,
+    """A workstation whose platform context is `my-lab`, a lab host whose login shell prints `lab_host_says` first,
     and a cluster whose ingress has a CA."""
     monkeypatch.setenv("LLM_BONSAI_HOME", str(home))
     monkeypatch.setenv("LLM_BONSAI_CONTEXT", "my-lab")
@@ -262,7 +262,7 @@ def test_join_refuses_on_the_lab_host(monkeypatch: pytest.MonkeyPatch, tmp_path:
     monkeypatch.setenv("LLM_BONSAI_CONTEXT", "llm-bonsai")
 
     def minikube(*cmd: str, **kwargs: object) -> str:
-        return "llm-bonsai\n"  # kubectl's own config has the lab's context
+        return "llm-bonsai\n"  # kubectl's own config has the platform's context
 
     monkeypatch.setattr("llm_bonsai.clients.kube.run", minikube)
     result = CliRunner().invoke(app, ["join", "you@lab", "--name", "mac"])

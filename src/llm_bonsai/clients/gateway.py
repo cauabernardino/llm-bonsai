@@ -203,7 +203,7 @@ class Gateway:
         )
 
     def client_as(self, env_var: str, timeout_s: float | None = None) -> openai.OpenAI:
-        """`client` with the key the lab's credentials hold in `env_var`."""
+        """`client` with the key the platform's credentials hold in `env_var`."""
         return self.client(self._credentials.get(env_var), timeout_s)
 
     @contextmanager

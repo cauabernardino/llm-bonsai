@@ -1,4 +1,4 @@
-"""Dev-only secrets: random values in the lab's credentials, mirrored into each component's Secrets."""
+"""Dev-only secrets: random values in the platform's credentials, mirrored into each component's Secrets."""
 
 import hashlib
 import json
@@ -45,12 +45,12 @@ GENERATORS: dict[str, Callable[[], str]] = {
 UI_SECRET = "litellm-ui"  # noqa: S105 (a Secret's name, not a password)
 PROVIDERS_SECRET = "litellm-providers"  # noqa: S105 (written by `setup litellm`, from the lab config)
 
-# Generated values no database keeps, so `setup secrets` adds them to a lab whose databases already
-# started: a lab made before they existed gets them on its next run.
+# Generated values no database keeps, so `setup secrets` adds them to a platform whose databases already
+# started: a platform made before they existed gets them on its next run.
 ADDABLE_LATER = frozenset({GATEWAY_UI_PASSWORD_ENV})
 
 # The Secrets holding passwords that Postgres and ClickHouse keep from their first start:
-# replacing them breaks the lab until its volumes are wiped.
+# replacing them breaks the platform until its volumes are wiped.
 PERSISTED_SECRETS = (("litellm-db", GATEWAY_NAMESPACE), ("langfuse", OBSERVABILITY_NAMESPACE))
 
 
@@ -66,7 +66,7 @@ def checksum(data: dict[str, str]) -> str:
 
 
 def kubernetes_secrets(credentials: Credentials) -> list[dict[str, Any]]:
-    """Each component's Secrets, built from the lab's credentials alone (never from shell variables)."""
+    """Each component's Secrets, built from the platform's credentials alone (never from shell variables)."""
     db_password = credentials.get("LANGFUSE_DB_PASSWORD")
     redis_password = credentials.get("LANGFUSE_REDIS_PASSWORD")
     s3_password = credentials.get("LANGFUSE_S3_PASSWORD")

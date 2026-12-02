@@ -166,7 +166,7 @@ LEGEND = "lat = time to the full answer, ttft = time to first token; p50 = media
 def takeaways(levels: list[Level], ollama: bool) -> list[str]:
     """What the sweep showed. Assumes every level has successful requests, so its percentiles are set.
 
-    `ollama` says whether the model group is served by the lab's Ollama, whose parallelism is known.
+    `ollama` says whether the model group is served by the platform's Ollama, whose parallelism is known.
     """
     server = "Ollama" if ollama else "the model server"
     by_concurrency = {level.concurrency: level for level in levels}

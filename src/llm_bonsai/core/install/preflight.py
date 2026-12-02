@@ -1,4 +1,4 @@
-"""Check the host against the lab's hard requirements, then say what to do next.
+"""Check the host against the platform's hard requirements, then say what to do next.
 
 Read-only: it never installs or starts anything. Supports macOS and Linux (WSL2 counts as
 Linux); on anything else it reports the OS check as failed instead of crashing.
@@ -27,7 +27,7 @@ SUPPORTED_SYSTEMS = {"Darwin": "macOS", "Linux": "Linux"}
 SUPPORTED_ARCHS = {"arm64": "arm64", "aarch64": "arm64", "x86_64": "amd64", "amd64": "amd64"}
 # Margins on top of the cluster's memory (host.toml). Docker Desktop's VM needs room for Docker's own processes
 # and image unpacking on top of the cluster's limit. Native Docker shares the machine's RAM, and the cluster's
-# limit is a cap, not a reservation (the lab peaks around 9.5 GiB, docs/memory.md): minikube refuses a limit
+# limit is a cap, not a reservation (the platform peaks around 9.5 GiB, docs/memory.md): minikube refuses a limit
 # bigger than the machine, and only warns when it leaves under 1 GiB for the system, so preflight does the same.
 DOCKER_DESKTOP_MARGIN_GIB = 2.5
 NATIVE_MARGIN_GIB = 1
@@ -94,7 +94,7 @@ class Host:
     free_disk_gib: float
     disk_path: str
     tools: dict[str, str | None]  # raw version output per tool name
-    lab_context: str  # the lab's kube context (and minikube profile)
+    lab_context: str  # the platform's kube context (and minikube profile)
     lab_context_exists: bool
     orbstack: bool
 
@@ -292,7 +292,7 @@ def docker_checks(host: Host, docker: Docker, cluster: Cluster) -> list[Check]:
         results.append(
             requirement("RAM left for the host", f"{headroom:.1f} GiB of {host.ram_gib:.0f}",
                         f"≥ {MIN_HOST_HEADROOM_GIB} GiB", headroom >= MIN_HOST_HEADROOM_GIB,
-                        "the host will swap while the lab runs; close other apps", soft=True)
+                        "the host will swap while the platform runs; close other apps", soft=True)
         )  # fmt: skip
     return results
 
@@ -301,7 +301,7 @@ DEFAULT_CLUSTER = Cluster()
 
 
 def checks(host: Host, cluster: Cluster = DEFAULT_CLUSTER) -> list[Check]:
-    """The hard requirements (FAIL blocks the lab) and the soft ones (WARN), for the cluster host.toml asks for."""
+    """The hard requirements (FAIL blocks the platform) and the soft ones (WARN), for the cluster host.toml asks for."""
     results = [
         requirement("Operating system", host.os_name, "macOS or Linux", host.system in SUPPORTED_SYSTEMS,
                     "on Windows, run it inside WSL2 (a Linux distribution)"),
@@ -360,7 +360,10 @@ def render(host: Host, results: list[Check], cluster: Cluster) -> None:
         ("CPU", host.cpu),
         ("bf16", f"{bf16} (what vLLM on CPU wants, for the optional vLLM phase)"),
         ("Host RAM", f"{host.ram_gib:.0f} GiB" if host.ram_gib is not None else "unknown"),
-        ("lab cluster", f"context {host.lab_context}: " + ("exists" if host.lab_context_exists else "not created yet")),
+        (
+            "platform cluster",
+            f"context {host.lab_context}: " + ("exists" if host.lab_context_exists else "not created yet"),
+        ),
     )
 
     problems = [check for check in results if check.status is not Status.OK]
@@ -369,7 +372,7 @@ def render(host: Host, results: list[Check], cluster: Cluster) -> None:
         report.show(report.panel("Fix these first", report.bullets(todo), style="red"))
         return
     if host.lab_context_exists:
-        first = f"The lab's cluster ({host.lab_context}) exists: install the lab with `llm-bonsai setup all`"
+        first = f"The platform's cluster ({host.lab_context}) exists: install the platform with `llm-bonsai setup all`"
     else:
         first = (
             f"Create the cluster: `llm-bonsai setup cluster` (minikube profile {host.lab_context} on Docker, "

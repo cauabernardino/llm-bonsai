@@ -1,6 +1,6 @@
-"""The host config: `host.toml` in the lab host's lab home, the machine's side of the lab.
+"""The host config: `host.toml` in the lab host's lab home, the machine's side of the platform.
 
-The lab config (`bonsai.toml`) describes the lab and is applied over the Kubernetes API from any workstation;
+The lab config (`bonsai.toml`) describes the platform and is applied over the Kubernetes API from any workstation;
 the host config describes the machine that runs it: how big its cluster is, and which ports it publishes to
 other machines. Only `setup cluster` on the lab host applies it, and only when it creates the cluster. Without
 the file, the defaults apply: a cluster of 6 CPUs and 14 GiB that publishes nothing (local exposure).
@@ -29,7 +29,7 @@ FACTS_CONFIGMAP = "llm-bonsai-host"
 
 
 class Cluster(Table):
-    """What `setup cluster` gives minikube. The memory is a cap, not a reservation: the lab peaks ~9.5 GiB."""
+    """What `setup cluster` gives minikube. The memory is a cap, not a reservation: the platform peaks ~9.5 GiB."""
 
     cpus: Annotated[int, Field(ge=2)] = 6
     memory_gib: Annotated[int, Field(ge=4)] = 14
@@ -85,7 +85,7 @@ class Publish(Table):
 
 
 class HostSettings(Table):
-    """The machine's side of the lab. As recorded in the cluster, the memory and ports are what Docker shows;
+    """The machine's side of the platform. As recorded in the cluster, the memory and ports are what Docker shows;
     the CPUs and disk are minikube settings, which its docker driver doesn't enforce on Linux."""
 
     cluster: Cluster = Cluster()
@@ -177,7 +177,7 @@ def facts_from(data: Mapping[str, str] | None) -> HostSettings | None:
 
 
 STARTER = f"""\
-# The host config for llm-bonsai: the machine that runs the lab's cluster. Workstations that drive the lab
+# The host config for llm-bonsai: the machine that runs the platform's cluster. Workstations that drive the platform
 # from elsewhere don't need it: `setup cluster` records these values in the cluster for them.
 # Every key is optional: a missing one keeps the default shown here. The cluster's size and ports apply
 # to a new cluster only: `llm-bonsai teardown --cluster`, then `setup cluster` and `setup all`. A new
@@ -185,12 +185,12 @@ STARTER = f"""\
 version = {VERSION}
 
 [cluster]
-# What minikube gets. The memory is a cap, not a reservation: the lab peaks around 9.5 GiB.
+# What minikube gets. The memory is a cap, not a reservation: the platform peaks around 9.5 GiB.
 cpus = 6
 memory_gib = 14
 disk_gb = 40
 
-# Network exposure: uncomment to publish the lab to other machines on your network, through Docker on
+# Network exposure: uncomment to publish the platform to other machines on your network, through Docker on
 # every interface: every page over HTTPS, and the Kubernetes API for workstations. See
 # docs/install.md#a-lab-host-and-a-workstation first.
 # [publish]

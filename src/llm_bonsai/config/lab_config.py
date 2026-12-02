@@ -49,11 +49,11 @@ class Ports(Table):
 GROUP_NAME = re.compile(r"[a-z0-9]([a-z0-9.-]{0,61}[a-z0-9])?")
 OLLAMA_TAG = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]*(:[A-Za-z0-9._-]+)?")
 # A provider group: LiteLLM's name for the provider (openai, anthropic, mistral, …), the provider's own model name,
-# and the credential holding its key, which names it as a key so it can't take a name the lab uses.
+# and the credential holding its key, which names it as a key so it can't take a name the platform uses.
 PROVIDER = re.compile(r"[a-z][a-z0-9_]*")
 PROVIDER_MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@-]*")
 PROVIDER_KEY = re.compile(r"[A-Z][A-Z0-9_]*_API_KEY")
-# A Kubernetes memory quantity in binary units, the ones the lab's limits use.
+# A Kubernetes memory quantity in binary units, the ones the platform's limits use.
 MEMORY = re.compile(r"[1-9][0-9]*(Ki|Mi|Gi)")
 
 
@@ -66,7 +66,7 @@ def without_library(tag: str | None) -> str | None:
 
 def group_name(name: str) -> str:
     if name == CHAT_BROKEN:
-        raise ValueError("is the probes' own model group, which the lab always adds; pick another name")
+        raise ValueError("is the probes' own model group, which the platform always adds; pick another name")
     return name
 
 
@@ -84,7 +84,7 @@ class ModelGroup(Table):
         AfterValidator(group_name),
     ]
     kind: Literal["chat", "embed"]
-    # Served by the lab's Ollama...
+    # Served by the platform's Ollama...
     ollama: Annotated[
         str | None, matching(OLLAMA_TAG, "an Ollama model tag such as qwen2.5:1.5b"), AfterValidator(without_library)
     ] = None
@@ -96,7 +96,7 @@ class ModelGroup(Table):
 
     @property
     def local(self) -> bool:
-        """Served by the lab's Ollama, at no cost; otherwise by a provider, which charges for it."""
+        """Served by the platform's Ollama, at no cost; otherwise by a provider, which charges for it."""
         return self.ollama is not None
 
     @model_validator(mode="after")
@@ -144,7 +144,7 @@ Budget = Annotated[float | None, Field(ge=0)]  # made-up dollars, priced by the 
 
 def not_a_probe_team(alias: str) -> str:
     if alias in PROBE_TEAMS:
-        raise ValueError("is a probe team, which the lab always creates with the limits the probes need")
+        raise ValueError("is a probe team, which the platform always creates with the limits the probes need")
     return alias
 
 
@@ -434,7 +434,7 @@ version = {VERSION}
 [ports]
 # The local ports `llm-bonsai ui` serves each page on, at localhost. Langfuse only accepts logins on the
 # exact URL it was installed with, so after changing its port run `llm-bonsai setup langfuse`. When the
-# lab host publishes the lab to your network ([publish] in its host.toml), it serves the pages over
+# lab host publishes the platform to your network ([publish] in its host.toml), it serves the pages over
 # HTTPS instead, and these aren't used.
 langfuse = 3000
 gateway = 4000
@@ -469,17 +469,17 @@ kind = "embed"
 # kind = "chat"
 
 [ollama]
-# Enough for every model the lab keeps loaded, plus a KV cache per parallel request. Raise it with a
+# Enough for every model the platform keeps loaded, plus a KV cache per parallel request. Raise it with a
 # bigger model, and keep the cluster's 14 GiB in mind: see docs/memory.md.
 memory_limit = "2560Mi"
 
 # Teams of your own, next to the probe teams (payments-ai and support-bot), which always exist. Each
-# team gets a team key, saved to the lab's credentials as LITELLM_KEY_<ALIAS>, and each member a key of their own,
+# team gets a team key, saved to the platform's credentials as LITELLM_KEY_<ALIAS>, and each member a key of their own,
 # LITELLM_KEY_<ALIAS>_<NAME>. The team's limits are shared by all its keys; a member's, all optional,
 # narrow theirs further. Without [[teams]], there are none besides the probe teams. After a change:
 # `setup teams` (with --prune to delete teams and members you removed).
 #
-# The lab's own team, with you in it: `chat --as lab/{{user}}` talks through your key. Add each model group
+# The platform's own team, with you in it: `chat --as lab/{{user}}` talks through your key. Add each model group
 # you declare to its models, and give it a max_budget, in real dollars, once one of them is a provider's.
 [[teams]]
 alias = "lab"

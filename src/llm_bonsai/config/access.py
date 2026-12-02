@@ -1,8 +1,8 @@
-"""How people reach the lab's pages: what the lab host publishes, or `ui`'s local ports.
+"""How people reach the platform's pages: what the lab host publishes, or `ui`'s local ports.
 
 The two come from different machines (docs/adr/0003): the lab host's `host.toml` says whether it publishes
-the lab to the network, and on which name, recorded in the cluster by `setup cluster`; the workstation's
-`bonsai.toml` holds the local ports `ui` forwards to otherwise. Every URL the lab prints or configures is
+the platform to the network, and on which name, recorded in the cluster by `setup cluster`; the workstation's
+`bonsai.toml` holds the local ports `ui` forwards to otherwise. Every URL the platform prints or configures is
 built here.
 """
 
@@ -31,7 +31,7 @@ class Access:
         return f"{page}.{self.domain}"
 
     def url(self, page: PageName, path: str = "") -> str:
-        """Where a person opens a page: every URL the lab prints or configures is built here."""
+        """Where a person opens a page: every URL the platform prints or configures is built here."""
         if self.publish is not None:
             return f"https://{self.host(page)}:{self.publish.https}{path}"
         return f"http://localhost:{getattr(self.ports, page)}{path}"

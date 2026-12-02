@@ -58,7 +58,7 @@ def test_command_tree() -> None:
 def test_teardown_asks_before_deleting() -> None:
     result = CliRunner().invoke(app, ["teardown"], input="n\n")
     assert result.exit_code == 1
-    assert "Delete the lab's releases and all their data?" in result.output
+    assert "Delete the platform's releases and all their data?" in result.output
 
 
 def test_teardown_from_another_machine_names_the_lab_host_it_would_wipe(
@@ -73,7 +73,7 @@ def test_teardown_from_another_machine_names_the_lab_host_it_would_wipe(
 
     monkeypatch.setattr("llm_bonsai.clients.kube.run", run)
     result = CliRunner().invoke(app, ["teardown"], input="n\n")
-    assert "Delete the lab's releases and all their data on the lab host bonsai.lan?" in result.output
+    assert "Delete the platform's releases and all their data on the lab host bonsai.lan?" in result.output
 
 
 def test_setup_refuses_to_guess_local_for_a_network_lab_with_no_record_of_its_host(
@@ -167,7 +167,7 @@ def test_describe_falls_back_to_detail_or_text() -> None:
 
 def test_an_unreachable_lab_is_a_message_naming_the_next_step() -> None:
     timeout = httpx.ReadTimeout("")
-    assert unreachable(timeout).startswith("no answer from the lab (ReadTimeout);")
+    assert unreachable(timeout).startswith("no answer from the platform (ReadTimeout);")
     assert "`llm-bonsai status`" in unreachable(httpx.ConnectError("connection refused"))
 
 
@@ -245,7 +245,7 @@ def test_a_broken_config_doesnt_block_commands_that_dont_need_it(
     (tmp_path / "bonsai.toml").write_text("not = [valid\n")
     again = CliRunner().invoke(app, ["config", "init"])
     assert isinstance(again.exception, LabError) and "already exists" in str(again.exception)
-    assert CliRunner().invoke(app, ["teardown"], input="n\n").output.startswith("Delete the lab")
+    assert CliRunner().invoke(app, ["teardown"], input="n\n").output.startswith("Delete the platform")
 
 
 def test_config_show_finds_downloads_no_model_group_uses() -> None:

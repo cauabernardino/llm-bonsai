@@ -79,7 +79,7 @@ def test_a_component_is_its_namespaces_pods_with_its_labels() -> None:
     statuses = by_name(
         [
             pod("valkey-1", "gateway", VALKEY),
-            pod("valkey-elsewhere", "default", VALKEY),  # same labels, not the lab's namespace
+            pod("valkey-elsewhere", "default", VALKEY),  # same labels, not the platform's namespace
             pod("valkey-old", "gateway", VALKEY, ready=False, phase="Succeeded"),  # a finished Job pod
         ]
     )
@@ -156,7 +156,7 @@ def test_the_total_names_the_pods_it_couldnt_count() -> None:
     )
     assert (
         memory_total(statuses)
-        == "The lab's pods use 1.0 GiB, not counting Prometheus: metrics-server hasn't measured them yet."
+        == "The platform's pods use 1.0 GiB, not counting Prometheus: metrics-server hasn't measured them yet."
     )
 
 
@@ -193,7 +193,7 @@ def test_a_pod_that_isnt_ready_says_why(status: dict[str, Any], reason: str) -> 
 
 
 class FakeKube(Kube):
-    """Canned kubectl answers: the lab is the given pods on one Ready node, metrics-server down."""
+    """Canned kubectl answers: the platform is the given pods on one Ready node, metrics-server down."""
 
     def __init__(self, pods: list[Pod], context_exists: bool = True) -> None:
         super().__init__(LabLocation(home=LabLocation.from_environment().home, kube_context="lab-ctx"))
@@ -202,7 +202,7 @@ class FakeKube(Kube):
 
     def require_context(self) -> None:
         if not self.context_exists:
-            raise LabError("no kube context 'lab-ctx': create the lab's cluster with `llm-bonsai setup cluster`")
+            raise LabError("no kube context 'lab-ctx': create the platform's cluster with `llm-bonsai setup cluster`")
 
     def kubectl(self, *args: str, namespace: str | None = None, stdin: str | None = None) -> str:
         if "configmap" in args:

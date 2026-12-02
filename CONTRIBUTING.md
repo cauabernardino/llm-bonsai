@@ -11,9 +11,9 @@ make check                   # ruff, mypy and pyright (strict), pytest: what CI 
 uv run llm-bonsai --help     # the CLI from your checkout; it uses the lab home (below)
 ```
 
-`make check` needs no cluster: the tests cover the pure logic (parsers, takeaways, preflight rules, argv building) against fakes. Anything that talks to the lab is checked by running it: `uv run llm-bonsai probe smoke` is the end-to-end test. Say in the PR which probes you ran, and on what machine.
+`make check` needs no cluster: the tests cover the pure logic (parsers, takeaways, preflight rules, argv building) against fakes. Anything that talks to the platform is checked by running it: `uv run llm-bonsai probe smoke` is the end-to-end test. Say in the PR which probes you ran, and on what machine.
 
-In a checkout, commands run as `uv run llm-bonsai …`. They use the same [lab home](docs/configuration.md#lab-home) as an installed CLI, `~/.config/llm-bonsai`, unless you point `LLM_BONSAI_HOME` elsewhere. For a lab of its own while developing, `export LLM_BONSAI_HOME=$PWD`: the checkout's `bonsai.toml`, `evals/`, `ca.crt` and `kubeconfig` are git-ignored. The credentials are in the dev cluster. The tests never touch a lab home: `tests/conftest.py` gives each one an empty folder. The Makefile has shortcuts (`make` lists them): `make up` (`setup all`), `make smoke`, `make ui`, `make down` (`teardown`), `make nuke` (`teardown --cluster`).
+In a checkout, commands run as `uv run llm-bonsai …`. They use the same [lab home](docs/configuration.md#lab-home) as an installed CLI, `~/.config/llm-bonsai`, unless you point `LLM_BONSAI_HOME` elsewhere. For a platform of its own while developing, `export LLM_BONSAI_HOME=$PWD`: the checkout's `bonsai.toml`, `evals/`, `ca.crt` and `kubeconfig` are git-ignored. The credentials are in the dev cluster. The tests never touch a lab home: `tests/conftest.py` gives each one an empty folder. The Makefile has shortcuts (`make` lists them): `make up` (`setup all`), `make smoke`, `make ui`, `make down` (`teardown`), `make nuke` (`teardown --cluster`).
 
 Working with a coding agent? [AGENTS.md](AGENTS.md) gives it the rules, how to verify a change, and the gotchas. [GLOSSARY.md](GLOSSARY.md) is the vocabulary for code, output and docs.
 
@@ -57,7 +57,7 @@ src/llm_bonsai/           the package behind the `llm-bonsai` command
   clients/                shell, Kube (pinned kubectl/helm), port-forward tunnels, Gateway, Langfuse, and
                           Lab: the clients one command uses, closed (with its port-forwards) when it ends
   core/                   the domains, free of the CLI: chat, status, usage, teams, pages, ollama, assistant,
-                          remote (where the lab runs), workstations (`join`: certificates of their own),
+                          remote (where the platform runs), workstations (`join`: certificates of their own),
                           apply (which steps a lab config change needs)
     install/              host checks, cluster, secrets, Helm releases, the ingress, the Prometheus scrape key,
                           applied (what each step last applied, recorded in the cluster)
@@ -78,7 +78,7 @@ GLOSSARY.md               the project's vocabulary
    - `report.header` names the key and the prompt.
    - Tables show what happened.
    - `report.summary` ends the probe with "What you just saw", plus at most one `not_shown=` point.
-4. Build the bullets in a pure function (`takeaways(...)` in most probes) and test it in `tests/test_takeaways.py`. Include the branch where the lab misbehaves.
+4. Build the bullets in a pure function (`takeaways(...)` in most probes) and test it in `tests/test_takeaways.py`. Include the branch where the platform misbehaves.
 5. Register the command in `src/llm_bonsai/commands/probe.py` and in the command tree in `tests/test_cli.py`.
 6. Add a row to the probe table in the README.
 

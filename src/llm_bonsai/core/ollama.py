@@ -15,7 +15,7 @@ def same_model(tag: str) -> str:
 
 
 def undeclared_downloads(lab: Lab) -> list[str]:
-    """Models Ollama keeps on disk that no model group uses any more; nothing if the lab can't be asked."""
+    """Models Ollama keeps on disk that no model group uses any more; nothing if the platform can't be asked."""
     try:
         # A short timeout: `config show` is mostly about the file, and the cluster may be stopped.
         listed = lab.kube.kubectl(

@@ -1,6 +1,6 @@
 """The `llm-bonsai` command: the root app, which registers every command and turns failures into messages.
 
-`setup` builds the lab, `apply` brings it up to date with its lab config, `status` shows its pods, `usage`
+`setup` builds the platform, `apply` brings it up to date with its lab config, `status` shows its pods, `usage`
 its traffic, `probe` pokes it, `eval` scores your own suites, `ui` serves its web pages, `config` shows how
 it's configured, `credentials` its passwords and keys, `join` drives it from another machine, `teardown`
 removes it.
@@ -36,8 +36,8 @@ from llm_bonsai.config.location import LabLocation
 from llm_bonsai.errors import LabError
 
 EPILOG = """\
-New lab: `llm-bonsai setup preflight`, `setup cluster`, `setup all`, then `probe smoke`. To drive a lab on another
-machine: `llm-bonsai join you@<lab host>`.
+New platform: `llm-bonsai setup preflight`, `setup cluster`, `setup all`, then `probe smoke`. To drive a platform on
+another machine: `llm-bonsai join you@<lab host>`.
 
 `LLM_BONSAI_HOME` moves the lab home (`bonsai.toml`, `evals/`, `kubeconfig`); `LLM_BONSAI_CONTEXT` picks another kube
 context. Docs: https://github.com/cauabernardino/llm-bonsai
@@ -51,7 +51,7 @@ app = typer.Typer(
     # Locals in tracebacks would print API keys and passwords.
     pretty_exceptions_show_locals=False,
 )
-BUILD, LOOK, TRY = "Build the lab", "Look at it", "Try things"
+BUILD, LOOK, TRY = "Build the platform", "Look at it", "Try things"
 app.add_typer(setup.app, name="setup", rich_help_panel=BUILD)
 app.command("apply", rich_help_panel=BUILD)(apply.command)
 app.add_typer(config.app, name="config", rich_help_panel=BUILD)
@@ -124,7 +124,7 @@ def unreachable(error: httpx.TransportError | openai.APIConnectionError) -> str:
     # openai's message is always "Connection error.": the httpx error it wraps says what failed.
     # A timeout's message can be empty.
     detail = str(error.__cause__ or error) or type(error).__name__
-    return f"no answer from the lab ({detail}); `llm-bonsai status` shows whether a pod is down or restarting"
+    return f"no answer from the platform ({detail}); `llm-bonsai status` shows whether a pod is down or restarting"
 
 
 def main() -> None:

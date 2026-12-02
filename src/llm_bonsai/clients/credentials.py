@@ -1,8 +1,8 @@
-"""The lab's credentials: one Secret in the cluster, their only source (docs/adr/0003).
+"""The platform's credentials: one Secret in the cluster, their only source (docs/adr/0003).
 
-Every machine that drives the lab reads and writes the same Secret over the Kubernetes API, so a second
+Every machine that drives the platform reads and writes the same Secret over the Kubernetes API, so a second
 workstation needs nothing but its kubeconfig. It lives in kube-system, like the lab host's facts: `teardown`
-keeps it, so a rebuilt lab gets the same passwords and keys, and `teardown --cluster` deletes it.
+keeps it, so a rebuilt platform gets the same passwords and keys, and `teardown --cluster` deletes it.
 """
 
 import base64
@@ -45,10 +45,10 @@ class Secrets(Protocol):
 
 
 class Credentials:
-    """The lab's credentials, read once per command and written through as they change.
+    """The platform's credentials, read once per command and written through as they change.
 
     Each write sends only what changed, so two machines writing at once don't undo each other. Shell
-    variables are never read: an exported LANGFUSE_SECRET_KEY for some other Langfuse must not reach the lab.
+    variables are never read: an exported LANGFUSE_SECRET_KEY for some other Langfuse must not reach the platform.
     """
 
     def __init__(self, secrets: Secrets) -> None:
@@ -75,7 +75,7 @@ class Credentials:
                 if name.endswith("_API_KEY")  # a provider's key, which only you can give
                 else "setup secrets"
             )
-            raise LabError(f"{name} missing from the lab's credentials ({WHERE}); run `llm-bonsai {step}`")
+            raise LabError(f"{name} missing from the platform's credentials ({WHERE}); run `llm-bonsai {step}`")
         return value
 
     def missing(self, names: Iterable[str]) -> list[str]:
@@ -108,7 +108,7 @@ class Credentials:
         conflicting = sorted(name for name, value in values.items() if current.get(name) not in (None, value))
         if conflicting:
             raise LabError(
-                f"the lab's credentials already hold other values for {', '.join(conflicting)}; "
+                f"the platform's credentials already hold other values for {', '.join(conflicting)}; "
                 "nothing was imported. Values its databases started with can't change."
             )
         added = {name: value for name, value in values.items() if name not in current}

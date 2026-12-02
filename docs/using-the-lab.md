@@ -1,6 +1,6 @@
-# Using the lab yourself
+# Using the platform yourself
 
-The probes show one thing each. This page is for poking at the lab directly: chatting with the model, calling the gateway, reading its usage, writing your own eval suites, and querying its metrics. The URLs are the defaults; [the lab config](configuration.md#the-lab-config) moves them.
+The probes show one thing each. This page is for poking at the platform directly: chatting with the model, calling the gateway, reading its usage, writing your own eval suites, and querying its metrics. The URLs are the defaults; [the lab config](configuration.md#the-lab-config) moves them.
 
 ## Chat with the model
 
@@ -32,7 +32,7 @@ With `llm-bonsai ui` running in another terminal:
 
 ```bash
 for name in LITELLM_KEY_SUPPORT_BOT LITELLM_MASTER_KEY LANGFUSE_PUBLIC_KEY LANGFUSE_SECRET_KEY; do
-  export "$name=$(llm-bonsai credentials show "$name")"   # the lab's credentials, from the cluster
+  export "$name=$(llm-bonsai credentials show "$name")"   # the platform's credentials, from the cluster
 done
 
 curl localhost:4000/v1/chat/completions \

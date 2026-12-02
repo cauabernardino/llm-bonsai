@@ -95,7 +95,7 @@ HOSTPATH_ROOT = "/tmp/hostpath-provisioner/"  # noqa: S108 (a path on the node, 
 
 
 def orphaned_volumes(volumes: Iterable[dict[str, Any]]) -> tuple[list[str], list[str]]:
-    """Names of the PVs once claimed from the lab's namespaces, and the node directories holding their data.
+    """Names of the PVs once claimed from the platform's namespaces, and the node directories holding their data.
 
     Only meaningful after every claim in those namespaces is deleted. minikube's provisioner
     stamps each PV with an identity it picks at random on startup and deletes only PVs carrying
@@ -193,7 +193,7 @@ def delete_cluster(profile: str) -> None:
 
 
 def foreign_namespaces(namespaces: Iterable[dict[str, Any]]) -> list[str]:
-    """The lab's namespaces that exist but weren't created by llm-bonsai, so teardown must not empty them."""
+    """The platform's namespaces that exist but weren't created by llm-bonsai, so teardown must not empty them."""
     return [
         namespace["metadata"]["name"]
         for namespace in namespaces
@@ -295,7 +295,7 @@ class Installer:
         report.line(("✓ ", "green"), f"all {count} workloads in {namespace} are ready")
 
     def install_namespaces(self) -> None:
-        """The lab's namespaces, and who may connect to the pods in each."""
+        """The platform's namespaces, and who may connect to the pods in each."""
         self._applied(self._kube.apply_file("namespaces.yaml"))
         self._applied(self._kube.apply_file("network-policies.yaml"))
 
@@ -310,7 +310,7 @@ class Installer:
         self._applied(self._kube.apply_objects(generated.kubernetes_secrets(self._credentials)))
 
     def _refuse_to_replace(self, missing: list[str]) -> None:
-        """New passwords for a lab that already has its databases wouldn't match the ones they started with."""
+        """New passwords for a platform that already has its databases wouldn't match the ones they started with."""
         found = [
             f"{namespace}/{name}"
             for name, namespace in generated.PERSISTED_SECRETS
@@ -318,9 +318,9 @@ class Installer:
         ]
         if found:
             raise LabError(
-                f"the lab's credentials ({WHERE}) lack {len(missing)} generated values, but the cluster "
+                f"the platform's credentials ({WHERE}) lack {len(missing)} generated values, but the cluster "
                 f"already has {', '.join(found)}: new passwords wouldn't match the ones its databases started with. "
-                "`llm-bonsai credentials import FILE` restores them from a backup; or wipe the lab with "
+                "`llm-bonsai credentials import FILE` restores them from a backup; or wipe the platform with "
                 "`llm-bonsai teardown` first. `llm-bonsai setup secrets --force` writes new ones anyway."
             )
 
@@ -376,7 +376,7 @@ class Installer:
         return found
 
     def install_ingress(self, access: Access) -> None:
-        """With network exposure, Traefik, the lab's CA and an Ingress per page; with local exposure, the
+        """With network exposure, Traefik, the platform's CA and an Ingress per page; with local exposure, the
         Ingresses removed, so nothing is served even if the cluster publishes a port."""
         if not access.network:
             report.note(f"exposure is local: {self.remove_ingresses().strip()}")
@@ -397,7 +397,7 @@ class Installer:
         applied.record(self._kube, "ingress", ingress_inputs(access))
         for page in PAGES:
             report.line(("✓ ", "green"), access.url(page))
-        report.note(f"Signed by the lab's CA, saved to {ca}: trust it on the machines that open these pages.")
+        report.note(f"Signed by the platform's CA, saved to {ca}: trust it on the machines that open these pages.")
 
     def _reissue_for_another_domain(self, access: Access) -> None:
         installed = self._kube.kubectl(
@@ -425,14 +425,14 @@ class Installer:
         )
 
     def save_ca(self) -> Path:
-        """The lab CA's certificate, in the lab home: public, and what clients need to trust the pages."""
+        """The platform CA's certificate, in the lab home: public, and what clients need to trust the pages."""
         found = self._kube.kubectl_json("get", "secret", ingress.CA_CERTIFICATE, namespace=INGRESS_NAMESPACE)
         path = self._kube.location.home / ingress.CA_FILE
         path.write_bytes(base64.b64decode(found["data"]["tls.crt"]))
         return path
 
     def remove_ingresses(self) -> str:
-        """Delete what `install_ingress` made in the lab's namespaces; Traefik and the CA stay."""
+        """Delete what `install_ingress` made in the platform's namespaces; Traefik and the CA stay."""
         if not self._kube.kubectl("get", "ingress", "-l", ingress.SELECTOR, "--all-namespaces", "-o", "name"):
             return "no ingresses to remove\n"
         kinds = ["ingress", "secret", ingress.MIDDLEWARE_CRD]  # Ingresses exist, so Traefik's CRD does too
@@ -452,7 +452,7 @@ class Installer:
         `set_values` are one-off `helm --set` overrides on top of values.yaml; a later run
         without them puts the gateway back to normal.
         """
-        # Fails fast on a lab older than the UI's login: its pod wouldn't start without the Secret.
+        # Fails fast on a platform older than the UI's login: its pod wouldn't start without the Secret.
         if not self._kube.kubectl(
             "get", "secret", generated.UI_SECRET, "--ignore-not-found", "-o", "name", namespace=GATEWAY_NAMESPACE
         ):
@@ -477,7 +477,7 @@ class Installer:
     def install_all(
         self, config: LabConfig, access: Access, then: Sequence[tuple[str, Callable[[], None]]] = ()
     ) -> None:
-        """Every install step in order, then the `then` steps, which need the lab running (teams)."""
+        """Every install step in order, then the `then` steps, which need the platform running (teams)."""
         # Langfuse goes before LiteLLM so the gateway's first requests are traced.
         steps: list[tuple[str, Callable[[], None]]] = [
             ("namespaces", self.install_namespaces),
@@ -496,11 +496,11 @@ class Installer:
             report.step(number, len(steps), name)
             step()
         report.console.print()
-        report.line(("✓ lab installed. ", "bold green"), "Next: `llm-bonsai probe smoke`.")
+        report.line(("✓ platform installed. ", "bold green"), "Next: `llm-bonsai probe smoke`.")
 
     def uninstall(self) -> None:
-        """Remove the lab's releases and data, keeping the cluster and its cluster-wide
-        prerequisites (cert-manager, the ClickHouse operator, Traefik and the lab's CA). Missing pieces
+        """Remove the platform's releases and data, keeping the cluster and its cluster-wide
+        prerequisites (cert-manager, the ClickHouse operator, Traefik and the platform's CA). Missing pieces
         are skipped.
 
         Refuses to start if a namespace it would empty wasn't created by llm-bonsai.
@@ -510,7 +510,8 @@ class Installer:
         if foreign:
             raise LabError(
                 f"namespace {', '.join(foreign)} wasn't created by llm-bonsai (no {PART_OF_LABEL}={PART_OF} label), "
-                "so teardown won't delete its data. If it is this lab's, label it with `llm-bonsai setup namespaces`."
+                "so teardown won't delete its data. If it is this platform's, label it with "
+                "`llm-bonsai setup namespaces`."
             )
         helm, kubectl = self._kube.helm, self._kube.kubectl
         manifests = [str(infra_file(f)) for f in ("valkey/valkey.yaml", "postgres/postgres.yaml")]

@@ -1,4 +1,4 @@
-"""The lab's web pages: Langfuse, the LiteLLM UI and Prometheus, and the URLs they're served on."""
+"""The platform's web pages: Langfuse, the LiteLLM UI and Prometheus, and the URLs they're served on."""
 
 import json
 import socket
@@ -31,7 +31,7 @@ class Page:
 
 
 def pages(access: Access, prometheus: bool) -> list[Page]:
-    """The lab's pages, on the lab config's domain and ports. `ui` forwards the local ones to fixed ports,
+    """The platform's pages, on the lab config's domain and ports. `ui` forwards the local ones to fixed ports,
     unlike the commands' own tunnels, because Langfuse's login only works on the URL it was installed with."""
     ports = access.ports
     prometheus_login = "no login"
@@ -115,7 +115,7 @@ def resolves(name: str) -> bool:
 
 
 def domain_warning(access: Access) -> str | None:
-    """Why the lab's pages can't be reached from this machine, if they can't."""
+    """Why the platform's pages can't be reached from this machine, if they can't."""
     if not access.network:
         return None  # localhost, where `ui` forwards
     # The pages are on their hosts, and the Kubernetes API that workstations join through is on the domain.

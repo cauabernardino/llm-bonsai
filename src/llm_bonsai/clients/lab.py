@@ -42,7 +42,7 @@ class Lab:
 
     @cached_property
     def access(self) -> Access:
-        """How people reach the lab's pages: what the lab host publishes, or `ui`'s local ports."""
+        """How people reach the platform's pages: what the lab host publishes, or `ui`'s local ports."""
         facts = self.host_facts
         return Access(self.config.ports, facts.publish if facts else None)
 

@@ -1,4 +1,4 @@
-"""`llm-bonsai apply`: bring the lab up to date with its lab config, running only the steps a change needs."""
+"""`llm-bonsai apply`: bring the platform up to date with its lab config, running only the steps a change needs."""
 
 from collections.abc import Callable
 from typing import Annotated
@@ -28,16 +28,16 @@ def command(
     Each step that follows the lab config (Ollama, Langfuse, LiteLLM, the ingress, the teams) records what it
     applied in the cluster, from whichever machine ran it; this compares that with bonsai.toml and what the lab
     host publishes now. A new llm-bonsai with another chart or values file counts as a change too. `setup all`
-    remains the way to set a lab up, or repair one.
+    remains the way to set a platform up, or repair one.
     """
     lab = lab_of(ctx)
     config, access = lab.config, recorded_access(lab)
     changes = apply.changes(lab.kube, config, access.publish)
     if changes is None:
-        raise LabError("the lab isn't set up yet: `llm-bonsai setup all` installs it")
+        raise LabError("the platform isn't set up yet: `llm-bonsai setup all` installs it")
     if not changes:
         # Nothing runs, so nothing to ask: the shared copy changes only if it's this machine's to change.
-        report.line(("✓ up to date: ", "bold green"), f"the lab{on_lab_host(lab)} runs its lab config as it is")
+        report.line(("✓ up to date: ", "bold green"), f"the platform{on_lab_host(lab)} runs its lab config as it is")
         shared = applied.shared_config(lab.kube)
         if not dry_run and (shared is None or shared.by == apply.this_machine(lab.kube)):
             apply.share(lab.kube, config)

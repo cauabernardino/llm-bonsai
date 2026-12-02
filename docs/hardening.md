@@ -1,6 +1,6 @@
 # Hardening the lab host
 
-A lab host with network exposure is a server on your home network. It answers on SSH and, if you use it, Cockpit, plus the two ports Docker publishes for the lab: the HTTPS port for every page (8443) and the Kubernetes API (16443). This page narrows who can reach each one, keeps the host patched, and protects what's on its disk. It was run on the Debian 13 notebook from [Installing](install.md#1-prepare-a-linux-lab-host).
+A lab host with network exposure is a server on your home network. It answers on SSH and, if you use it, Cockpit, plus the two ports Docker publishes for the platform: the HTTPS port for every page (8443) and the Kubernetes API (16443). This page narrows who can reach each one, keeps the host patched, and protects what's on its disk. It was run on the Debian 13 notebook from [Installing](install.md#1-prepare-a-linux-lab-host).
 
 **The addresses on this page are examples, from that run:** the lab host at `192.168.1.105`, on the LAN `192.168.1.0/24`. Use your own in every command and file below. `ip -br addr` on the lab host shows its address and the LAN's prefix length (`/24`); for `192.168.1.105/24`, the LAN is `192.168.1.0/24`.
 
@@ -13,7 +13,7 @@ None of it is done by the CLI. Each step changes the lab host's operating system
 | The pages, over HTTPS (8443) | the LAN |
 | The Kubernetes API (16443) | the LAN, with a workstation's certificate |
 
-The lab itself narrows the rest: in the cluster, [network policies](how-its-built.md#phase-11-closing-what-doesnt-need-to-be-open) keep each namespace to itself, and the ingress hides the gateway's map of its API.
+The platform itself narrows the rest: in the cluster, [network policies](how-its-built.md#phase-11-closing-what-doesnt-need-to-be-open) keep each namespace to itself, and the ingress hides the gateway's map of its API.
 
 ## A fixed address
 
@@ -76,7 +76,7 @@ Save this as `/usr/local/sbin/llm-bonsai-firewall`, with your LAN in `LAN`, and 
 
 ```sh
 #!/bin/sh
-# Only the LAN reaches the ports Docker publishes for the lab: the pages (HTTPS) and the Kubernetes API.
+# Only the LAN reaches the ports Docker publishes for the platform: the pages (HTTPS) and the Kubernetes API.
 # A chain of its own, jumped to from Docker's DOCKER-USER. Safe to re-run.
 set -eu
 
@@ -99,7 +99,7 @@ Run it at boot, after Docker and before the cluster, and again whenever Docker r
 
 ```ini
 [Unit]
-Description=llm-bonsai: who may reach the lab's published ports
+Description=llm-bonsai: who may reach the platform's published ports
 After=docker.service
 PartOf=docker.service
 Before=llm-bonsai-cluster.service
@@ -160,8 +160,8 @@ Connection to 192.168.1.105 port 22 [tcp/ssh] succeeded!
 
 ## Encrypt the disk
 
-The lab's credentials are in the cluster's etcd, unencrypted, and its databases hold every prompt and answer that went through the gateway. All of it is under Docker's data root, `/var/lib/docker` or the `data-root` you picked. A stolen notebook gives all of it away, unless the disk is encrypted:
+The platform's credentials are in the cluster's etcd, unencrypted, and its databases hold every prompt and answer that went through the gateway. All of it is under Docker's data root, `/var/lib/docker` or the `data-root` you picked. A stolen notebook gives all of it away, unless the disk is encrypted:
 
 - **At install time,** pick "Guided - use entire disk and set up encrypted LVM" in Debian's installer. Put Docker's data root on the encrypted volume, or encrypt the second disk with LUKS too.
 - **An existing install** can't be encrypted in place: it means reinstalling. Back up the credentials first (`llm-bonsai credentials backup`).
-- **The cost: someone types the passphrase at every boot.** Until then, the lab is down: the cluster's boot service waits for the disk. On a machine without a screen, `dropbear-initramfs` lets you type it over SSH instead.
+- **The cost: someone types the passphrase at every boot.** Until then, the platform is down: the cluster's boot service waits for the disk. On a machine without a screen, `dropbear-initramfs` lets you type it over SSH instead.

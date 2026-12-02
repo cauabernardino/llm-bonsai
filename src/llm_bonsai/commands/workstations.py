@@ -1,4 +1,4 @@
-"""`llm-bonsai join` and `llm-bonsai workstations`: the machines that drive the lab, each with its own identity."""
+"""`llm-bonsai join` and `llm-bonsai workstations`: the machines that drive the platform, each with its own identity."""
 
 import contextlib
 import json
@@ -26,7 +26,7 @@ from llm_bonsai.errors import LabError
 
 app = typer.Typer(
     rich_markup_mode="markdown",
-    help="The workstations that drive the lab, each with a certificate of its own: list them, or revoke one.",
+    help="The workstations that drive the platform, each with a certificate of its own: list them, or revoke one.",
     no_args_is_help=True,
 )
 
@@ -35,22 +35,22 @@ def join(
     ctx: typer.Context,
     lab_host: Annotated[str, typer.Argument(help="The lab host over SSH, such as you@192.168.1.20.")],
     name: Annotated[
-        str | None, typer.Option("--name", help="This workstation's name in the lab. Default: this machine's.")
+        str | None, typer.Option("--name", help="This workstation's name in the platform. Default: this machine's.")
     ] = None,
     yes: Annotated[
         bool, typer.Option("--yes", "-y", help="Replace this lab home's kubeconfig without asking.")
     ] = False,
 ) -> None:
-    """Drive the lab on another machine from this one, with a certificate of this workstation's own.
+    """Drive the platform on another machine from this one, with a certificate of this workstation's own.
 
     Over SSH, the lab host signs a request whose private key never leaves this machine, and binds it to the
-    lab's admin rights. This writes the kubeconfig, and the lab's CA if it has one, into the lab home.
+    platform's admin rights. This writes the kubeconfig, and the platform's CA if it has one, into the lab home.
     The certificate lasts a year: joining again issues a new one. `workstations remove` revokes it.
     """
     lab = lab_of(ctx)
     name = workstations.checked_name(name or workstations.default_name())
     if lab.location.on_lab_host and runs_the_lab(lab):
-        raise LabError("this machine is the lab host: it drives the lab already, without joining")
+        raise LabError("this machine is the lab host: it drives the platform already, without joining")
     path = lab.location.home / KUBECONFIG
     renew = False
     if path.exists():
@@ -79,14 +79,14 @@ def join(
     pages_ca = lab.kube.secret_data(INGRESS_NAMESPACE, CA_CERTIFICATE)
     if pages_ca is not None:
         (lab.location.home / CA_FILE).write_text(pages_ca["tls.crt"])
-        report.note(f"The lab's CA is in {lab.location.home / CA_FILE}: trust it where you open the pages.")
+        report.note(f"The platform's CA is in {lab.location.home / CA_FILE}: trust it where you open the pages.")
         report.note("Next: `llm-bonsai status`.")
     else:
-        report.note("Next: `llm-bonsai setup all`, which sets the lab up from here and saves its CA.")
+        report.note("Next: `llm-bonsai setup all`, which sets the platform up from here and saves its CA.")
 
 
 def runs_the_lab(lab: Lab) -> bool:
-    """Whether kubectl's own config on this machine has the lab's context: the lab host's minikube does."""
+    """Whether kubectl's own config on this machine has the platform's context: the lab host's minikube does."""
     try:
         lab.kube.require_context()
     except LabError:
@@ -139,7 +139,7 @@ def add(
 
 @app.command("list")
 def list_command(ctx: typer.Context) -> None:
-    """The workstations that joined the lab: where from, when, and when their certificates expire."""
+    """The workstations that joined the platform: where from, when, and when their certificates expire."""
     lab = lab_of(ctx)
     found = workstations.joined(lab.kube)
     if not found:

@@ -53,7 +53,7 @@ def test_a_new_domain_on_the_lab_host_reruns_langfuse_and_the_ingress() -> None:
     before = apply.wanted(LabConfig(), LAN)
     moved = apply.wanted(LabConfig(), Publish(domain="other.lan"))
     assert steps(apply.plan(moved, before)) == ["langfuse", "ingress"]
-    # Once the lab is published, Langfuse's URL is the ingress's: the local port no longer matters.
+    # Once the platform is published, Langfuse's URL is the ingress's: the local port no longer matters.
     assert apply.plan(apply.wanted(LabConfig(ports=Ports(langfuse=3100)), LAN), before) == []
 
 
@@ -75,7 +75,7 @@ def test_a_step_without_a_record_says_so() -> None:
 
 
 class FakeCluster:
-    """Keeps the lab's own ConfigMaps as the API server would, and answers the rest of what the steps ask."""
+    """Keeps the platform's own ConfigMaps as the API server would, and answers the rest of what the steps ask."""
 
     OWN = (applied.CONFIGMAP, applied.CONFIG_CONFIGMAP)
 
@@ -194,7 +194,7 @@ def test_apply_plans_and_stops_on_a_dry_run(monkeypatch: pytest.MonkeyPatch, tmp
     up_to_date = CliRunner().invoke(app, ["apply"], terminal_width=200)
     assert up_to_date.exit_code == 0 and "up to date" in up_to_date.output
     shown = CliRunner().invoke(app, ["config", "show"], terminal_width=200)
-    assert "Applied the lab runs this lab config" in shown.output
+    assert "Applied the platform runs this lab config" in shown.output
 
     (tmp_path / "bonsai.toml").write_text(f"version = 1\n{TEAM}")
     planned = CliRunner().invoke(app, ["apply", "--dry-run"], terminal_width=200)

@@ -46,7 +46,7 @@ def test_the_starter_file_spells_out_every_default(tmp_path: Path) -> None:
     config = load(tmp_path, lab_config.starter("Jane.Doe"))
     assert config.ports == Ports()
     assert all(set_in_file for _, _, set_in_file in lab_config.settings(config))
-    # The lab's own team, with the person who ran `config init` in it, on the default chat group.
+    # The platform's own team, with the person who ran `config init` in it, on the default chat group.
     (team,) = config.teams
     assert (team.alias, team.models, [m.name for m in team.members]) == ("lab", ("chat-small",), ["jane-doe"])
     assert "chat --as lab/jane-doe" in lab_config.starter("Jane.Doe")
@@ -143,7 +143,7 @@ def test_the_file_overrides_only_what_it_sets(tmp_path: Path) -> None:
         ("version = 1\n[ports]\ngateway = 70000\n", "ports.gateway must be between 1024 and 65535"),
         ("version = 1\n[ports]\ngateway = 80\n", "ports.gateway must be between 1024 and 65535"),
         ("version = 1\n[ports]\ngateway = 3000\n", "must all be different"),
-        # Whether the lab host publishes the lab is host.toml's to say now, not bonsai.toml's.
+        # Whether the lab host publishes the platform is host.toml's to say now, not bonsai.toml's.
         ('version = 1\n[access]\ndomain = "bonsai.lan"\n', "unknown key access"),  # moved to host.toml
         ("version = 1\n[ports]\nhttps = 8443\n", "unknown key ports.https"),
         ("version = 1\n[ports\nlangfuse = 3100\n", "line 2"),

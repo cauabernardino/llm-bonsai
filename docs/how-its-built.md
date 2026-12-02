@@ -1,6 +1,6 @@
 # How it's built, phase by phase
 
-The lab was built in phases. Each one adds a piece of a real GenAI platform. This page explains what each phase installs, shows abridged output from real runs, and lists what's worth knowing. Your timings will differ.
+The platform was built in phases. Each one adds a piece of a real GenAI platform. This page explains what each phase installs, shows abridged output from real runs, and lists what's worth knowing. Your timings will differ.
 
 | Phase | What it adds | Status |
 |---|---|---|
@@ -13,9 +13,9 @@ The lab was built in phases. Each one adds a piece of a real GenAI platform. Thi
 | [5](#phase-5-app-tracing-and-a-mini-eval) | App tracing, prompt versions and a small eval | ✅ |
 | [6](#phase-6-gateway-metrics) | Gateway metrics and an optional Prometheus | ✅ |
 | [7](#phase-7-making-it-yours-namespaces-and-the-lab-config) | Namespaces per role, and the lab config: your domain, models and teams | ✅ |
-| [8](#phase-8-reading-the-lab-status-and-usage) | `status` for the pods, `usage` for requests and spend | ✅ |
+| [8](#phase-8-reading-the-platform-status-and-usage) | `status` for the pods, `usage` for requests and spend | ✅ |
 | [9](#phase-9-your-own-eval-suites) | Eval suites: your own cases, prompts and scorers | ✅ |
-| [10](#phase-10-reaching-the-lab-from-other-machines) | Network exposure: an ingress with TLS and logins, and managing the lab from another machine | ✅ |
+| [10](#phase-10-reaching-the-platform-from-other-machines) | Network exposure: an ingress with TLS and logins, and managing the platform from another machine | ✅ |
 | [11](#phase-11-closing-what-doesnt-need-to-be-open) | Network policies, the LiteLLM UI's own login, a hidden API map, images by digest | ✅ |
 | [12](#phase-12-your-own-providers-models) | Your own provider's models, with real prices | ✅ |
 | 13 | vLLM on CPU (optional) | planned |
@@ -50,7 +50,7 @@ The last two arrows happen after the answer, which is why Langfuse and spend lag
 
 ## Phase 0: Preflight and a local cluster
 
-`setup preflight` only reads; it changes nothing. It checks your machine against the [requirements](../README.md#quick-start) and prints a fix for anything that fails. On macOS the fix is usually a Docker Desktop setting. On Linux it's `systemctl` or the `docker` group. It also shows your CPU, whether the lab's cluster exists yet, and whether the CPU has bf16, which the optional vLLM phase wants. If [OrbStack](https://orbstack.dev/) is installed, it mentions it as a lighter option.
+`setup preflight` only reads; it changes nothing. It checks your machine against the [requirements](../README.md#quick-start) and prints a fix for anything that fails. On macOS the fix is usually a Docker Desktop setting. On Linux it's `systemctl` or the `docker` group. It also shows your CPU, whether the platform's cluster exists yet, and whether the CPU has bf16, which the optional vLLM phase wants. If [OrbStack](https://orbstack.dev/) is installed, it mentions it as a lighter option.
 
 `setup cluster` starts minikube in its own profile, `llm-bonsai`. That's Kubernetes 1.37 on the Docker driver, with 6 CPUs, 14 GiB of RAM and 40 GB of disk, plus metrics-server for `kubectl top`.
 
@@ -268,7 +268,7 @@ The gateway's `prometheus` callback, enabled next to `langfuse_otel` in `src/llm
 
 ## Phase 7: Making it yours: namespaces and the lab config
 
-Until here, everything ran in one `llm` namespace with the models, teams and URLs written into the code. This phase splits the lab by role and lets one file, [the lab config](configuration.md#the-lab-config), describe what's yours.
+Until here, everything ran in one `llm` namespace with the models, teams and URLs written into the code. This phase splits the platform by role and lets one file, [the lab config](configuration.md#the-lab-config), describe what's yours.
 
 | Namespace | Holds | Why on its own |
 |---|---|---|
@@ -285,7 +285,7 @@ cert-manager and the ClickHouse operator keep namespaces of their own: they're c
 - **The gateway doesn't check a member's limits against the team's** when it makes the key, so the lab config does: a member asking for more than the team has is refused before anything reaches the gateway.
 - **Changing the domain, a port or a model has a cost** of its own: Langfuse logins are bound to the URL it was installed with, and pulling a model takes Ollama offline. [Configuration](configuration.md#the-lab-config) has each one, and which step applies it.
 
-## Phase 8: Reading the lab: status and usage
+## Phase 8: Reading the platform: status and usage
 
 Two read-only commands answer "is it healthy?" and "who used what?", without opening the web pages.
 
@@ -312,7 +312,7 @@ The node reports 14 CPUs and 16.6 GiB, the Docker host's: more than the 6 CPUs a
  ⋮
    ClickHouse              1/1          0      1.7 / 2.5 GiB    69%
  ⋮
-The lab's pods use 6.9 GiB in all.
+The platform's pods use 6.9 GiB in all.
 ✓ the node and every installed component are ready
 ```
 
@@ -325,7 +325,7 @@ The lab's pods use 6.9 GiB in all.
 - **`/global/spend/report` is enterprise-only;** the daily activity endpoints aren't.
 - **The gateway itemises only the top keys by spend,** so `usage` asks for up to 1000 and puts any remainder under `other keys`. Each team's keys always add up to the team.
 - **Deleted teams keep their history but lose their name.** `usage` recovers it from their keys and marks the row `deleted team`.
-- **End-user totals miss requests that name no `user`.** On this lab, 180 of 243 requests didn't. The view says how many it left out, rather than presenting a smaller total as the whole.
+- **End-user totals miss requests that name no `user`.** On this platform, 180 of 243 requests didn't. The view says how many it left out, rather than presenting a smaller total as the whole.
 
 ## Phase 9: Your own eval suites
 
@@ -353,9 +353,9 @@ Side by side with the previous run: http://localhost:3000/project/llm-bonsai/exp
 - **Langfuse lists experiments by latest activity, not by start.** A run that gets a score later moves back to the top, so the previous run is the one that *started* last.
 - **A model judging its own answers is the weakest judge.** The run warns when the judge is the target's model group. A real judge is a stronger model, checked against human labels (phase 5).
 
-## Phase 10: Reaching the lab from other machines
+## Phase 10: Reaching the platform from other machines
 
-With network exposure (then `exposure = "network"` in the lab config; now `[publish]` in the lab host's `host.toml`), the lab runs on one machine, the lab host, and other machines on the network use it and manage it ([setting it up](install.md#a-lab-host-and-a-workstation), [why it works this way](adr/0002-network-exposure.md)). Here the lab host is a Mac at `192.168.1.104`, and its domain is `192-168-1-104.sslip.io`, a public DNS name that resolves to that address, subdomains included.
+With network exposure (then `exposure = "network"` in the lab config; now `[publish]` in the lab host's `host.toml`), the platform runs on one machine, the lab host, and other machines on the network use it and manage it ([setting it up](install.md#a-lab-host-and-a-workstation), [why it works this way](adr/0002-network-exposure.md)). Here the lab host is a Mac at `192.168.1.104`, and its domain is `192-168-1-104.sslip.io`, a public DNS name that resolves to that address, subdomains included.
 
 `setup cluster` publishes two ports through Docker, on every interface. minikube's own ports stay on loopback:
 
@@ -367,7 +367,7 @@ $ docker port llm-bonsai
  ⋮
 ```
 
-`setup all` then ends with `setup ingress`: Traefik, a CA of the lab's own in cert-manager, a certificate for the three hosts, and an Ingress per page:
+`setup all` then ends with `setup ingress`: Traefik, a CA of the platform's own in cert-manager, a certificate for the three hosts, and an Ingress per page:
 
 ```
 [10/11] ingress ─────────────────────────────────────────────────
@@ -381,10 +381,10 @@ ingress.networking.k8s.io/prometheus created
 ✓ https://langfuse.192-168-1-104.sslip.io:8443
 ✓ https://gateway.192-168-1-104.sslip.io:8443
 ✓ https://prometheus.192-168-1-104.sslip.io:8443
-Signed by the lab's CA, saved to …/ca.crt: trust it on the machines that open these pages.
+Signed by the platform's CA, saved to …/ca.crt: trust it on the machines that open these pages.
 ```
 
-Through the LAN address, with the lab's CA:
+Through the LAN address, with the platform's CA:
 
 ```
 $ curl --cacert ca.crt https://langfuse.$D:8443/api/public/health
@@ -399,7 +399,7 @@ $ curl --cacert ca.crt -u admin:$PROMETHEUS_PASSWORD https://prometheus.$D:8443/
 Prometheus Server is Ready.
 ```
 
-The CLI then drives the lab through the lab home that `config export` wrote, here from the lab host itself, through its LAN address, with `KUBECONFIG` pointing nowhere so nothing else could answer. Every kubectl call names the exported `kubeconfig`, and `status` and `probe smoke` pass over the published API port, port-forwards included:
+The CLI then drives the platform through the lab home that `config export` wrote, here from the lab host itself, through its LAN address, with `KUBECONFIG` pointing nowhere so nothing else could answer. Every kubectl call names the exported `kubeconfig`, and `status` and `probe smoke` pass over the published API port, port-forwards included:
 
 ```
 $ export LLM_BONSAI_HOME=~/bonsai-remote
@@ -420,21 +420,21 @@ all smoke checks passed
 - **Streams pass through unbuffered.** A streamed answer through the ingress arrived in 111 chunks over 7.6 s, not in one piece at the end. Traefik flushes server-sent events by default; some ingresses buffer them, or cut them with a request timeout.
 - **An application behind a TLS-terminating proxy sees plain HTTP.** LiteLLM builds redirects from the request: `/ui` to `/ui/`, and the login to the UI. It sent the browser to `http://gateway…:8443`, a port that only speaks TLS, so the LiteLLM UI loaded nothing in a browser while `curl` without `-L` looked fine. The gateway's server now trusts the `X-Forwarded-Proto` header Traefik sets (`FORWARDED_ALLOW_IPS`), so every URL it builds is `https://`. Langfuse needed nothing more: its login is bound to `NEXTAUTH_URL`, which already names the HTTPS URL.
 - **An outer login would break the programs.** The gateway's keys and Langfuse's API keys travel in the `Authorization` header, so basic auth in front of them would take that header. Only Prometheus, which has no login, gets one.
-- **The lab's CA may only sign names under the domain.** Clients trust it by hand, and whoever holds the exported kubeconfig can read its key, so X.509 name constraints keep it from vouching for any other site. cert-manager doesn't re-issue a CA when only its constraints change, and a new CA wouldn't re-sign the pages' certificate either, so after a domain change `setup ingress` issues both again from scratch.
+- **The platform's CA may only sign names under the domain.** Clients trust it by hand, and whoever holds the exported kubeconfig can read its key, so X.509 name constraints keep it from vouching for any other site. cert-manager doesn't re-issue a CA when only its constraints change, and a new CA wouldn't re-sign the pages' certificate either, so after a domain change `setup ingress` issues both again from scratch.
 - **The API server's certificate doesn't name the domain, and needn't.** The exported kubeconfig sets `tls-server-name` to a name minikube already put in it, so changing the domain later needs a new export, not a new cluster.
 
 ## Phase 11: Closing what doesn't need to be open
 
-Phase 10 put the lab on the network. This phase takes away what nobody needs to reach, inside the cluster and at the ingress. The lab host's own firewall, updates and disk are in [Hardening](hardening.md).
+Phase 10 put the platform on the network. This phase takes away what nobody needs to reach, inside the cluster and at the ingress. The lab host's own firewall, updates and disk are in [Hardening](hardening.md).
 
-**Network policies.** kindnet, minikube's network plugin, enforces NetworkPolicies through its `kube-network-policies` controller. minikube picks it by default for this lab, and `setup cluster` now asks for it by name (`--cni=kindnet`), since another plugin would ignore the policies without a word. In a throwaway namespace, a pod's Valkey answered another pod before a deny-all policy, and not after:
+**Network policies.** kindnet, minikube's network plugin, enforces NetworkPolicies through its `kube-network-policies` controller. minikube picks it by default for this platform, and `setup cluster` now asks for it by name (`--cni=kindnet`), since another plugin would ignore the policies without a word. In a throwaway namespace, a pod's Valkey answered another pod before a deny-all policy, and not after:
 
 ```
 before: PONG
 after: BLOCKED
 ```
 
-`setup namespaces` now applies [`network-policies.yaml`](../src/llm_bonsai/infra/network-policies.yaml). Each lab namespace takes connections only from itself, plus the paths the lab uses between namespaces: Traefik to the pages, the gateway to Ollama and to Langfuse's web pod, Prometheus to the gateway, and the ClickHouse operator to its servers. From a pod in `default`:
+`setup namespaces` now applies [`network-policies.yaml`](../src/llm_bonsai/infra/network-policies.yaml). Each platform namespace takes connections only from itself, plus the paths the platform uses between namespaces: Traefik to the pages, the gateway to Ollama and to Langfuse's web pod, Prometheus to the gateway, and the ClickHouse operator to its servers. From a pod in `default`:
 
 ```
 valkey from default: BLOCKED
@@ -470,7 +470,7 @@ POST /login admin / LITELLM_MASTER_KEY    401
 
 ## Phase 12: Your own provider's models
 
-Until now every price in the lab was made up. A model group can now send its requests to a provider, with your key, and the budgets, `usage` and Langfuse show what it really charged ([configuring it](configuration.md#a-providers-models-with-your-key), [why](adr/0004-your-own-provider.md)). For example, OpenAI for chat and Mistral for embeddings, for a team with one member:
+Until now every price in the platform was made up. A model group can now send its requests to a provider, with your key, and the budgets, `usage` and Langfuse show what it really charged ([configuring it](configuration.md#a-providers-models-with-your-key), [why](adr/0004-your-own-provider.md)). For example, OpenAI for chat and Mistral for embeddings, for a team with one member:
 
 ```toml
 [[models]]

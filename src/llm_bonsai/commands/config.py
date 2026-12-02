@@ -55,7 +55,7 @@ def init(
         bool, typer.Option("--host", help="Write host.toml instead: the lab host's cluster size and published ports.")
     ] = False,
 ) -> None:
-    """Write a commented bonsai.toml (the lab) or host.toml (the lab host) with every default, to edit.
+    """Write a commented bonsai.toml (the platform) or host.toml (the lab host) with every default, to edit.
 
     Creates the lab home if needed, and never overwrites a file.
     """
@@ -179,7 +179,7 @@ def show_drift(lab: Lab, publish: Publish | None) -> None:
     if changes is None:
         return
     if not changes:
-        report.line(("Applied ", "bold"), "the lab runs this lab config")
+        report.line(("Applied ", "bold"), "the platform runs this lab config")
         return
     steps = ", ".join(change.step for change in changes)
     report.line(("Not applied ", "bold yellow"), f"to {steps} yet: `llm-bonsai apply` runs what changed")

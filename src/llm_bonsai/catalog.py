@@ -1,4 +1,4 @@
-"""The fixed parts of the lab: namespaces, Services, the probes' model group and teams. What the user
+"""The fixed parts of the platform: namespaces, Services, the probes' model group and teams. What the user
 configures is in lab_config."""
 
 from llm_bonsai.models.lab import Component, Service, Team
@@ -12,7 +12,7 @@ LAB_NAMESPACES = (GATEWAY_NAMESPACE, MODELS_NAMESPACE, OBSERVABILITY_NAMESPACE)
 PART_OF_LABEL = "app.kubernetes.io/part-of"
 COMPONENT_LABEL = "app.kubernetes.io/component"
 PART_OF = "llm-bonsai"
-# Traefik and the lab's CA, with network exposure. Kept by `teardown`, like cert-manager, so clients keep
+# Traefik and the platform's CA, with network exposure. Kept by `teardown`, like cert-manager, so clients keep
 # trusting the same CA across rebuilds.
 INGRESS_NAMESPACE = "ingress"
 
