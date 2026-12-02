@@ -3,12 +3,14 @@ import json
 from pathlib import Path
 
 import httpx
+import httpx2  # openai's own HTTP client
+import openai
 import pytest
 import typer
 from typer.core import TyperGroup
 from typer.testing import CliRunner
 
-from llm_bonsai.cli import app, describe, unreachable
+from llm_bonsai.cli import app, describe, refused, unreachable
 from llm_bonsai.clients import shell
 from llm_bonsai.commands.probe import concurrency_levels
 from llm_bonsai.config import host_config
@@ -169,6 +171,21 @@ def test_an_unreachable_lab_is_a_message_naming_the_next_step() -> None:
     timeout = httpx.ReadTimeout("")
     assert unreachable(timeout).startswith("no answer from the platform (ReadTimeout);")
     assert "`llm-bonsai status`" in unreachable(httpx.ConnectError("connection refused"))
+
+
+def test_a_refused_gateway_call_is_one_line_with_the_gateways_message() -> None:
+    def budget_exceeded(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(400, json={"error": {"message": "Budget has been\nexceeded", "code": "400"}})
+
+    client = openai.OpenAI(
+        base_url="http://127.0.0.1:52000/v1",
+        api_key="k",
+        max_retries=0,
+        http_client=httpx2.Client(transport=httpx2.MockTransport(budget_exceeded)),
+    )
+    with pytest.raises(openai.APIStatusError) as raised:
+        client.chat.completions.create(model="chat-small", messages=[{"role": "user", "content": "hi"}])
+    assert refused(raised.value) == "POST /v1/chat/completions answered HTTP 400: Budget has been exceeded"
 
 
 def test_verbose_echoes_each_command_to_stderr(

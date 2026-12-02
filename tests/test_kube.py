@@ -477,7 +477,7 @@ def test_setup_cluster_records_what_docker_shows_and_warns_about_the_rest(
     monkeypatch.setattr(infra, "run", docker)  # after `installer`, which points infra.run at the fake cluster
     recorded = found(HostSettings(publish=LAN))
     assert recorded == HostSettings()  # an older cluster, created without published ports
-    assert cluster.applied and "but the cluster publishes nothing" in capsys.readouterr().out
+    assert cluster.applied and "but the cluster publishes nothing" in capsys.readouterr().err
 
 
 def test_setup_cluster_warns_when_the_cluster_still_publishes_what_host_toml_dropped(
@@ -492,7 +492,7 @@ def test_setup_cluster_warns_when_the_cluster_still_publishes_what_host_toml_dro
     found = installer(monkeypatch, cluster, tmp_path).record_host
     monkeypatch.setattr(infra, "run", docker)
     assert found(HostSettings()) == HostSettings()  # no domain to reach them on: recorded as local
-    assert "host.toml has no [publish], but the cluster still publishes 8443 and 16443" in capsys.readouterr().out
+    assert "host.toml has no [publish], but the cluster still publishes 8443 and 16443" in capsys.readouterr().err
 
 
 def test_what_runs_is_read_from_docker_and_compared_with_host_toml() -> None:

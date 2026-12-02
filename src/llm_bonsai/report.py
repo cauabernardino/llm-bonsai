@@ -147,4 +147,14 @@ def panel(title: str, body: RenderableType, style: str = "blue") -> Panel:
 
 
 def error(message: str) -> None:
-    err_console.print(Text.assemble(("error: ", "bold red"), message))
+    err_console.print(Text.assemble(("error: ", "bold red"), message), soft_wrap=True)
+
+
+def warning(message: str) -> None:
+    """On stderr, like errors, so it never mixes into output meant for a pipe."""
+    err_console.print(Text.assemble(("warning: ", "bold yellow"), message), soft_wrap=True)
+
+
+def progress(text: str) -> None:
+    """A note on what the command is waiting for: on stderr, so `--format json` output stays JSON."""
+    err_console.print(text, style="dim", soft_wrap=True)

@@ -51,9 +51,11 @@ class Lab:
         return Langfuse(self.tunnels, self.credentials, self.access.langfuse_url)
 
     def close(self) -> None:
-        if "langfuse" in self.__dict__:  # only if a command used it
-            self.langfuse.close()  # flushes the SDK, so it must go before the port-forward it sends through
-        self.tunnels.close()
+        try:
+            if "langfuse" in self.__dict__:  # only if a command used it
+                self.langfuse.close()  # flushes the SDK, so it must go before the port-forward it sends through
+        finally:
+            self.tunnels.close()
 
     def __enter__(self) -> "Lab":
         return self

@@ -174,7 +174,7 @@ class Gateway:
                         f"check `kubectl -n {GATEWAY.namespace} get pods`"
                     ) from error
                 if not waiting:
-                    report.note(f"  (waiting up to {wait_s:.0f}s for the gateway to answer)")
+                    report.progress(f"  (waiting up to {wait_s:.0f}s for the gateway to answer)")
                     waiting = True
                 if now - last_reconnect > RECONNECT_AFTER_S:
                     tunnel.restart()
@@ -219,14 +219,19 @@ class Gateway:
         """A fresh virtual key for one probe run, deleted afterwards.
 
         Probes that burn through budgets or rate limits get their own key, so re-running
-        them never depends on (or exhausts) the long-lived keys from `setup teams`.
+        them never depends on (or exhausts) the long-lived keys from `setup teams`. It expires
+        within the hour, in case the CLI is killed before it can delete it.
         """
         with self.admin() as admin:
-            key = admin.generate_key(admin.team_id(team), f"{purpose}-{uuid.uuid4().hex[:6]}", **limits)
+            alias = f"{purpose}-{uuid.uuid4().hex[:6]}"
+            key = admin.generate_key(admin.team_id(team), alias, duration="1h", **limits)
             try:
                 yield key
             finally:
-                admin.delete_key(key)
+                try:
+                    admin.delete_key(key)
+                except httpx.TransportError:  # don't hide why the probe stopped behind this
+                    report.warning(f"couldn't delete the probe's key {alias}; the LiteLLM UI lists it under Keys")
 
     def pods(self, include_terminating: bool = False) -> list[Pod]:
         found = self._kube.kubectl_json("get", "pods", "-l", GATEWAY_POD_LABELS, namespace=GATEWAY.namespace)

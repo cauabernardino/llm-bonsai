@@ -38,7 +38,7 @@ def command(ctx: typer.Context) -> None:
         warnings.append("the platform has no ingress yet; run `llm-bonsai setup ingress`")
     for warning in warnings:
         if warning:
-            report.line(("warning: ", "bold yellow"), warning)
+            report.warning(warning)
     if access.network:
         report.console.print(pages_table(selected, f"Served by the platform's ingress{on_lab_host(lab)}"))
         report.note(LOGINS)
