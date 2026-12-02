@@ -8,6 +8,8 @@ Issues and pull requests are welcome. For anything larger than a fix, open an is
 git clone https://github.com/cauabernardino/llm-bonsai && cd llm-bonsai
 uv sync                      # Python 3.12+, dev tools included
 make check                   # ruff, mypy and pyright (strict), pytest: what CI runs (CI also runs `uv build`)
+                             # pytest runs the tests in a random order (pytest-randomly); its header prints
+                             # the seed, and `uv run pytest --randomly-seed=N` replays that order
 uv run llm-bonsai --help     # the CLI from your checkout; it uses the lab home (below)
 ```
 

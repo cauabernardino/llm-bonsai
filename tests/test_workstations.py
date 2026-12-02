@@ -304,3 +304,16 @@ def test_a_revoked_workstation_is_told_so_and_how_to_come_back() -> None:
     error = revoked(forbidden)
     assert error is not None and "revoked with `llm-bonsai workstations remove`" in str(error)
     assert revoked('nodes is forbidden: User "someone-else" cannot list') is None
+
+
+def test_removing_a_workstation_that_never_joined_asks_nothing(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("LLM_BONSAI_HOME", str(tmp_path))
+    monkeypatch.setenv("LLM_BONSAI_CONTEXT", "llm-bonsai")
+
+    def run(*cmd: str, **kwargs: object) -> str:
+        assert "delete" not in cmd
+        return "llm-bonsai\n" if "get-contexts" in cmd else json.dumps({"items": []})
+
+    monkeypatch.setattr("llm_bonsai.clients.kube.run", run)
+    result = CliRunner().invoke(app, ["workstations", "remove", "nope"])
+    assert "no workstation named nope" in str(result.exception) and "Revoke" not in result.output

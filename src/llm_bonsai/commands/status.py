@@ -96,13 +96,13 @@ def show(kube: Kube) -> bool:
     report.note(
         memory_total(statuses)
         if found.measured
-        else "No memory use: metrics-server isn't answering (`kubectl top pods` says why)."
+        else f"No memory use: metrics-server isn't answering (`{kube.command_line('top', 'pods', '-A')}` says why)."
     )
     for status in statuses:
         for pod in status.failed:
             report.note(
                 f"{status.component.name} has a {pod.status.reason or 'Failed'} pod left over, which no longer runs: "
-                f"`kubectl -n {pod.metadata.namespace} delete pod {pod.name}` clears it."
+                f"`{kube.command_line('delete', 'pod', pod.name, namespace=pod.metadata.namespace)}` clears it."
             )
     problems = found.problems()
     if not problems:

@@ -7,7 +7,7 @@ earlier runs keep their items. Each run is compared with the suite's previous on
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, cast
 
 import langfuse as lf
@@ -349,7 +349,7 @@ def run(prepared: Prepared, on_case: Callable[[Case], None]) -> RunResult:
     by_id = {item_id(suite, case): case for case in s.cases}
     # Unique per run: runs with the same name on one dataset merge into one experiment.
     variant = f" {s.target.assistant}" if s.target.assistant else ""
-    run_name = f"{suite.name}{variant} ({datetime.now():%m-%d %H:%M:%S})"
+    run_name = f"{suite.name}{variant} ({datetime.now(UTC):%m-%d %H:%M:%S} UTC)"
     experiment_id = lf.Langfuse.create_trace_id()
     without_judge = [scorer for scorer in s.scorers if scorer != "judge"]
 

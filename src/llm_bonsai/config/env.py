@@ -15,7 +15,7 @@ from llm_bonsai.errors import LabError
 def read(path: Path) -> dict[str, str]:
     if not path.is_file():
         raise LabError(f"no {path}")
-    return {name: value for name, value in dotenv_values(path).items() if value}
+    return {name: value for name, value in dotenv_values(path, interpolate=False).items() if value}
 
 
 def write(path: Path, values: Mapping[str, str]) -> None:

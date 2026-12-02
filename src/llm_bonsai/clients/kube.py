@@ -2,6 +2,7 @@
 
 import base64
 import json
+import shlex
 import time
 from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
@@ -65,6 +66,10 @@ class Kube:
     def kubectl_argv(self, namespace: str | None = None) -> list[str]:
         scope = ["-n", namespace] if namespace else []
         return [*self._kubeconfig_argv("kubectl"), "--context", self.location.kube_context, *scope]
+
+    def command_line(self, *args: str, namespace: str | None = None) -> str:
+        """A kubectl command for a person to run: pinned to the platform's cluster like the CLI's own calls."""
+        return shlex.join([*self.kubectl_argv(namespace), *args])
 
     def kubectl(self, *args: str, namespace: str | None = None, stdin: str | None = None) -> str:
         self.require_context()

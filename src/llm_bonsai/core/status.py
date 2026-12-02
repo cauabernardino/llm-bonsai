@@ -83,7 +83,7 @@ class ComponentStatus:
 def pod_reason(pod: Pod) -> str:
     for container in pod.status.containers:  # init containers first: they block the rest
         state = container.state.waiting or container.state.terminated
-        if state is not None and state.reason:
+        if state is not None and state.reason and state.reason != "Completed":  # one that finished isn't why
             return state.reason
     unscheduled = next((c for c in pod.status.conditions if c.type == "PodScheduled" and c.status == "False"), None)
     if unscheduled is not None:

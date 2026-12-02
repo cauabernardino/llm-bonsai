@@ -2,6 +2,8 @@
 
 Find the symptom, check the cause, apply the fix. `llm-bonsai setup preflight` catches most host problems before they show up here.
 
+The `kubectl` commands below assume the lab host. From a workstation, add `--kubeconfig ~/.config/llm-bonsai/kubeconfig --context llm-bonsai` (the lab home's kubeconfig and the platform's context), as the hints the CLI prints already do.
+
 | Symptom | Cause | Fix |
 |---|---|---|
 | LiteLLM exits immediately with **code 132**, no logs | `Illegal instruction`: older Docker Desktop VMs on Apple Silicon advertise SVE2, which the chip lacks. Check with `docker run --rm python:3.13-slim python -c "import ctypes; print(bool(ctypes.CDLL(None).getauxval(26) & 2))"` (`True` = affected). | Update Docker Desktop, then `llm-bonsai teardown --cluster`, `setup cluster` and `setup all`. |
@@ -38,7 +40,7 @@ Find the symptom, check the cause, apply the fix. `llm-bonsai setup preflight` c
 | Commands from a workstation time out reaching the cluster | The lab host is off, asleep, or its firewall blocks the Kubernetes port. | Wake the lab host and check `curl -k https://<domain>:16443/livez` from the other machine: `ok` means it's reachable. |
 | `this workstation's certificate no longer grants access to the lab` | Its workstation was revoked with `workstations remove`. | `llm-bonsai join you@<lab host>` again. |
 | `join`: `a workstation named … already joined, from …` | Another machine holds that name, often the same default host name. | `join --name <another>`, or `workstations remove <name>` first if it's this machine's old one. |
-| `apply` or `setup` asks `This machine's lab config differs from the one … applied` | Another workstation applied a different `bonsai.toml`; this machine's is older, or newer. | `llm-bonsai config pull` takes theirs; answer yes (or `apply --yes`) only if this machine's is the one you want the platform to run. |
+| `apply` or `setup` asks `This machine's lab config differs from the one … applied` | Another workstation applied a different `bonsai.toml`; this machine's is older, or newer. | `llm-bonsai config pull` takes theirs; answer yes (or pass `--yes`) only if this machine's is the one you want the platform to run. |
 | `join`: `llm-bonsai isn't on the PATH of a login shell on …` | `join` runs `llm-bonsai` on the lab host through `sh -l`, which reads `~/.profile`, not `~/.bashrc` or `~/.zshrc`. | Install it with `uv tool install` and make sure `~/.profile` puts `~/.local/bin` on PATH. |
 | `llm-bonsai ui`: `port ... already in use` | Usually a leftover `kubectl port-forward`, or a dev server on the same port. | `pkill -f 'port-forward svc/'`, free the port (`lsof -i :3000`), or move the page with `[ports]` in the [lab config](configuration.md#ports). |
 | Langfuse login fails, or `ui` warns `Langfuse was installed for …` | The domain (in `host.toml`) or Langfuse's port (in `bonsai.toml`) changed; Langfuse only accepts logins on the URL it was installed with. | `llm-bonsai setup langfuse`. |

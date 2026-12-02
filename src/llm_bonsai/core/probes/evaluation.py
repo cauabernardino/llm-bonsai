@@ -168,7 +168,7 @@ def run(lab: Lab, variant: Variant, judge: bool) -> None:
     report.line(
         ("Run ", "bold"),
         repr(result.run_name),
-        (" (`llm-bonsai ui` first): ", "dim"),
+        (f"{lab.access.ui_first}: ", "dim"),
         lab.langfuse.experiments_url(result.experiment_id),
     )
     if result.previous_id:

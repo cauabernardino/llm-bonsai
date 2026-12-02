@@ -54,7 +54,7 @@ The file starts with `version = 1`, its schema version. Then come its tables, ea
 
 - **`config show` says whether this file is the shared one.** Comments and layout don't count, only what the file sets.
 - **`llm-bonsai config pull`** takes the shared one into this lab home, keeping the old file as `bonsai.toml.before-pull`. `join` does it for a new workstation that has no `bonsai.toml` yet.
-- **Applying a different one asks first.** When another machine applied the shared one and this machine's file differs, `apply` and those `setup` steps ask before going on, so a stale copy doesn't undo what another workstation set up. `apply --yes` skips the question, for scripts.
+- **Applying a different one asks first.** When another machine applied the shared one and this machine's file differs, `apply` and those `setup` steps ask before going on, so a stale copy doesn't undo what another workstation set up. `--yes` on `apply` or the `setup` step skips the question, for scripts.
 - **Eval suites aren't shared.** Copy `evals/` between workstations yourself.
 
 ### Ports
@@ -148,7 +148,7 @@ rpm_limit = 20                    # optional, and within the team's, like max_bu
 
 - **Every team and member gets a key.** `setup teams` saves the team key to the platform's [credentials](#credentials) as `LITELLM_KEY_SEARCH`, and alice's as `LITELLM_KEY_SEARCH_ALICE`. On the gateway, alice is the user `search/alice`, a member of that team only; `chat --as search/alice` talks through her key.
 - **A team's limits are shared.** Its team key and its members' keys draw on the same requests per minute and the same budget. A member's own limits narrow their key further.
-- **`setup teams` adds and updates, and only reports what it would remove.** Teams and members the gateway has but the file doesn't (dropped from it, or made in the LiteLLM UI) are listed; `setup teams --prune` asks, then deletes them and their keys, along with the users and credentials it made for them (`--yes` skips the question).
+- **`setup teams` adds and updates, and only reports what it would remove.** Teams and members the gateway has but the file doesn't (dropped from it, or made in the LiteLLM UI) are listed; `setup teams --prune` asks, then deletes them and their keys, along with the users and credentials it made for them (`--yes` skips the question, but not the one about another machine's lab config).
 
 ### Strict, and versioned
 

@@ -199,8 +199,9 @@ def test_a_missing_context_points_at_setup_cluster(monkeypatch: pytest.MonkeyPat
         return "minikube\nkind-dev\n"
 
     monkeypatch.setattr("llm_bonsai.clients.kube.run", contexts)
+    kube = Kube(KUBE.location)  # a fresh one: KUBE remembers finding its context in earlier tests
     with pytest.raises(LabError, match="setup cluster") as raised:
-        KUBE.require_context()
+        kube.require_context()
     assert "LLM_BONSAI_CONTEXT=minikube" in str(raised.value)
 
 
@@ -680,3 +681,27 @@ def test_away_from_the_lab_host_leftover_data_directories_are_reported_not_delet
     monkeypatch.setattr(infra, "run", run)
     said = infra.Installer(Kube(remote_location(tmp_path)), held()).delete_orphaned_volumes()
     assert "stay on the node" in said and not any(call[0] == "minikube" for call in calls)
+
+
+def test_an_overridden_gateway_upgrade_forgets_its_record_before_it_can_fail(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    forgotten: list[str | None] = []
+
+    def forget(kube: Kube, step: str | None = None) -> None:
+        forgotten.append(step)
+
+    monkeypatch.setattr(applied, "forget", forget)
+    cluster = FakeCluster(generated.UI_SECRET, failing=("litellm",))  # helm's --wait times out, say
+    with pytest.raises(LabError):
+        installer(monkeypatch, cluster, tmp_path).install_litellm(LabConfig(), ["gateway.replicaCount=2"])
+    assert forgotten == ["litellm"]  # so `apply` puts back the lab config's gateway
+
+
+def test_a_command_for_a_person_is_pinned_like_the_clis_own(tmp_path: Path) -> None:
+    assert KUBE.command_line("get", "pods", namespace="gateway") == "kubectl --context lab-ctx -n gateway get pods"
+    (tmp_path / "kubeconfig").write_text("{}")  # a workstation's lab home
+    workstation = Kube(LabLocation(home=tmp_path, kube_context="lab-ctx"))
+    assert workstation.command_line("top", "pods", "-A") == (
+        f"kubectl --kubeconfig {tmp_path / 'kubeconfig'} --context lab-ctx top pods -A"
+    )
