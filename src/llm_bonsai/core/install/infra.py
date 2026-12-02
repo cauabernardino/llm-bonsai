@@ -204,8 +204,11 @@ def foreign_namespaces(namespaces: Iterable[dict[str, Any]]) -> list[str]:
 
 def ollama_values(config: LabConfig) -> dict[str, Any]:
     """What the lab config sets in the Ollama chart: the models to pull, and the memory to hold them."""
-    tags = list(dict.fromkeys(group.ollama for group in config.models))  # in order, each once
+    tags = list(dict.fromkeys(group.ollama for group in config.models if group.ollama))  # in order, each once
     return {"ollama": {"models": {"pull": tags}}, "resources": {"limits": {"memory": config.ollama.memory_limit}}}
+
+
+PROVIDER_KEYS_CHECKSUM = "llm-bonsai/provider-keys"
 
 
 def litellm_values(config: LabConfig) -> dict[str, Any]:
@@ -213,6 +216,11 @@ def litellm_values(config: LabConfig) -> dict[str, Any]:
     default chat one. Lists replace the chart's own, so these are the gateway's whole model list."""
     model_list: list[dict[str, Any]] = []
     for group in config.models:
+        if group.ollama is None:
+            # The key is read from the gateway's environment (litellm-providers), never written into its config.
+            params = {"model": f"{group.provider}/{group.model}", "api_key": f"os.environ/{group.key}"}
+            model_list.append({"model_name": group.name, "litellm_params": params})
+            continue
         provider = "ollama_chat" if group.kind == "chat" else "ollama"
         entry: dict[str, Any] = {
             "model_name": group.name,
@@ -452,8 +460,14 @@ class Installer:
                 f"{GATEWAY_NAMESPACE}/{generated.UI_SECRET}, the LiteLLM UI's login, is missing; "
                 "run `llm-bonsai setup secrets` first"
             )
+        keys = generated.provider_keys(self._credentials, config)
+        self._applied(self._kube.apply_objects([keys]))
         values = litellm_values(config)
-        self._kube.helm_upgrade(LITELLM, set_values, overlay=values, show_output=not quiet)
+        # The keys' checksum on the pod: the gateway reads its environment only when it starts, so a changed key
+        # must roll it. Not part of what's recorded: `apply` follows the lab config, not the keys' values.
+        checksum = {"podAnnotations": {PROVIDER_KEYS_CHECKSUM: generated.checksum(keys["data"])}}
+        overlay = {"gateway": {**values["gateway"], **checksum}}
+        self._kube.helm_upgrade(LITELLM, set_values, overlay=overlay, show_output=not quiet)
         self._wait_ready(GATEWAY_NAMESPACE, quiet=quiet)
         if set_values:  # overridden: what runs isn't the lab config's, so `apply` puts it back
             applied.forget(self._kube, "litellm")

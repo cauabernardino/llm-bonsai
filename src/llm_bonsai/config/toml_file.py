@@ -33,8 +33,8 @@ Port = Annotated[int, AfterValidator(unprivileged_port)]
 
 
 def matching(pattern: re.Pattern[str], described: str) -> AfterValidator:
-    def check(value: str) -> str:
-        if not pattern.fullmatch(value):
+    def check(value: str | None) -> str | None:
+        if value is not None and not pattern.fullmatch(value):  # None: an optional key left out
             raise ValueError(f"must be {described}")
         return value
 

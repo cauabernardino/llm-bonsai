@@ -23,5 +23,5 @@ def undeclared_downloads(lab: Lab) -> list[str]:
         )
     except LabError:
         return []
-    declared = {same_model(group.ollama) for group in lab.config.models}
+    declared = {same_model(group.ollama) for group in lab.config.models if group.ollama}
     return sorted(tag for tag in ollama_tags(listed) if same_model(tag) not in declared)

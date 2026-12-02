@@ -63,13 +63,21 @@ def plan(config: LabConfig, suite: SuiteFile, as_: str) -> Plan:
             )
         if group not in holder.models:
             raise LabError(f"{as_}'s key may not use {group} ({role}); pick another key with --as")
-    return Plan(suite, as_, holder.env_var, model, judge_model, tuple(judge_warnings(model, judge_model, chat_groups)))
+    return Plan(
+        suite,
+        as_,
+        holder.env_var,
+        model,
+        judge_model,
+        tuple(judge_warnings(model, judge_model, config.local_chat_groups)),
+    )
 
 
-def judge_warnings(model: str, judge_model: str | None, chat_groups: list[str]) -> list[str]:
+def judge_warnings(model: str, judge_model: str | None, free_groups: list[str]) -> list[str]:
+    """`free_groups` are the ones to suggest: Ollama's, since a provider's would cost money on every case."""
     if judge_model != model:
         return []
-    others = [group for group in chat_groups if group != model]
+    others = [group for group in free_groups if group != model]
     fix = (
         f"set judge_model to another chat model group ({', '.join(others)}) for a second opinion"
         if others

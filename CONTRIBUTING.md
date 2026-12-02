@@ -21,7 +21,7 @@ Working with a coding agent? [AGENTS.md](AGENTS.md) gives it the rules, how to v
 
 A PR that breaks one of these needs to say why.
 
-- **No paid API keys.** Everything runs on local models. A cloud model may appear only as a commented-out example.
+- **Never need a paid API key.** Everything runs on local models by default, and every probe works without a provider. A provider's model group is the user's choice, with their own key ([ADR 0004](docs/adr/0004-your-own-provider.md)); no default, probe team or test may depend on one.
 - **No Bitnami images or charts.** Use official images, with plain manifests when there's no official chart.
 - **One replica of everything, small models, tight limits.** Probes that need more (like `probe replicas`) scale up and put things back.
 - **Stay inside the memory budget.** The cluster gets 14 GiB. A new piece needs requests and limits, and its measured RAM goes in the [memory budget](docs/memory.md) table.

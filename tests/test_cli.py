@@ -44,7 +44,7 @@ def test_command_tree() -> None:
         "workstations",
         "teardown",
     }
-    assert subcommands("credentials") == {"show", "import", "backup"}
+    assert subcommands("credentials") == {"show", "set", "import", "backup"}
     assert subcommands("workstations") == {"add", "list", "remove"}
     assert subcommands("eval") == {"init", "list", "scorers", "run"}
     assert subcommands("config") == {"init", "show", "pull"}
@@ -289,3 +289,35 @@ def test_credentials_back_up_to_a_private_file_and_restore_into_a_new_cluster(
     assert base64.b64decode(stored["LITELLM_MASTER_KEY"]).decode() == "sk-x"
     again = CliRunner().invoke(app, ["credentials", "import", str(backup)], terminal_width=200)
     assert "nothing new to import into kube-system/llm-bonsai-credentials" in again.output
+
+
+def test_credentials_set_reads_a_provider_key_from_stdin_and_sends_it_on_stdin_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("LLM_BONSAI_CONTEXT", "lab-ctx")
+    calls: list[tuple[tuple[str, ...], str | None]] = []
+
+    def run(*cmd: str, stdin: str | None = None, **kwargs: object) -> str:
+        calls.append((cmd, stdin))
+        if "get-contexts" in cmd:
+            return "lab-ctx\n"
+        return '{"data": {}}' if "secret" in cmd and "get" in cmd else ""
+
+    monkeypatch.setattr("llm_bonsai.clients.kube.run", run)
+    result = CliRunner().invoke(app, ["credentials", "set", "OPENAI_API_KEY"], input="sk-openai-123\n")
+    assert result.exit_code == 0, result.output
+    assert "No model group uses it yet" in result.output
+    patch_cmd, patch = calls[-1]
+    assert "patch" in patch_cmd and "sk-openai-123" not in " ".join(patch_cmd)
+    assert json.loads(patch or "")["data"] == {"OPENAI_API_KEY": base64.b64encode(b"sk-openai-123").decode()}
+
+
+def test_credentials_set_takes_only_a_providers_key() -> None:
+    result = CliRunner().invoke(app, ["credentials", "set", "LITELLM_MASTER_KEY"], input="x\n")
+    assert isinstance(result.exception, LabError) and "isn't a provider's key" in str(result.exception)
+
+
+def test_credentials_show_never_prints_a_providers_key() -> None:
+    result = CliRunner().invoke(app, ["credentials", "show", "OPENAI_API_KEY"])
+    assert isinstance(result.exception, LabError)
+    assert "never prints" in str(result.exception) and "credentials set OPENAI_API_KEY" in str(result.exception)

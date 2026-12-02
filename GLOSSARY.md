@@ -62,8 +62,12 @@ _Avoid_: proxy, router, LiteLLM (that is the implementation)
 A name clients ask the gateway for, which maps to one or more backend models.
 _Avoid_: model, deployment, alias
 
+**Provider**:
+A company serving models over the internet (OpenAI, Anthropic, Mistral, …) that a model group can send its requests to, with your own key, at its real prices.
+_Avoid_: cloud model, backend
+
 **Default model group**:
-The model group used when none is named: the first chat one declared in the lab config, or the first embedding one for embeddings.
+The model group used when none is named: the first chat one Ollama serves in the lab config, or the first such embedding one for embeddings. Never a provider's, which costs real money.
 _Avoid_: main model, primary model
 
 **Team**:

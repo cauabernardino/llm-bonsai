@@ -60,6 +60,7 @@ def command(
                 admin, lab.credentials, teams.planned(config), prune=False, confirm=lambda what: None
             )
         apply.record_teams(lab.kube, config, matches)
+        teams.warn_without_budget(config)
 
     steps: dict[str, Callable[[], None]] = {
         "ollama": lambda: installer.install_ollama(config),

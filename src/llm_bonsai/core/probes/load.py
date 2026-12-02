@@ -236,7 +236,7 @@ def run(lab: Lab, levels: list[int], duration: float, model: str | None, max_tok
     if any(level.ok < 20 for level in measured):
         report.note("p95 over fewer than 20 requests is close to the slowest one; use --duration for more.")
     report.summary(
-        *takeaways(measured, ollama=model in {group.name for group in lab.config.models}),
+        *takeaways(measured, ollama=model in {group.name for group in lab.config.models if group.local}),
         not_shown="how CPU-based autoscaling misreads this. Once the server is saturated, its CPU looks "
         "the same at 2 or 8 requests, which is why serving stacks scale on queue depth instead "
         "(e.g. vLLM's num_requests_waiting). Also, this is closed-loop load (each worker waits for "

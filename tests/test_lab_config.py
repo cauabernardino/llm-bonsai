@@ -70,10 +70,33 @@ def test_the_file_overrides_only_what_it_sets(tmp_path: Path) -> None:
             'version = 1\n[[models]]\nname = "x"\nollama = "a"\nkind = "image"\n',
             "models[0].kind should be 'chat' or 'embed'",
         ),
-        ('version = 1\n[[models]]\nname = "x"\nkind = "chat"\n', "models[0].ollama is required"),
+        ('version = 1\n[[models]]\nname = "x"\nkind = "chat"\n', "models[0] needs ollama, or provider, model and key"),
+        (
+            f'version = 1\n{CHAT}{EMBED}[[models]]\nname = "x"\nkind = "chat"\nprovider = "zai"\nmodel = "m"\n',
+            "models[2] needs ollama, or provider, model and key",
+        ),
+        (
+            f'version = 1\n{CHAT}{EMBED}[[models]]\nname = "x"\nkind = "chat"\nollama = "a"\nprovider = "zai"\n',
+            "models[2] takes either ollama, or provider, model and key, not both",
+        ),
+        (
+            f'version = 1\n{CHAT}{EMBED}[[models]]\nname = "x"\nkind = "chat"\nprovider = "zai"\nmodel = "m"\n'
+            'key = "ZAI_API_KEY"\nprice = { input = 1.0 }\n',
+            "models[2].price: only for Ollama groups",
+        ),
+        (
+            f'version = 1\n{CHAT}{EMBED}[[models]]\nname = "x"\nkind = "chat"\nprovider = "zai"\nmodel = "m"\n'
+            'key = "LITELLM_MASTER_KEY"\n',
+            "models[2].key must be a credential's name ending in _API_KEY",
+        ),
+        (
+            'version = 1\n[[models]]\nname = "x"\nkind = "chat"\nprovider = "zai"\nmodel = "m"\nkey = "ZAI_API_KEY"\n'
+            f"{EMBED}",
+            'one kind = "embed" model group served by Ollama',
+        ),
         (
             'version = 1\n[[models]]\nname = "x"\nollama = "a"\nkind = "chat"\nprize = 1\n',
-            "unknown key models[0].prize (expected one of: name, ollama, kind, price)",
+            "unknown key models[0].prize (expected one of: name, kind, ollama, price, provider, model, key)",
         ),
         (
             f'version = 1\n{EMBED}[[models]]\nname = "chat-broken"\nollama = "a"\nkind = "chat"\n',

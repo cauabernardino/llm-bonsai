@@ -173,6 +173,7 @@ def all_steps(ctx: typer.Context) -> None:
             )
         apply.record_teams(lab.kube, lab.config, matches)
         matched.append(matches)
+        teams.warn_without_budget(lab.config)
 
     installer_of(ctx).install_all(lab.config, recorded_access(lab), then=[("teams", ensure_teams)])
     if all(matched):  # teams beyond the file left on the gateway: the lab doesn't run it as it is
@@ -206,6 +207,7 @@ def teams_command(
     apply.record_teams(lab.kube, lab.config, matches)
     if matches:  # with teams beyond the file left on the gateway, the lab doesn't run it as it is
         apply.share(lab.kube, lab.config)
+    teams.warn_without_budget(lab.config)
 
 
 @app.command("prometheus")

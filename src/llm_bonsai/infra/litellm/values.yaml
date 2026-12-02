@@ -44,10 +44,11 @@ gateway:
   numWorkers: 1
   # Made by `llm-bonsai setup secrets`: LANGFUSE_PUBLIC_KEY / LANGFUSE_SECRET_KEY for the langfuse_otel
   # callback, and UI_USERNAME / UI_PASSWORD, the UI's admin login. Without them, the UI's login is `admin` and
-  # the master key.
+  # the master key. And by `setup litellm`: the keys of the providers the lab config's model groups use.
   envSecrets:
     - litellm-langfuse
     - litellm-ui
+    - litellm-providers
   extraEnv:
     - name: LANGFUSE_OTEL_HOST
       value: http://langfuse-web.observability.svc.cluster.local:3000

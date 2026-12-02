@@ -15,7 +15,8 @@ from llm_bonsai.config.host_config import Cluster, HostSettings, Publish
 from llm_bonsai.config.lab_config import LabConfig, ModelGroup, Ollama, Ports, Price
 from llm_bonsai.config.location import INFRA, LabLocation, infra_file, lab_home
 from llm_bonsai.core import remote
-from llm_bonsai.core.install import infra, ingress
+from llm_bonsai.core.install import applied, infra, ingress
+from llm_bonsai.core.install import credentials as generated
 from llm_bonsai.core.install.credentials import GENERATORS
 from llm_bonsai.errors import LabError
 from llm_bonsai.models.lab import Chart
@@ -372,6 +373,65 @@ def test_the_gateway_gets_every_model_group_plus_chat_broken_falling_back_to_the
     assert by_name["chat-broken"]["litellm_params"]["model"] == "ollama_chat/qwen2.5:1.5b"
     assert by_name["chat-broken"]["litellm_params"]["num_retries"] == 0
     assert proxy["router_settings"] == {"fallbacks": [{"chat-broken": ["chat-small"]}]}
+
+
+PROVIDER_CONFIG = LabConfig(
+    models=(
+        ModelGroup(name="cloud", provider="zai", model="glm-5.3-flash", key="ZAI_API_KEY", kind="chat"),
+        ModelGroup(name="chat", ollama="llama3.2:1b", kind="chat"),
+        ModelGroup(name="vectors", ollama="all-minilm", kind="embed"),
+    )
+)
+
+
+def test_a_providers_group_reads_its_key_from_the_gateways_environment_and_ollama_skips_it() -> None:
+    proxy = infra.litellm_values(PROVIDER_CONFIG)["gateway"]["config"]["proxy_config"]
+    by_name = {entry["model_name"]: entry for entry in proxy["model_list"]}
+    assert by_name["cloud"] == {
+        "model_name": "cloud",
+        "litellm_params": {"model": "zai/glm-5.3-flash", "api_key": "os.environ/ZAI_API_KEY"},
+    }
+    assert proxy["router_settings"] == {"fallbacks": [{"chat-broken": ["chat"]}]}  # the default stays local
+    assert infra.ollama_values(PROVIDER_CONFIG)["ollama"]["models"]["pull"] == ["llama3.2:1b", "all-minilm"]
+
+
+def test_the_gateway_gets_only_the_provider_keys_its_model_groups_name() -> None:
+    lab = held(ZAI_API_KEY="zk", OPENAI_API_KEY="ok")
+    found = generated.provider_keys(lab, PROVIDER_CONFIG)
+    assert found["metadata"] == {"name": "litellm-providers", "namespace": "gateway"}
+    assert {k: base64.b64decode(v).decode() for k, v in found["data"].items()} == {"ZAI_API_KEY": "zk"}
+    assert generated.provider_keys(lab, LabConfig())["data"] == {}  # local only: an empty Secret
+    with pytest.raises(LabError, match=r"ZAI_API_KEY missing .* run `llm-bonsai credentials set ZAI_API_KEY`"):
+        generated.provider_keys(held(), PROVIDER_CONFIG)
+
+
+def test_a_changed_provider_key_rolls_the_gateway_but_isnt_recorded_as_a_lab_config_change(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    overlays: list[dict[str, Any]] = []
+    recorded: list[dict[str, Any]] = []
+
+    def helm_upgrade(self: Kube, chart: Chart, *args: object, overlay: dict[str, Any], **kwargs: object) -> None:
+        overlays.append(overlay)
+
+    def record(kube: Kube, step: str, inputs: dict[str, Any]) -> None:
+        recorded.append(inputs)
+
+    monkeypatch.setattr(Kube, "helm_upgrade", helm_upgrade)
+    monkeypatch.setattr(applied, "record", record)
+
+    def install(key: str) -> str:
+        installer(monkeypatch, FakeCluster("litellm-ui"), tmp_path, held(ZAI_API_KEY=key)).install_litellm(
+            PROVIDER_CONFIG
+        )
+        annotations = overlays[-1]["gateway"]["podAnnotations"]
+        assert overlays[-1]["gateway"]["config"] == infra.litellm_values(PROVIDER_CONFIG)["gateway"]["config"]
+        return str(annotations[infra.PROVIDER_KEYS_CHECKSUM])
+
+    first, same, changed = install("zk-1"), install("zk-1"), install("zk-2")
+    assert first == same != changed  # Helm rolls the pod only when a key's value changed
+    assert recorded[0] == recorded[2]  # `apply` compares the lab config, which didn't change
+    assert "zk-1" not in str(overlays) and "zk-2" not in str(overlays)
 
 
 def test_the_gateway_follows_a_config_without_prices_and_with_embeddings_first() -> None:

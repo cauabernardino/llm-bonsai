@@ -19,7 +19,8 @@ The lab's passwords and keys aren't in the lab home: they live in the cluster, i
 
 ```bash
 llm-bonsai credentials show                       # every credential's name
-llm-bonsai credentials show LITELLM_MASTER_KEY    # one value, alone on its line, for $(…)
+llm-bonsai credentials show LITELLM_MASTER_KEY    # one value, alone on its line, for $(…); never a provider's key
+llm-bonsai credentials set OPENAI_API_KEY         # a provider's key, asked for without echoing it
 llm-bonsai credentials backup ~/lab.env           # all of them, to a new file only you can read
 llm-bonsai credentials import ~/lab.env           # back into the cluster: adds, never replaces
 ```
@@ -70,7 +71,7 @@ prometheus = 9090
 
 ### Models
 
-The gateway's model groups, all served by the lab's Ollama. Declaring `[[models]]` replaces the defaults as a whole:
+The gateway's model groups, served by the lab's Ollama or, with your own key, by a provider. Declaring `[[models]]` replaces the defaults as a whole:
 
 ```toml
 [[models]]
@@ -88,12 +89,45 @@ kind = "embed"
 memory_limit = "2560Mi"           # room for the loaded models plus a KV cache per parallel request
 ```
 
-- **The first chat group and the first embed group are the defaults.** The probes, `chat` and the eval judge use them, and so do the probe teams' keys, so the list needs at least one of each.
+- **The first chat group and the first embed group that Ollama serves are the defaults.** The probes, `chat` and the eval judge use them, and so do the probe teams' keys, so the list needs at least one of each.
 - **`chat-broken` is always there.** The probes add it: it points at a host that doesn't exist and falls back to the default chat group. It's not a name you can use.
 - **Prices are made up on purpose.** Local models cost nothing, and without a price per token no budget could ever run out. `probe limits` needs one on the default chat group, and sizes its budget from it.
 - **A bigger model needs more memory.** Raise `memory_limit` with it, and keep the cluster's 14 GiB in mind ([memory budget](memory.md)).
 - **After a change,** run `setup ollama` (pulls new models), `setup litellm` (the gateway's list), then `setup teams` (the probe teams' keys follow the defaults). A model you remove stays on Ollama's disk until `teardown`; `config show` lists those.
 - **Pulling takes Ollama offline.** The chart replaces the pod and pulls every model before the new one turns Ready, so no model group answers until the download finishes. `setup ollama` gives up after Kubernetes' 10-minute progress deadline; a big model on a slow link may need a second run, which picks up where the download stopped.
+
+#### A provider's models, with your key
+
+A model group can also send its requests to a provider (OpenAI, Anthropic, Gemini, Mistral, or any other [LiteLLM supports](https://docs.litellm.ai/docs/providers) with a single API key), over the internet, at its real prices:
+
+```toml
+[[models]]
+name = "chat-cloud"
+provider = "openai"               # LiteLLM's name for the provider
+model = "gpt-5-mini"              # the provider's name for the model
+key = "OPENAI_API_KEY"            # the credential holding its key: a name ending in _API_KEY
+kind = "chat"
+
+[[models]]
+name = "embed-cloud"
+provider = "mistral"
+model = "mistral-embed"
+key = "MISTRAL_API_KEY"
+kind = "embed"
+```
+
+```bash
+llm-bonsai credentials set OPENAI_API_KEY    # asks for it without echoing; never as an argument
+llm-bonsai credentials set MISTRAL_API_KEY
+llm-bonsai apply                          # the gateway's model list and keys, then the teams
+```
+
+- **It costs real money.** No default ever uses it: the probes, the probe teams and the eval judge stay on Ollama. It's used only where you name it: a team's `models`, a suite's `target.model`, `chat --model`, `probe load --model`. `chat --as` picks it only for a key that may use nothing else.
+- **Give every team that may use it a `max_budget`,** in real dollars. `setup teams` warns about a team without one. The gateway refuses a team's requests once its spend passes the budget.
+- **LiteLLM prices it,** from its own list of every provider's prices, so a provider's group takes no `price`. `usage`, the gateway's spend and Langfuse's costs all show what the provider charges.
+- **The key stays in the gateway.** `setup litellm` copies the keys the model groups name from the lab's [credentials](#credentials) into the gateway's environment, and a checksum of them on its pod restarts it when one changed. `apply` follows the lab config, not the keys: after `credentials set`, run `setup litellm`. The model list in its config names only the variable. Clients only ever hold the gateway's keys.
+- **A missing key stops `setup litellm`,** naming the `credentials set` that fixes it.
+- **A provider's key is write-only.** `credentials show` lists its name but never prints it; `credentials set` replaces it, and `credentials backup` keeps a copy with the rest.
 
 ### Teams
 
@@ -104,7 +138,7 @@ Teams of your own, next to the probe teams (`payments-ai` and `support-bot`), wh
 alias = "search"
 models = ["chat-small", "embed"]  # declared model groups
 rpm_limit = 60                    # optional: requests per minute, for the whole team
-max_budget = 10.0                 # optional: made-up dollars, priced by the model groups
+max_budget = 10.0                 # optional: dollars, at the model groups' prices (made up for Ollama's)
 
 [[teams.members]]
 name = "alice"
