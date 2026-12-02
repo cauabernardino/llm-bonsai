@@ -65,7 +65,7 @@ CERT_MANAGER_API = "cert-manager.io/v1"
 def ca_objects(access: Access) -> list[dict[str, Any]]:
     """A CA of the platform's own, started by a self-signed issuer, and the issuer that signs with it.
 
-    The CA may only sign names under the domain: clients trust it by hand, and anyone holding the exported
+    The CA may only sign names under the domain: clients trust it by hand, and anyone holding a cluster-admin
     kubeconfig can read its key, so it must not be able to vouch for any other site.
     """
     metadata = {"namespace": INGRESS_NAMESPACE}

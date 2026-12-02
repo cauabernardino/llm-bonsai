@@ -29,6 +29,7 @@ These are the defaults. A smaller `[cluster]` in `host.toml` lowers them, and `s
 ```bash
 brew install kubernetes-cli helm minikube uv                       # on Linux, see "Prepare a Linux lab host"
 uv tool install git+https://github.com/cauabernardino/llm-bonsai   # puts `llm-bonsai` on your PATH
+llm-bonsai --install-completion                                    # optional: tab completion in your shell
 ```
 
 1. **Check the machine.** `llm-bonsai setup preflight` is read-only, and says what to fix.

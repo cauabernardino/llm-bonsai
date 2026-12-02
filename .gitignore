@@ -6,13 +6,13 @@ __pycache__/
 *.log
 
 # Personal files that stay on this machine: the spec, lab notes, how a lab host was set up. README.md and
-# docs/ are the public guide. The lab home's own files (.env, bonsai.toml, evals/) stay at the root below.
+# docs/ are the public guide. The lab home's own files (bonsai.toml, evals/) stay at the root below.
 /local/
 
 # The lab home's files, for development with LLM_BONSAI_HOME pointing at the checkout.
 /bonsai.toml
 # Eval suites live in the lab home too (`llm-bonsai eval init`).
 /evals/
-# So do the lab's CA (`setup ingress`) and a remote lab's kubeconfig (`config export`).
+# So do the platform's CA (`setup ingress`) and a workstation's kubeconfig (`join`).
 /ca.crt
 /kubeconfig

@@ -1,6 +1,6 @@
 # Using the platform yourself
 
-The probes show one thing each. This page is for poking at the platform directly: chatting with the model, calling the gateway, reading its usage, writing your own eval suites, and querying its metrics. The URLs are the defaults; [the lab config](configuration.md#the-lab-config) moves them.
+The probes show one thing each. This page is for poking at the platform directly: chatting with the model, calling the gateway, reading its usage, writing your own eval suites, and querying its metrics. The URLs are the defaults with local exposure, where `llm-bonsai ui` forwards the pages to `localhost`; [the lab config](configuration.md#the-lab-config) moves their ports. With network exposure, use the URLs `ui` lists instead, `https://gateway.<domain>:<port>` and so on, and trust `ca.crt` from the lab home ([Installing, step 8](install.md#8-trust-the-ca)).
 
 ## Chat with the model
 
@@ -10,16 +10,24 @@ Model     chat-small, through the gateway as lab/jane
 Session   http://localhost:3000/project/llm-bonsai/sessions/chat-b3a7bb48 (`llm-bonsai ui` first)
 Commands  /reset, /exit, /help
 
-you My name is Ana and I like bonsai trees. Reply in one sentence.
-model Ana enjoys cultivating bonsai trees, a fascinating hobby that involves shaping miniature trees to artful forms.
-4.7s · first token 2.15s · 21 tokens
+                                                                            you
+                           My name is Ana and I like bonsai trees. Reply in one
+                                                                      sentence.
 
-you What is my name?
-model Your name is Ana.
-1.0s · first token 0.40s · 6 tokens
+ chat-small
+ Ana enjoys cultivating bonsai trees, a fascinating hobby that involves shaping
+ miniature trees to artful forms.
+ 4.7s · first token 2.15s · 21 tokens
+
+                                                                            you
+                                                               What is my name?
+
+ chat-small
+ Your name is Ana.
+ 1.0s · first token 0.40s · 6 tokens
 ```
 
-Replies stream token by token, rendered as Markdown: headings, lists, tables and highlighted code blocks. A reply taller than the terminal shows its top while it streams, then prints whole. The gateway and the model are stateless, so the CLI keeps the history and resends it every turn. `/reset` (or `/clear`) drops it and the model forgets.
+You type at a `›` prompt; what you send moves to the right, and each reply comes under the model group that answered it. Replies stream token by token, rendered as Markdown: headings, lists, tables and highlighted code blocks. A reply taller than the terminal shows its top while it streams, then prints whole. The gateway and the model are stateless, so the CLI keeps the history and resends it every turn. `/reset` (or `/clear`) drops it and the model forgets.
 
 - Ctrl-C stops a reply; `/exit`, `/quit`, `exit` or Ctrl-D leaves.
 - Anything starting with `/` is a command and never reaches the model.
@@ -28,7 +36,7 @@ Replies stream token by token, rendered as Markdown: headings, lists, tables and
 
 ## Talk to the gateway
 
-With `llm-bonsai ui` running in another terminal:
+With local exposure, run `llm-bonsai ui` in another terminal first. With network exposure, use the gateway's and Langfuse's URLs from `ui` instead of `localhost:4000` and `:3000`, with `--cacert`.
 
 ```bash
 for name in LITELLM_KEY_SUPPORT_BOT LITELLM_MASTER_KEY LANGFUSE_PUBLIC_KEY LANGFUSE_SECRET_KEY; do
