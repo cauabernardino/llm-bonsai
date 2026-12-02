@@ -59,30 +59,30 @@ class Chat:
     session: str
 
     def reply(self, messages: list[ChatCompletionMessageParam], on_text: Callable[[str], None]) -> Reply:
-        """Stream one answer, handing each piece of text to `on_text`; Ctrl-C stops it early."""
+        """Stream one answer, handing each piece of text to `on_text`; Ctrl-C stops it early, even before
+        the first token. The stream is closed however the reply ends."""
         start = time.perf_counter()
-        stream = self.client.chat.completions.create(
-            model=self.model,
-            messages=messages,
-            stream=True,
-            stream_options={"include_usage": True},
-            user=self.user,
-            extra_body={"metadata": {"session_id": self.session, "tags": ["chat"]}},
-        )
         parts: list[str] = []
         ttft = tokens = None
         interrupted = False
         try:
-            for chunk in stream:
-                if chunk.usage:
-                    tokens = chunk.usage.completion_tokens
-                text = chunk.choices[0].delta.content if chunk.choices else None
-                if text:
-                    ttft = ttft if ttft is not None else time.perf_counter() - start
-                    parts.append(text)
-                    on_text(text)
+            with self.client.chat.completions.create(
+                model=self.model,
+                messages=messages,
+                stream=True,
+                stream_options={"include_usage": True},
+                user=self.user,
+                extra_body={"metadata": {"session_id": self.session, "tags": ["chat"]}},
+            ) as stream:
+                for chunk in stream:
+                    if chunk.usage:
+                        tokens = chunk.usage.completion_tokens
+                    text = chunk.choices[0].delta.content if chunk.choices else None
+                    if text:
+                        ttft = ttft if ttft is not None else time.perf_counter() - start
+                        parts.append(text)
+                        on_text(text)
         except KeyboardInterrupt:
-            stream.close()
             interrupted = True
         return Reply("".join(parts), time.perf_counter() - start, ttft, tokens, interrupted)
 

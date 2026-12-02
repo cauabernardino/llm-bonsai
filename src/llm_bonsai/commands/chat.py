@@ -14,6 +14,7 @@ from typing import Annotated
 import openai
 import typer
 from markdown_it import MarkdownIt
+from rich.console import RenderableType
 from rich.live import Live
 from rich.markdown import Markdown
 from rich.text import Text
@@ -112,16 +113,32 @@ class Keyboard:
         if self._lines:
             line = self._lines.pop(0)
             report.console.print(prompt, line, sep="")
+            if (
+                sys.platform != "win32"
+                and line
+                and line != readline.get_history_item(readline.get_current_history_length())
+            ):
+                readline.add_history(line)  # as readline does for a line typed at the prompt
             return line
         prefill, self._partial = self._partial, ""
-        if sys.platform == "win32":
+        if sys.platform == "win32" or self._fd is None:  # no readline in play
             return report.console.input(prompt)
         if prefill:
             readline.set_startup_hook(lambda: readline.insert_text(prefill))
         try:
-            return report.console.input(prompt)
+            return input(readline_prompt(prompt))
         finally:
             readline.set_startup_hook(None)
+
+
+def readline_prompt(prompt: Text) -> str:
+    """The prompt as readline must get it, its colour codes marked as taking no width.
+
+    rich's `Console.input` prints the prompt itself and gives readline an empty one, so readline
+    believes the line starts at column 0 and erases the prompt when the cursor returns there."""
+    with report.console.capture() as captured:
+        report.console.print(prompt, end="")
+    return re.sub(r"(\x1b\[[0-9;]*m)", "\001\\1\002", captured.get())
 
 
 def stats(reply: Reply) -> str:
@@ -149,13 +166,23 @@ def streamed_markdown() -> Generator[Callable[[str], None]]:
     """Show the answer as Markdown while it streams in, then print it once, whole.
 
     While streaming, an answer taller than the terminal is cut at its bottom: a redraw can't reach lines that
-    scrolled away, so it would leave copies of them behind."""
+    scrolled away, so it would leave copies of them behind. `Live.stop()` redraws with no height limit, so the
+    last frame is empty and the answer is printed once, after it, even if the reply fails."""
     parts: list[str] = []
-    with Live(
-        console=report.console, get_renderable=lambda: Answer("".join(parts)), refresh_per_second=10, transient=True
-    ):
-        yield parts.append
-    report.console.print(Answer("".join(parts)))
+    streaming = True
+
+    def frame() -> RenderableType:
+        return Answer("".join(parts)) if streaming else Text("")
+
+    try:
+        with Live(console=report.console, get_renderable=frame, refresh_per_second=10, transient=True):
+            try:
+                yield parts.append
+            finally:
+                streaming = False
+    finally:
+        if parts:
+            report.console.print(Answer("".join(parts)))
 
 
 def command(
@@ -188,7 +215,8 @@ def command(
     )
     while True:
         try:
-            entered = parse(keyboard.read(Text("\nyou ", style="bold green")))
+            report.console.print()
+            entered = parse(keyboard.read(Text("you ", style="bold green")))
         except (EOFError, KeyboardInterrupt):
             entered = Command.EXIT
         if entered is Command.EXIT:
@@ -207,15 +235,18 @@ def command(
         if not entered:
             continue
 
-        report.console.print(Text("model", style="bold magenta"))
+        report.console.print(Text(chat.model, style="bold magenta"))
         try:
             with keyboard.quiet(), streamed_markdown() as show:
                 reply = chat.reply(conversation.messages(entered), show)
         except openai.APIStatusError as error:
             report.line(report.http(error.status_code), f" {error.message}")
             continue
-        except openai.APIConnectionError as error:
-            report.line(("the gateway didn't answer: ", "red"), str(error))
+        except openai.APIConnectionError as error:  # also a connection dropped mid-reply
+            report.line(("the gateway stopped answering: ", "red"), str(error))
+            continue
+        except openai.APIError as error:  # any other, e.g. an error event mid-stream
+            report.line(("the reply failed: ", "red"), error.message)
             continue
         report.note(stats(reply))
         if reply.text:
