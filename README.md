@@ -9,6 +9,7 @@ llm-bonsai runs the core of a GenAI platform in a small Kubernetes cluster: an O
 - **Run it on your laptop,** or on a spare machine at home that your laptop drives.
 - **One lab config, one CLI.** `bonsai.toml` describes the platform: its models, teams and ports (a spare machine adds `host.toml`, for what it publishes). `llm-bonsai` builds the platform from it, checks it, and explains what each run showed, with real numbers.
 - **Real components, shrunk.** Official images and charts with real config, at one replica, small models and tight limits. No paid API key needed.
+- **Opinionated.** One tool for each job (LiteLLM, Ollama, Langfuse, Prometheus, Traefik, on minikube), wired one way. The lab config changes the models, teams and ports, not the pieces. Why each choice was made is written down in [the ADRs](docs/adr/) and [How it's built](docs/how-its-built.md).
 
 It's a home setup for exploring, not for production: one replica of everything, generated dev-only credentials, and network access meant for a trusted home network.
 
