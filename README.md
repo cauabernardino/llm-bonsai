@@ -4,7 +4,19 @@
 
 > A real GenAI platform, deliberately kept tiny. Same structure, carefully pruned to fit small machines.
 
-llm-bonsai runs the core of a GenAI platform on your laptop, in a local Kubernetes cluster, with **no paid API keys** needed: add your own provider's, if you like, for real costs. Every piece is the real thing (official images and charts, real config), shrunk to one replica, small models and tight limits. One CLI, `llm-bonsai`, builds the lab and pokes at it, explaining what each run showed. It's a home lab for learning, not a production setup.
+llm-bonsai runs the core of a GenAI platform in a small Kubernetes cluster: an OpenAI-compatible endpoint with keys, budgets, traces and evals, in front of local models and, if you add them, your own provider keys.
+
+- **Run it on your laptop,** or on a spare machine at home that your laptop drives.
+- **One lab config, one CLI.** `bonsai.toml` describes the lab: its models, teams and ports (a spare machine adds `host.toml`, for what it publishes). `llm-bonsai` builds the lab from it, checks it, and explains what each run showed, with real numbers.
+- **Real components, shrunk.** Official images and charts with real config, at one replica, small models and tight limits. No paid API key needed.
+
+It's a home lab for learning, not production: one replica of everything, generated dev-only credentials, and network access meant for a trusted home network.
+
+## Who it's for
+
+- **Platform engineers** who want to see a gateway, per-team budgets, tracing and evals working together.
+- **Developers building on LLMs** who want a local OpenAI-compatible endpoint with real keys, limits and traces.
+- **Anyone learning how a GenAI platform fits together**, by poking at a running one: the probes exhaust budgets, kill pods and overload the model, then say what happened.
 
 | Component | Plays the role of | Namespace |
 |---|---|---|
@@ -26,6 +38,10 @@ flowchart LR
 ```
 
 ## Quick start
+
+Two ways to run it: [on one machine](#on-one-machine), your laptop or desktop, or [on a spare machine at home](#on-a-spare-machine-at-home) that your laptop drives.
+
+### On one machine
 
 You need:
 
@@ -64,7 +80,28 @@ all smoke checks passed
 
 Every step is safe to re-run, and each runs on its own (`llm-bonsai setup --help`). After editing the [lab config](docs/configuration.md#the-lab-config), `llm-bonsai apply` reruns only the steps the change needs. When you're done, `llm-bonsai teardown` removes the lab and its data but keeps the cluster, and `teardown --cluster` deletes the cluster too. Both ask first.
 
-- **On a spare machine:** the lab can run on a lab host on your network, a 16 GB Linux notebook for instance, and you use it from your laptop. [Installing](docs/install.md#a-lab-host-and-a-workstation) walks through it, from preparing the lab host to trusting its CA.
+### On a spare machine at home
+
+A lab host, such as a 16 GB Linux notebook without a desktop, runs the cluster and publishes it to your network. Your laptop, the workstation, drives it over the Kubernetes API and opens its pages over HTTPS:
+
+```bash
+# on the lab host: Docker, kubectl, helm, minikube and the CLI installed
+llm-bonsai config init --host     # host.toml: uncomment [publish]; domain = "192-168-1-20.sslip.io" needs no DNS
+llm-bonsai setup preflight
+llm-bonsai setup cluster          # publishes HTTPS and the Kubernetes API to your network
+
+# on your laptop: kubectl, helm and the CLI installed
+llm-bonsai join you@<lab host>    # this laptop's own certificate, over SSH
+llm-bonsai setup all              # the lab, plus an ingress with TLS from the lab's own CA
+llm-bonsai probe smoke
+llm-bonsai ui                     # lists the pages' URLs
+# then trust ~/.config/llm-bonsai/ca.crt in your browser (Installing, step 8)
+```
+
+[Installing](docs/install.md#a-lab-host-and-a-workstation) walks through each step, from preparing the lab host and picking a domain to trusting the CA. [Hardening](docs/hardening.md) then narrows who on your network reaches it.
+
+### Notes
+
 - **On Linux:** tested end to end on Debian 13 on a 16 GB notebook without a desktop (Docker Engine 29.10, kubectl 1.37, helm 4.3, minikube 1.39). [Installing](docs/install.md#1-prepare-a-linux-lab-host) lists what to install.
 - **On macOS:** use Homebrew's `kubectl`; the one Docker Desktop ships can be too old. Tested end to end on macOS 26 on Apple Silicon (24 GB, Docker Engine 29.9, kubectl 1.37, helm 4.3, minikube 1.39).
 - **Upgrading and uninstalling:** see [Installing](docs/install.md#upgrading-and-uninstalling).

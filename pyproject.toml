@@ -1,13 +1,27 @@
 [project]
 name = "llm-bonsai"
 version = "0.2.0"
-description = "A real GenAI platform, deliberately kept tiny: an LLM gateway, local models, tracing, evals and metrics on a small Kubernetes cluster, built and probed by one CLI."
+description = "A real GenAI platform, kept tiny: an OpenAI-compatible LLM gateway with team keys, budgets, traces and evals over local models or your own provider, on a laptop or a home server, built and probed by one CLI."
 readme = "README.md"
 authors = [{ name = "Cauã Bernardino" }]
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.12"
-keywords = ["llm", "genai", "llm-gateway", "litellm", "langfuse", "ollama", "kubernetes", "observability", "home-lab"]
+keywords = [
+    "llm",
+    "genai",
+    "llm-gateway",
+    "openai-compatible",
+    "litellm",
+    "langfuse",
+    "ollama",
+    "kubernetes",
+    "observability",
+    "evals",
+    "platform-engineering",
+    "self-hosted",
+    "homelab",
+]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Environment :: Console",
