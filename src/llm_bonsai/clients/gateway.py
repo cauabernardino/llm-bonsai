@@ -171,7 +171,7 @@ class Gateway:
                 if now - start > wait_s:
                     raise LabError(
                         f"the gateway didn't answer within {wait_s:.0f}s ({type(error).__name__}); "
-                        f"check `kubectl -n {GATEWAY.namespace} get pods`"
+                        f"check `{self._kube.command_line('get', 'pods', namespace=GATEWAY.namespace)}`"
                     ) from error
                 if not waiting:
                     report.progress(f"  (waiting up to {wait_s:.0f}s for the gateway to answer)")

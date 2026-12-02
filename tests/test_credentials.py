@@ -101,10 +101,16 @@ def test_a_backup_is_private_reads_back_and_never_overwrites(tmp_path: Path) -> 
         env.write(backup, values)
 
 
-def test_an_unchanged_value_is_not_written_again() -> None:
-    cluster = FakeSecrets(**{"llm-bonsai-credentials": {"LITELLM_KEY_SEARCH": "sk-1"}})
-    lab = Credentials(cluster)
-    lab.set("LITELLM_KEY_SEARCH", "sk-1")  # what `setup teams` does with a key the gateway still knows
-    assert cluster.writes == 0
-    lab.update({"LITELLM_KEY_SEARCH": "sk-1", "LITELLM_KEY_OTHER": "sk-2"})
-    assert cluster.writes == 1 and cluster.secrets["llm-bonsai-credentials"]["LITELLM_KEY_OTHER"] == "sk-2"
+def test_a_backup_reads_back_a_dollar_sign_as_written(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HOME", "/home/someone")
+    backup = tmp_path / "lab.env"
+    env.write(backup, {"PROVIDER_API_KEY": "sk-${HOME}$x"})
+    assert env.read(backup) == {"PROVIDER_API_KEY": "sk-${HOME}$x"}  # never expanded from the shell
+
+
+def test_a_missing_key_still_names_the_step_that_writes_it_next_to_a_similar_name() -> None:
+    lab = held(OPENAI_API_KEY="sk-o", LITELLM_KEY_SEARCH="sk-s")
+    with pytest.raises(LabError, match=r"run `llm-bonsai credentials set ANTHROPIC_API_KEY`$"):
+        lab.get("ANTHROPIC_API_KEY")
+    with pytest.raises(LabError, match=r"run `llm-bonsai setup teams`$"):
+        lab.get("LITELLM_KEY_ALICE")

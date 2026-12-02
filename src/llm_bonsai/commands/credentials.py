@@ -1,5 +1,6 @@
 """`llm-bonsai credentials`: the platform's passwords and keys, kept in one Secret in the cluster."""
 
+import difflib
 import sys
 from pathlib import Path
 from typing import Annotated
@@ -34,7 +35,14 @@ def show(
         )
     credentials = lab_of(ctx).credentials
     if name is not None:
-        sys.stdout.write(credentials.get(name) + "\n")
+        try:
+            value = credentials.get(name)
+        except LabError as error:
+            close = difflib.get_close_matches(name, credentials.all(), n=1)  # typed by a person: maybe a typo
+            if close:
+                raise LabError(f"{error}. Or did you mean {close[0]}?") from None
+            raise
+        sys.stdout.write(value + "\n")
         return
     names = sorted(credentials.all())
     if not names:

@@ -465,11 +465,11 @@ class Installer:
         # must roll it. Not part of what's recorded: `apply` follows the lab config, not the keys' values.
         checksum = {"podAnnotations": {PROVIDER_KEYS_CHECKSUM: generated.checksum(keys["data"])}}
         overlay = {"gateway": {**values["gateway"], **checksum}}
+        if set_values:  # overridden: what runs isn't the lab config's, so `apply` puts it back
+            applied.forget(self._kube, "litellm")  # first, in case the upgrade fails or is interrupted midway
         self._kube.helm_upgrade(LITELLM, set_values, overlay=overlay, show_output=not quiet)
         self._wait_ready(GATEWAY_NAMESPACE, quiet=quiet)
-        if set_values:  # overridden: what runs isn't the lab config's, so `apply` puts it back
-            applied.forget(self._kube, "litellm")
-        else:
+        if not set_values:
             applied.record(self._kube, "litellm", release_inputs(LITELLM, values))
 
     def install_all(

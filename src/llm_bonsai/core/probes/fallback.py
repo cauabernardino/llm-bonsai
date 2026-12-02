@@ -32,7 +32,7 @@ def describe_failure(status_message: str) -> str:
     return f"{host.group(1)} [{reason.group(1)}]" if reason else host.group(1)
 
 
-def show_langfuse(langfuse: Langfuse, user_id: str) -> list[Observation]:
+def show_langfuse(langfuse: Langfuse, user_id: str, ui_first: str) -> list[Observation]:
     """Print the run's attempts as Langfuse recorded them; returns them (empty if Langfuse had none)."""
     try:
         with report.console.status("waiting for Langfuse to ingest both attempts…"):
@@ -55,7 +55,7 @@ def show_langfuse(langfuse: Langfuse, user_id: str) -> list[Observation]:
             describe_failure(generation.status_message) if failed else generation.model,
         )
     report.show(attempts)
-    report.note(f"UI: `llm-bonsai ui`, then {langfuse.ui_url} → Tracing → filter User ID = {user_id}")
+    report.note(f"UI{ui_first}: {langfuse.ui_url} → Tracing → filter User ID = {user_id}")
     return generations
 
 
@@ -102,5 +102,5 @@ def run(lab: Lab) -> None:
     report.console.print(headers)
     report.line(("Answer: ", "bold"), (raw.parse().choices[0].message.content or "").strip())
 
-    generations = show_langfuse(lab.langfuse, user_id)
+    generations = show_langfuse(lab.langfuse, user_id, lab.access.ui_first)
     report.summary(*takeaways(raw.headers, generations))

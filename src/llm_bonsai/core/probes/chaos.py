@@ -16,6 +16,7 @@ from llm_bonsai.catalog import GATEWAY, SUPPORT_BOT
 from llm_bonsai.clients.gateway import Gateway
 from llm_bonsai.clients.lab import Lab
 from llm_bonsai.core.probes import load
+from llm_bonsai.errors import LabError
 
 CONCURRENCY = 2
 DURATION_S = 90
@@ -52,13 +53,19 @@ def assess(results: list[load.Attempt], killed_at: float) -> Damage:
     )
 
 
-async def wait_for_replacement(gateway: Gateway, killed: str, t0: float) -> float:
-    """Seconds since t0 at which a gateway pod other than `killed` is Ready."""
-    while True:
+async def wait_for_replacement(gateway: Gateway, killed: str, t0: float) -> float | None:
+    """Seconds since t0 at which a gateway pod other than `killed` is Ready; None if none is by the time the
+    traffic would have ended twice over."""
+    while time.perf_counter() - t0 < 2 * DURATION_S:
         pods = await asyncio.to_thread(gateway.pods)
         if any(pod.name != killed and pod.ready for pod in pods):
             return time.perf_counter() - t0
         await asyncio.sleep(0.5)
+    return None
+
+
+def gateway_pods(lab: Lab) -> str:
+    return f"`{lab.kube.command_line('get', 'pods', namespace=GATEWAY.namespace)}`"
 
 
 async def kill_during_load(lab: Lab) -> ChaosRun:
@@ -68,11 +75,18 @@ async def kill_during_load(lab: Lab) -> ChaosRun:
     )
     await asyncio.sleep(KILL_AT_S)
     pods = await asyncio.to_thread(lab.gateway.pods)
+    if not pods:
+        raise LabError(f"no gateway pod to delete; {gateway_pods(lab)} shows why")
     pod = pods[0].name
     killed_at = time.perf_counter() - t0
     await asyncio.to_thread(lab.kube.kubectl, "delete", "pod", pod, "--wait=false", namespace=GATEWAY.namespace)
     report.line((f"t={killed_at:5.1f}s  ", "dim"), ("deleted pod ", "red"), pod)
     ready_at = await wait_for_replacement(lab.gateway, pod, t0)
+    if ready_at is None:
+        raise LabError(
+            f"no replacement gateway pod was Ready {2 * DURATION_S}s in, so the gateway may be down: "
+            f"{gateway_pods(lab)} shows why, and `llm-bonsai setup litellm` redeploys it"
+        )
     report.line((f"t={ready_at:5.1f}s  ", "dim"), ("replacement pod Ready", "green"))
     return ChaosRun(await traffic, len(pods), killed_at, ready_at)
 
@@ -131,7 +145,7 @@ def run(lab: Lab) -> None:
     if damage.recovered_at is None:
         report.summary(
             f"Requests never succeeded again within the {DURATION_S}s run, although a replacement pod was "
-            f"Ready at t={measured.ready_at:.0f}s. Check `kubectl -n {GATEWAY.namespace} get pods` and the "
+            f"Ready at t={measured.ready_at:.0f}s. Check {gateway_pods(lab)} and the "
             "gateway's logs."
         )
         return

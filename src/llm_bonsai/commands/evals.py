@@ -134,7 +134,7 @@ def run(
         report.line(("• ", "bold"), line)
     report.console.print()
     report.line(
-        ("Run ", "bold"), ("(`llm-bonsai ui` first): ", "dim"), lab.langfuse.experiments_url(result.experiment_id)
+        ("Run", "bold"), (f"{lab.access.ui_first}: ", "dim"), lab.langfuse.experiments_url(result.experiment_id)
     )
     if result.previous_id:
         report.line(

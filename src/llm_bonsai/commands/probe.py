@@ -5,7 +5,7 @@ from typing import Annotated
 import typer
 
 from llm_bonsai import report
-from llm_bonsai.commands.context import lab_of
+from llm_bonsai.commands.context import HelpAwareGroup, asking_for_help, lab_of
 from llm_bonsai.core.assistant import Variant
 from llm_bonsai.core.probes import app as app_probe
 from llm_bonsai.core.probes import cache, chaos, evaluation, fallback, limits, load, replicas, smoke
@@ -14,11 +14,14 @@ app = typer.Typer(
     rich_markup_mode="markdown",
     help="Poke the running platform and explain what happened.",
     no_args_is_help=True,
+    cls=HelpAwareGroup,
 )
 
 
 @app.callback()
 def where(ctx: typer.Context) -> None:
+    if asking_for_help(ctx):
+        return
     host = lab_of(ctx).kube.remote_host()
     if host:
         report.note(

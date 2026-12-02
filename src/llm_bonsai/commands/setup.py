@@ -6,7 +6,14 @@ import typer
 
 from llm_bonsai import report
 from llm_bonsai.clients.lab import Lab
-from llm_bonsai.commands.context import confirm_lab_config, installer_of, lab_of, on_lab_host
+from llm_bonsai.commands.context import (
+    HelpAwareGroup,
+    asking_for_help,
+    confirm_lab_config,
+    installer_of,
+    lab_of,
+    on_lab_host,
+)
 from llm_bonsai.config.access import Access
 from llm_bonsai.core import apply, teams
 from llm_bonsai.core.install import infra, preflight, prometheus
@@ -17,25 +24,24 @@ app = typer.Typer(
     rich_markup_mode="markdown",
     help="Build the platform, one step at a time or all at once. Every step is safe to re-run.",
     no_args_is_help=True,
+    cls=HelpAwareGroup,
 )
 
 
 # The steps that only run on the lab host refuse by themselves.
 ON_LAB_HOST_ONLY = {"preflight", "cluster"}
-# The steps that apply the lab config: they check it against the shared one first, and share it after.
-APPLY_LAB_CONFIG = {"ollama", "langfuse", "litellm", "teams", "all"}
+# The steps that apply the lab config (ollama, langfuse, litellm, teams, all) check it against the shared one first,
+# and share it after.
+Yes = Annotated[bool, typer.Option("--yes", "-y", help="Apply this machine's lab config without asking.")]
 
 
 @app.callback()
 def where(ctx: typer.Context) -> None:
-    if ctx.invoked_subcommand in ON_LAB_HOST_ONLY:
+    if ctx.invoked_subcommand in ON_LAB_HOST_ONLY or asking_for_help(ctx):
         return
-    lab = lab_of(ctx)
-    host = lab.kube.remote_host()
+    host = lab_of(ctx).kube.remote_host()
     if host:
         report.note(f"Setting up the platform on the lab host {host}, through its Kubernetes API.")
-    if ctx.invoked_subcommand in APPLY_LAB_CONFIG:
-        confirm_lab_config(lab)
 
 
 def recorded_access(lab: Lab) -> Access:
@@ -99,9 +105,10 @@ def secrets(
 
 
 @app.command("ollama")
-def ollama(ctx: typer.Context) -> None:
+def ollama(ctx: typer.Context, yes: Yes = False) -> None:
     """Install Ollama and pull the lab config's models (first run: a few minutes)."""
     lab = lab_of(ctx)
+    confirm_lab_config(lab, yes)
     installer_of(ctx).install_ollama(lab.config)
     apply.share(lab.kube, lab.config)
 
@@ -131,9 +138,10 @@ def clickhouse_operator(ctx: typer.Context) -> None:
 
 
 @app.command("langfuse")
-def langfuse(ctx: typer.Context) -> None:
+def langfuse(ctx: typer.Context, yes: Yes = False) -> None:
     """Install Langfuse v4 with ClickHouse, Postgres, Valkey and SeaweedFS (first run: up to 15 min)."""
     lab = lab_of(ctx)
+    confirm_lab_config(lab, yes)
     installer_of(ctx).install_langfuse(recorded_access(lab))
     apply.share(lab.kube, lab.config)
 
@@ -145,9 +153,11 @@ def litellm(
         list[str] | None,
         typer.Option("--set", metavar="KEY=VALUE", help="One-off Helm override, e.g. gateway.replicaCount=2."),
     ] = None,
+    yes: Yes = False,
 ) -> None:
     """Install the LiteLLM gateway (needs Postgres and Valkey). Re-run without --set to undo overrides."""
     lab = lab_of(ctx)
+    confirm_lab_config(lab, yes)
     installer_of(ctx).install_litellm(lab.config, set_values or [])
     if not set_values:
         apply.share(lab.kube, lab.config)
@@ -161,9 +171,10 @@ def ingress(ctx: typer.Context) -> None:
 
 
 @app.command("all")
-def all_steps(ctx: typer.Context) -> None:
+def all_steps(ctx: typer.Context, yes: Yes = False) -> None:
     """Run every step from namespaces to teams, in order: the whole platform but its cluster. Safe to re-run."""
     lab = lab_of(ctx)
+    confirm_lab_config(lab, yes)
     matched: list[bool] = []
 
     def ensure_teams() -> None:
@@ -191,13 +202,22 @@ def teams_command(
             help="Also delete the teams and members the gateway has but the lab config doesn't, with their keys.",
         ),
     ] = False,
-    yes: Annotated[bool, typer.Option("--yes", "-y", help="With --prune, don't ask for confirmation.")] = False,
+    yes: Annotated[
+        bool,
+        typer.Option(
+            "--yes",
+            "-y",
+            help="Apply this machine's lab config without asking; with --prune, delete without asking, but still "
+            "stop if another machine applied a different lab config.",
+        ),
+    ] = False,
 ) -> None:
     """Create the probe teams and the lab config's, with a key per team and member in the platform's credentials.
 
     Safe to re-run.
     """
     lab = lab_of(ctx)
+    confirm_lab_config(lab, yes and not prune)  # a stale lab config must never prune another machine's teams
 
     def confirm(what: str) -> None:
         if not yes:

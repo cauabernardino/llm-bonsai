@@ -166,6 +166,8 @@ def remove(
     """Revoke a workstation: its certificate no longer grants anything. `join` from it again to restore it."""
     lab = lab_of(ctx)
     name = workstations.checked_name(name)
+    if name not in {workstation.name for workstation in workstations.joined(lab.kube)}:
+        raise LabError(f"no workstation named {name}; `llm-bonsai workstations list` shows them")
     if not yes:
         itself = (
             " This is the workstation you're on: you'll lose access from here."
@@ -173,6 +175,6 @@ def remove(
             else ""
         )
         typer.confirm(f"Revoke workstation {name}{on_lab_host(lab)}?{itself}", abort=True)
-    if not workstations.remove(lab.kube, name):
+    if not workstations.remove(lab.kube, name):  # removed meanwhile, from another machine
         raise LabError(f"no workstation named {name}; `llm-bonsai workstations list` shows them")
     report.line(("✓ revoked ", "bold green"), name)

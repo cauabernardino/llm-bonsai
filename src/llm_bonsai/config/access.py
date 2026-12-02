@@ -23,6 +23,11 @@ class Access:
         return self.publish is not None
 
     @property
+    def ui_first(self) -> str:
+        """What a link to a page needs before it opens: `ui` serves the pages with local exposure only."""
+        return "" if self.network else " (`llm-bonsai ui` first)"
+
+    @property
     def domain(self) -> str:
         return self.publish.domain if self.publish is not None else "localhost"
 

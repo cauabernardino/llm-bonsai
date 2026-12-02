@@ -12,6 +12,7 @@ from typer.testing import CliRunner
 
 from llm_bonsai.cli import app, describe, refused, unreachable
 from llm_bonsai.clients import shell
+from llm_bonsai.commands import setup as setup_command
 from llm_bonsai.commands.probe import concurrency_levels
 from llm_bonsai.config import host_config
 from llm_bonsai.config.access import Access
@@ -295,6 +296,8 @@ def test_credentials_back_up_to_a_private_file_and_restore_into_a_new_cluster(
     assert shown.output == "sk-x\n"  # alone, for $(…)
     listed = CliRunner().invoke(app, ["credentials", "show"])
     assert listed.output.split() == ["LANGFUSE_SALT", "LITELLM_MASTER_KEY"] and "sk-x" not in listed.output
+    typo = CliRunner().invoke(app, ["credentials", "show", "LITELLM_MASTER_KY"])
+    assert str(typo.exception).endswith("run `llm-bonsai setup secrets`. Or did you mean LITELLM_MASTER_KEY?")
 
     backup = tmp_path / "lab.env"
     assert CliRunner().invoke(app, ["credentials", "backup", str(backup)]).exit_code == 0
@@ -352,3 +355,39 @@ def test_config_init_names_the_member_me_when_the_system_cant_say_who(
     monkeypatch.setattr("getpass.getuser", no_login)
     assert CliRunner().invoke(app, ["config", "init"]).exit_code == 0
     assert 'name = "me"' in (tmp_path / "bonsai.toml").read_text()
+
+
+@pytest.mark.parametrize("command", [["setup", "all"], ["setup", "teams"], ["probe", "smoke"]])
+def test_help_never_reaches_the_cluster(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, command: list[str]) -> None:
+    (tmp_path / "kubeconfig").write_text("{}")  # a workstation, whose lab host is on another machine
+    monkeypatch.setenv("LLM_BONSAI_HOME", str(tmp_path))
+
+    def unreachable(*cmd: str, **kwargs: object) -> str:
+        raise AssertionError(f"ran {cmd}")
+
+    monkeypatch.setattr("llm_bonsai.clients.kube.run", unreachable)
+    result = CliRunner().invoke(app, [*command, "--help"])
+    assert result.exit_code == 0, result.output
+    assert f"{' '.join(command)} [OPTIONS]" in " ".join(result.output.split())
+
+
+@pytest.mark.parametrize(
+    ("args", "asked_with_yes"),
+    [
+        *((["setup", step], False) for step in ("ollama", "langfuse", "litellm", "teams", "all")),
+        *((["setup", step, "--yes"], True) for step in ("ollama", "langfuse", "litellm", "teams", "all")),
+        (["setup", "teams", "--prune", "--yes"], False),  # a stale lab config must never prune
+    ],
+)
+def test_each_step_that_applies_the_lab_config_checks_it_first(
+    monkeypatch: pytest.MonkeyPatch, args: list[str], asked_with_yes: bool
+) -> None:
+    asked: list[bool] = []
+
+    def confirm(lab: object, yes: bool) -> None:
+        asked.append(yes)
+        raise typer.Exit(3)  # before the step touches anything
+
+    monkeypatch.setattr(setup_command, "confirm_lab_config", confirm)
+    assert CliRunner().invoke(app, args).exit_code == 3
+    assert asked == [asked_with_yes]

@@ -250,7 +250,7 @@ def command(
     keyboard = Keyboard()
     report.pairs(
         ("Model", f"{chat.model}, through the gateway as {as_}"),
-        ("Session", f"{lab.langfuse.session_url(chat.session)} (`llm-bonsai ui` first)"),
+        ("Session", f"{lab.langfuse.session_url(chat.session)}{lab.access.ui_first}"),
         ("Commands", "/reset, /exit, /help"),
         label_style="bold cyan",
     )
