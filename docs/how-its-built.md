@@ -75,7 +75,7 @@ kubectl -n models exec -it deploy/ollama -- ollama run qwen2.5:1.5b
 
 ## Phase 2: The LiteLLM gateway
 
-The gateway is the single front door: one OpenAI-compatible endpoint, with keys, budgets and limits per team. It needs Postgres for its records (keys, teams, spend) and Valkey for counters shared between replicas. Both run from official images with plain manifests. LiteLLM uses its official chart in **monolith mode**: one pod serves the API, the management API and the UI. The chart's default, three Deployments at 4 GiB each, wouldn't fit.
+The gateway is the single front door: one OpenAI-compatible endpoint, with keys, budgets and limits per team. It needs Postgres for its records (keys, teams, spend) and Valkey for counters shared between replicas. Both run from official images with plain manifests (`setup postgres`, `setup valkey`). LiteLLM uses its official chart in **monolith mode**: one pod serves the API, the management API and the UI. The chart's default, three Deployments at 4 GiB each, wouldn't fit.
 
 The default model groups ([yours can differ](configuration.md#models)):
 
@@ -92,7 +92,7 @@ The probe teams, whose models follow the default chat and embedding groups:
 | `payments-ai` | `chat-small`, `chat-broken` | 3 requests/min, $1000 budget |
 | `support-bot` | `chat-small`, `embed` | 600 requests/min, $1000 budget |
 
-`setup teams` saves the team keys to `.env` as `LITELLM_KEY_PAYMENTS_AI` and `LITELLM_KEY_SUPPORT_BOT`. Running it again keeps keys that still work, and applies any limit you changed in `probe_teams` (`src/llm_bonsai/catalog.py`). The budgets are generous on purpose: probes that need to run out of budget make throwaway keys. Unlike your own [teams](configuration.md#teams), whose limits belong to the team and are shared by all its keys, a probe team's limits sit on its team key, so those throwaway keys aren't held to them.
+`setup teams` saves the team keys to the platform's [credentials](configuration.md#credentials) as `LITELLM_KEY_PAYMENTS_AI` and `LITELLM_KEY_SUPPORT_BOT`. Running it again keeps keys that still work, and applies any limit you changed in `probe_teams` (`src/llm_bonsai/catalog.py`). The budgets are generous on purpose: probes that need to run out of budget make throwaway keys. Unlike your own [teams](configuration.md#teams), whose limits belong to the team and are shared by all its keys, a probe team's limits sit on its team key, so those throwaway keys aren't held to them.
 
 - **Local models cost $0**, so `chat-small` carries made-up prices (about $0.005 per short chat). Otherwise no budget could ever run out.
 - **Spend shows up a few seconds late.** It's written to Postgres in batches.
@@ -111,7 +111,7 @@ Langfuse records every request the gateway handles, failures included. Later pha
 | Valkey | job queues between `langfuse-web` and `langfuse-worker` |
 | SeaweedFS | S3-compatible storage for raw events and media |
 
-On first start, Langfuse creates the organisation, the `llm-bonsai` project, its API keys and an admin user from `.env` (`LANGFUSE_INIT_*`). Nobody has to click through a setup screen. The gateway sends its traces with LiteLLM's `langfuse_otel` callback.
+On first start, Langfuse's headless init (`LANGFUSE_INIT_*` in its values) creates the organisation, the `llm-bonsai` project, its API keys and an admin user, taking the keys and the admin's login from the platform's credentials. Nobody has to click through a setup screen. The gateway sends its traces with LiteLLM's `langfuse_otel` callback.
 
 - **Use `langfuse_otel`, not the classic `langfuse` callback.** Langfuse v4 turned off the old ingestion API, so the classic callback silently logs nothing.
 - **The gateway sets the team tags** (`langfuse_default_tags`). Clients can add their own tags but can't remove or fake these. That's what makes per-team views trustworthy.
@@ -399,7 +399,7 @@ $ curl --cacert ca.crt -u admin:$PROMETHEUS_PASSWORD https://prometheus.$D:8443/
 Prometheus Server is Ready.
 ```
 
-The CLI then drives the platform through the lab home that `config export` wrote, here from the lab host itself, through its LAN address, with `KUBECONFIG` pointing nowhere so nothing else could answer. Every kubectl call names the exported `kubeconfig`, and `status` and `probe smoke` pass over the published API port, port-forwards included:
+The CLI then drives the platform through a lab home with its own kubeconfig (then from `config export`; now `join`, [ADR 0003](adr/0003-lab-host-and-workstation.md)), here from the lab host itself, through its LAN address, with `KUBECONFIG` pointing nowhere so nothing else could answer. Every kubectl call names that `kubeconfig`, and `status` and `probe smoke` pass over the published API port, port-forwards included:
 
 ```
 $ export LLM_BONSAI_HOME=~/bonsai-remote
@@ -420,8 +420,8 @@ all smoke checks passed
 - **Streams pass through unbuffered.** A streamed answer through the ingress arrived in 111 chunks over 7.6 s, not in one piece at the end. Traefik flushes server-sent events by default; some ingresses buffer them, or cut them with a request timeout.
 - **An application behind a TLS-terminating proxy sees plain HTTP.** LiteLLM builds redirects from the request: `/ui` to `/ui/`, and the login to the UI. It sent the browser to `http://gateway…:8443`, a port that only speaks TLS, so the LiteLLM UI loaded nothing in a browser while `curl` without `-L` looked fine. The gateway's server now trusts the `X-Forwarded-Proto` header Traefik sets (`FORWARDED_ALLOW_IPS`), so every URL it builds is `https://`. Langfuse needed nothing more: its login is bound to `NEXTAUTH_URL`, which already names the HTTPS URL.
 - **An outer login would break the programs.** The gateway's keys and Langfuse's API keys travel in the `Authorization` header, so basic auth in front of them would take that header. Only Prometheus, which has no login, gets one.
-- **The platform's CA may only sign names under the domain.** Clients trust it by hand, and whoever holds the exported kubeconfig can read its key, so X.509 name constraints keep it from vouching for any other site. cert-manager doesn't re-issue a CA when only its constraints change, and a new CA wouldn't re-sign the pages' certificate either, so after a domain change `setup ingress` issues both again from scratch.
-- **The API server's certificate doesn't name the domain, and needn't.** The exported kubeconfig sets `tls-server-name` to a name minikube already put in it, so changing the domain later needs a new export, not a new cluster.
+- **The platform's CA may only sign names under the domain.** Clients trust it by hand, and whoever holds a cluster-admin kubeconfig can read its key, so X.509 name constraints keep it from vouching for any other site. cert-manager doesn't re-issue a CA when only its constraints change, and a new CA wouldn't re-sign the pages' certificate either, so after a domain change `setup ingress` issues both again from scratch.
+- **The API server's certificate doesn't name the domain, and needn't.** A workstation's kubeconfig (`join`) sets `tls-server-name` to a name minikube already put in it, so changing the domain later needs `join` again, not a new cluster.
 
 ## Phase 11: Closing what doesn't need to be open
 
