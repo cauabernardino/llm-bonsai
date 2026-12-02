@@ -19,12 +19,12 @@ model Your name is Ana.
 1.0s · first token 0.40s · 6 tokens
 ```
 
-Replies stream token by token. The gateway and the model are stateless, so the CLI keeps the history and resends it every turn. `/reset` (or `/clear`) drops it and the model forgets.
+Replies stream token by token, rendered as Markdown: headings, lists, tables and highlighted code blocks. A reply taller than the terminal shows its top while it streams, then prints whole. The gateway and the model are stateless, so the CLI keeps the history and resends it every turn. `/reset` (or `/clear`) drops it and the model forgets.
 
 - Ctrl-C stops a reply; `/exit`, `/quit`, `exit` or Ctrl-D leaves.
 - Anything starting with `/` is a command and never reaches the model.
 - Keys you press while a reply streams aren't echoed into it; they show up at the next prompt.
-- Each turn is a normal request with the support-bot key, so it counts against that team's limits and budget. `--as search` or `--as search/alice` chats with the key of a [team or member](configuration.md#teams) from the lab config instead. Langfuse and the gateway see that team or member as the user, and the whole conversation as one **Langfuse session** (`metadata.session_id`). `--model` picks another model group; the default is the first chat group the key may use.
+- Each turn is a normal request with the support-bot key, so it counts against that team's limits and budget. `--as lab/<you>`, the member `config init` made for you, chats with the key of a [team or member](configuration.md#teams) from the lab config instead. Langfuse and the gateway see that team or member as the user, and the whole conversation as one **Langfuse session** (`metadata.session_id`). `--model` picks another model group; the default is the first chat group the key may use, an Ollama one when it may use any.
 
 ## Talk to the gateway
 

@@ -131,7 +131,7 @@ llm-bonsai apply                          # the gateway's model list and keys, t
 
 ### Teams
 
-Teams of your own, next to the probe teams (`payments-ai` and `support-bot`), which always exist and can't be configured:
+Teams of your own, next to the probe teams (`payments-ai` and `support-bot`), which always exist and can't be configured. `config init` starts you with one: `lab`, on `chat-small`, with you as its member, named after your login (`chat --as lab/<you>`). Add each model group you declare to its `models`. For another team:
 
 ```toml
 [[teams]]
