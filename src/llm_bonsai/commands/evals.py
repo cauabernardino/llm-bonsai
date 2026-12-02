@@ -111,7 +111,7 @@ def run(
         label_style="bold cyan",
     )
     for warning in planned.warnings:
-        report.line(("warning: ", "bold yellow"), warning)
+        report.warning(warning)
 
     def on_case(case: Case) -> None:
         report.note(f"  · {case.id}: {' '.join(case.input.split())}")

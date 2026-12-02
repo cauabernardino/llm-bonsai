@@ -92,10 +92,15 @@ def root(
     ctx.obj = ctx.with_resource(lab)
 
 
-def exit_on_sigterm(signum: int, frame: FrameType | None) -> None:
-    # A plain SIGTERM would kill the process without unwinding, leaving the port-forwards running.
+# SIGTERM, or SIGHUP when the terminal closes, would kill the process without unwinding, leaving the port-forwards
+# running.
+EXIT_SIGNALS = [signal.SIGTERM, *([signal.SIGHUP] if sys.platform != "win32" else [])]
+
+
+def exit_on_signal(signum: int, frame: FrameType | None) -> None:
     # Ignore any further ones (`uv run` forwards the signal it got too) so they can't interrupt the cleanup.
-    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    for handled in EXIT_SIGNALS:
+        signal.signal(handled, signal.SIG_IGN)
     sys.exit(128 + signum)
 
 
@@ -110,14 +115,27 @@ def describe(error: httpx.HTTPStatusError) -> str:
         detail: object = response.json()
     except ValueError:
         detail = response.text
+    return (
+        f"{request.method} {request.url.host}{request.url.path} answered HTTP {response.status_code}: "
+        f"{message_in(detail)}"
+    )
+
+
+def refused(error: openai.APIStatusError) -> str:
+    """One line for a gateway API call that failed, like `describe`. The SDK's own message repeats the status."""
+    detail = error.body if error.body is not None else error.response.text
+    return f"{error.request.method} {error.request.url.path} answered HTTP {error.status_code}: {message_in(detail)}"
+
+
+def message_in(detail: object) -> str:
+    """The message in an error body, on one line."""
     # LiteLLM nests its message as {"detail": {"error": …}} or {"error": {"message": …}}; Langfuse {"message": …}.
     while is_json_object(detail):
         field = next((f for f in ("error", "detail", "message") if f in detail), None)
         if field is None:
             break
         detail = detail[field]
-    message = " ".join(str(detail).split())[:200]
-    return f"{request.method} {request.url.host}{request.url.path} answered HTTP {response.status_code}: {message}"
+    return " ".join(str(detail).split())[:200]
 
 
 def unreachable(error: httpx.TransportError | openai.APIConnectionError) -> str:
@@ -128,7 +146,8 @@ def unreachable(error: httpx.TransportError | openai.APIConnectionError) -> str:
 
 
 def main() -> None:
-    signal.signal(signal.SIGTERM, exit_on_sigterm)
+    for handled in EXIT_SIGNALS:
+        signal.signal(handled, exit_on_signal)
     try:
         app()
     except LabError as error:
@@ -139,4 +158,12 @@ def main() -> None:
         sys.exit(1)
     except (httpx.TransportError, openai.APIConnectionError) as error:
         report.error(unreachable(error))
+        sys.exit(1)
+    except openai.APIStatusError as error:
+        report.error(refused(error))
+        sys.exit(1)
+    except openai.APIResponseValidationError:
+        raise  # a bug: the traceback says where
+    except openai.APIError as error:  # e.g. an error event in a streamed reply
+        report.error(f"the gateway's reply failed: {error.message}")
         sys.exit(1)

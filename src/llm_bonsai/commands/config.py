@@ -114,7 +114,7 @@ def show(
         show_drift(lab, facts.publish)
         warning = domain_warning(access)
         if warning:
-            report.line(("warning: ", "bold yellow"), warning)
+            report.warning(warning)
 
 
 def show_shared(lab: Lab) -> None:

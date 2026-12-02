@@ -91,7 +91,16 @@ class PortForward:
                     if self._closed.is_set():
                         return
                     trace(self._argv)
-                    self._process = subprocess.Popen(self._argv, stdout=subprocess.DEVNULL, stderr=stderr)
+                    # A process group of its own, so a Ctrl-C in the terminal reaches only the CLI: its cleanup
+                    # still has the port-forward, and close() stops it. No stdin: from outside the terminal's
+                    # foreground group, a read from it would stop kubectl.
+                    self._process = subprocess.Popen(
+                        self._argv,
+                        stdin=subprocess.DEVNULL,
+                        stdout=subprocess.DEVNULL,
+                        stderr=stderr,
+                        process_group=0,
+                    )
                 self._process.wait()
                 stderr.seek(0)
                 lines = stderr.read().decode(errors="replace").strip().splitlines()
@@ -143,5 +152,13 @@ class Tunnels:
         return self.forward(service).url
 
     def close(self) -> None:
+        """Close every port-forward, even when closing one fails or is interrupted."""
+        failed: BaseException | None = None
         while self._open:
-            self._open.popitem()[1].close()
+            try:
+                self._open.popitem()[1].close()
+            except BaseException as error:
+                if failed is None or (isinstance(failed, Exception) and not isinstance(error, Exception)):
+                    failed = error  # an interrupt outranks an error: it decides the exit code
+        if failed:
+            raise failed

@@ -286,7 +286,7 @@ class Installer:
 
     def _wait_ready(self, namespace: str, timeout_s: int = 600, quiet: bool = False) -> None:
         def waiting(workload: str, seconds_left: int) -> None:
-            report.note(f"waiting for {namespace}/{workload} (up to {seconds_left}s)…")
+            report.progress(f"waiting for {namespace}/{workload} (up to {seconds_left}s)…")
 
         if quiet:
             self._kube.wait_ready(namespace, timeout_s)
@@ -360,15 +360,13 @@ class Installer:
         found = observed(host, memory_cap_gib(profile), https, kubernetes)
         if host.publish is None and (https or kubernetes):
             ports = " and ".join(str(port) for port in sorted(https | kubernetes))
-            report.line(
-                ("warning: ", "bold yellow"),
+            report.warning(
                 f"host.toml has no [publish], but the cluster still publishes {ports} on every interface. "
                 "Nothing is served there once `setup all` removes the Ingresses, but the Kubernetes API still "
                 "answers: `llm-bonsai teardown --cluster`, `setup cluster` and `setup all` close them.",
             )
         for difference in differences(host, found):
-            report.line(
-                ("warning: ", "bold yellow"),
+            report.warning(
                 f"host.toml {difference}. It applies to a new cluster only: `llm-bonsai teardown "
                 "--cluster`, `setup cluster` and `setup all`, which deletes the lab's data.",
             )
