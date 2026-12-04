@@ -2,7 +2,7 @@
 
 Read-only and kubectl only: no port-forwards, so it works while the gateway or Langfuse is down.
 Whether they answer requests is `probe smoke`'s job. A rollout counts as not ready while its new
-pod starts, so `status` right after a `setup` step can fail for a minute.
+pod starts, so `status` right after `apply` can fail for a minute.
 """
 
 import json
@@ -127,13 +127,13 @@ def gib(amount: float) -> str:
 
 def capacity_note(node: Node, cluster: Cluster) -> str | None:
     """For the platform's own minikube: with the docker driver the node reports the Docker host's CPUs and
-    memory, not the smaller cap `setup cluster` gives its container, so `kubectl top` overstates the room."""
+    memory, not the smaller cap `host up` gives its container, so `kubectl top` overstates the room."""
     cpus, memory = quantity(node.status.allocatable.get("cpu")), quantity(node.status.allocatable.get("memory"))
     if cpus is None or memory is None or (cpus <= cluster.cpus and memory <= cluster.memory_gib * GIB):
         return None
     return (
         f"The node reports {cpus:g} CPUs and {gib(memory)} GiB, the Docker host's: more than the {cluster.cpus} "
-        f"CPUs and {cluster.memory_gib} GiB `setup cluster` gives minikube, so `kubectl top`'s percentages "
+        f"CPUs and {cluster.memory_gib} GiB `host up` gives minikube, so `kubectl top`'s percentages "
         "overstate the room."
     )
 
@@ -170,14 +170,22 @@ class Snapshot:
         return down + [
             f"{s.component.name} ({s.ready}/{len(s.pods)} ready: {s.why_not_ready()})"
             if s.pods
-            else f"{s.component.name} (no pods; `setup {s.component.setup}` installs it)"
+            else f"{s.component.name} (no pods; {installed_by(s.component.step)} installs it)"
             for s in unhealthy(self.statuses)
         ]
 
 
+def installed_by(step: str) -> str:
+    if step == "cluster":
+        return "`llm-bonsai host up`"
+    if step == "prometheus":
+        return "`[prometheus] enabled = true` in the lab config, then `llm-bonsai apply`,"
+    return "`llm-bonsai apply`"
+
+
 def snapshot(kube: Kube) -> Snapshot:
     """Nodes, pods and their memory now. Read-only, from kubectl alone."""
-    kube.require_context()  # its own message, pointing at `setup cluster`
+    kube.require_context()  # its own message, pointing at `host up`
     try:
         nodes = [Node.model_validate(n) for n in kube.kubectl_json("--request-timeout=10s", "get", "nodes")["items"]]
     except LabError as error:

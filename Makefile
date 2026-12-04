@@ -6,20 +6,20 @@ CLI := uv run llm-bonsai
 help: ## List these shortcuts (a new lab: make preflight cluster up smoke)
 	@grep -E '^[a-z]+:.*## ' $(MAKEFILE_LIST) | sed -E 's/:.*## /\t/' | expand -t 12
 
-preflight: ## setup preflight: check this machine, read-only
-	$(CLI) setup preflight
+preflight: ## host check: check this machine, read-only
+	$(CLI) host check
 
-cluster: ## setup cluster: the lab's own minikube profile
-	$(CLI) setup cluster
+cluster: ## host up: the platform's own minikube profile
+	$(CLI) host up
 
-up: ## setup all: install the whole lab, teams included
-	$(CLI) setup all
+up: ## apply: install the platform, or bring it up to date
+	$(CLI) apply
 
-down: ## teardown: remove the lab and its data, keep the cluster
+down: ## teardown: remove the platform and its data, keep the cluster
 	$(CLI) teardown
 
-nuke: ## teardown --cluster: delete the cluster too
-	$(CLI) teardown --cluster
+nuke: ## host down: delete the cluster too
+	$(CLI) host down
 
 smoke: ## probe smoke: end-to-end check
 	$(CLI) probe smoke

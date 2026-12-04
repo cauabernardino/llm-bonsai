@@ -209,7 +209,7 @@ class FakeKube(Kube):
 
     def require_context(self) -> None:
         if not self.context_exists:
-            raise LabError("no kube context 'lab-ctx': create the platform's cluster with `llm-bonsai setup cluster`")
+            raise LabError("no kube context 'lab-ctx': create the platform's cluster with `llm-bonsai host up`")
 
     def kubectl(self, *args: str, namespace: str | None = None, stdin: str | None = None) -> str:
         if "configmap" in args:
@@ -240,5 +240,5 @@ def test_status_fails_when_a_required_component_has_no_pods() -> None:
 
 
 def test_a_missing_context_keeps_its_own_advice() -> None:
-    with pytest.raises(LabError, match="setup cluster"):
+    with pytest.raises(LabError, match="host up"):
         show(FakeKube([], context_exists=False))

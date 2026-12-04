@@ -1,8 +1,8 @@
-"""What each setup step that follows the lab config last applied, recorded in the cluster.
+"""What each step `apply` runs last applied, recorded in the cluster.
 
-Each such step records the inputs it applied (Ollama's values, the gateway's model list, Langfuse's URL, the
-ingress's domain, the planned teams) as canonical JSON, under its name in one ConfigMap. `apply` compares them
-with what the lab config and the lab host ask for now, and reruns only the steps that differ. Every machine
+Each step records the inputs it applied (its manifests' and values files' hashes, its chart, its share of the lab
+config, the credentials it uses by checksum) as canonical JSON, under its name in one ConfigMap. `apply` compares them
+with what each step would apply now, and runs only the steps that differ. Every machine
 that drives the platform reads the same record, so a step run from one machine counts on all of them.
 """
 

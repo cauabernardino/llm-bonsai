@@ -43,9 +43,9 @@ GENERATORS: dict[str, Callable[[], str]] = {
 
 
 UI_SECRET = "litellm-ui"  # noqa: S105 (a Secret's name, not a password)
-PROVIDERS_SECRET = "litellm-providers"  # noqa: S105 (written by `setup litellm`, from the lab config)
+PROVIDERS_SECRET = "litellm-providers"  # noqa: S105 (written by the litellm step, from the lab config)
 
-# Generated values no database keeps, so `setup secrets` adds them to a platform whose databases already
+# Generated values no database keeps, so the secrets step adds them to a platform whose databases already
 # started: a platform made before they existed gets them on its next run.
 ADDABLE_LATER = frozenset({GATEWAY_UI_PASSWORD_ENV})
 

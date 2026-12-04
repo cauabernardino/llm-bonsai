@@ -1,5 +1,5 @@
 # LiteLLM's database: virtual keys, teams, budgets and spend logs.
-# Credentials come from the `litellm-db` Secret (created by `llm-bonsai setup secrets`).
+# Credentials come from the `litellm-db` Secret (created by the secrets step of `llm-bonsai apply`).
 apiVersion: v1
 kind: Service
 metadata:

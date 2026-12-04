@@ -226,8 +226,8 @@ def test_locations_read_like_the_file() -> None:
 
 def test_config_show_knows_which_step_applies_every_setting() -> None:
     steps = {key: lab_config.applied_by(key) for key, _, _ in lab_config.settings(LabConfig())}
-    assert steps["ports.langfuse"] == "setup langfuse, then ui" and steps["ports.gateway"] == "ui"
-    assert steps["models[1]"].startswith("setup ollama") and steps["ollama.memory_limit"] == "setup ollama"
+    assert steps["ports.langfuse"] == "apply, then ui" and steps["ports.gateway"] == "ui"
+    assert steps["models[1]"] == "apply" and steps["ollama.memory_limit"] == "apply"
 
 
 def test_with_network_exposure_the_page_hosts_must_resolve(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -294,5 +294,5 @@ def test_config_show_lists_one_row_per_team_with_its_members(tmp_path: Path) -> 
         "search: chat-small; 60 requests/min, $10 budget; members alice (10 requests/min)",
         True,
     )
-    assert lab_config.applied_by("teams[0]") == "setup teams"
+    assert lab_config.applied_by("teams[0]").startswith("apply")
     assert dict((k, v) for k, v, _ in lab_config.settings(LabConfig()))["teams"].startswith("none besides")

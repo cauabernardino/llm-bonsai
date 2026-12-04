@@ -46,7 +46,7 @@ class GatewayAdmin:
     def team_id(self, alias: str) -> str:
         found = self.find_team(alias)
         if found is None:
-            raise LabError(f"team {alias!r} not found; run `llm-bonsai setup teams`")
+            raise LabError(f"team {alias!r} not found; run `llm-bonsai apply`")
         return found.team_id
 
     def ensure_team(self, alias: str, models: list[str], **limits: Any) -> GatewayTeam:
@@ -221,7 +221,7 @@ class Gateway:
         """A fresh virtual key for one probe run, deleted afterwards.
 
         Probes that burn through budgets or rate limits get their own key, so re-running
-        them never depends on (or exhausts) the long-lived keys from `setup teams`. It expires
+        them never depends on (or exhausts) the long-lived keys from the teams step. It expires
         within the hour, in case the CLI is killed before it can delete it.
         """
         with self.admin() as admin:

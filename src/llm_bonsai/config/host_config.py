@@ -2,10 +2,10 @@
 
 The lab config (`bonsai.toml`) describes the platform and is applied over the Kubernetes API from any workstation;
 the host config describes the machine that runs it: how big its cluster is, and which ports it publishes to
-other machines. Only `setup cluster` on the lab host applies it, and only when it creates the cluster. Without
+other machines. Only `host up` on the lab host applies it, and only when it creates the cluster. Without
 the file, the defaults apply: a cluster of 6 CPUs and 14 GiB that publishes nothing (local exposure).
 
-`setup cluster` records what it ran in the cluster (`facts_configmap`), so workstations know the cluster's size
+`host up` records what it ran in the cluster (`facts_configmap`), so workstations know the cluster's size
 and published ports without a copy of this file (see docs/adr/0003).
 """
 
@@ -23,13 +23,13 @@ from llm_bonsai.errors import LabError
 
 FILE_NAME = "host.toml"
 VERSION = 1
-# Where `setup cluster` records the host's facts: kube-system lives as long as the cluster, and teardown keeps it.
+# Where `host up` records the host's facts: kube-system lives as long as the cluster, and teardown keeps it.
 FACTS_NAMESPACE = "kube-system"
 FACTS_CONFIGMAP = "llm-bonsai-host"
 
 
 class Cluster(Table):
-    """What `setup cluster` gives minikube. The memory is a cap, not a reservation: the platform peaks ~9.5 GiB."""
+    """What `host up` gives minikube. The memory is a cap, not a reservation: the platform peaks ~9.5 GiB."""
 
     cpus: Annotated[int, Field(ge=2)] = 6
     memory_gib: Annotated[int, Field(ge=4)] = 14
@@ -141,7 +141,7 @@ def load(home: Path) -> HostConfig:
 
 
 def facts_configmap(host: HostSettings) -> dict[str, Any]:
-    """What `setup cluster` ran, for workstations to read: the ConfigMap holding the host's facts."""
+    """What `host up` ran, for workstations to read: the ConfigMap holding the host's facts."""
     return {
         "apiVersion": "v1",
         "kind": "ConfigMap",
@@ -172,16 +172,16 @@ def facts_from(data: Mapping[str, str] | None) -> HostSettings | None:
     except (ValueError, ValidationError) as error:
         raise LabError(
             f"the cluster's record of its lab host ({FACTS_NAMESPACE}/{FACTS_CONFIGMAP}) is unreadable ({error}); "
-            "run `llm-bonsai setup cluster` on the lab host to write it again"
+            "run `llm-bonsai host up` on the lab host to write it again"
         ) from None
 
 
 STARTER = f"""\
 # The host config for llm-bonsai: the machine that runs the platform's cluster. Workstations that drive the platform
-# from elsewhere don't need it: `setup cluster` records these values in the cluster for them.
+# from elsewhere don't need it: `host up` records these values in the cluster for them.
 # Every key is optional: a missing one keeps the default shown here. The cluster's size and ports apply
-# to a new cluster only: `llm-bonsai teardown --cluster`, then `setup cluster` and `setup all`. A new
-# domain needs `setup cluster` (to record it), then `setup all`.
+# to a new cluster only: `llm-bonsai host down`, then `host up` and `apply`. A new
+# domain needs `host up` (to record it), then `apply`.
 version = {VERSION}
 
 [cluster]

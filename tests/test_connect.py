@@ -116,7 +116,7 @@ def test_the_ca_is_saved_from_the_cluster_and_bundled_after_the_public_cas(tmp_p
     assert trust.ca.read_text() == pem
     bundle = trust.bundle.read_text()
     assert bundle.startswith(Path(certifi.where()).read_text().rstrip("\n")) and bundle.endswith("\n" + pem)
-    with pytest.raises(LabError, match="setup ingress"):
+    with pytest.raises(LabError, match="run `llm-bonsai apply`"):
         save_trust(FakeSecrets(), tmp_path)
 
 
@@ -213,9 +213,9 @@ def test_setup_teams_gives_tool_keys_the_holders_current_models_and_limits() -> 
 
 def test_a_tool_key_needs_its_holder_on_the_gateway() -> None:
     ana = planned(LAB)[2].members[0]
-    with pytest.raises(LabError, match="setup teams"):
+    with pytest.raises(LabError, match="llm-bonsai apply"):
         ensure_tool_key(FakeLiteLLM({}).admin(), held(), ana, "lab/ana", Tool.openai)
-    with pytest.raises(LabError, match="setup teams"):  # the team exists, its member doesn't yet
+    with pytest.raises(LabError, match="llm-bonsai apply"):  # the team exists, its member doesn't yet
         ensure_tool_key(FakeLiteLLM({"lab": "id-lab"}).admin(), held(), ana, "lab/ana", Tool.openai)
 
 

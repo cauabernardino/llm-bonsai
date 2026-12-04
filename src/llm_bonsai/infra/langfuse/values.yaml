@@ -1,5 +1,5 @@
 # Chart langfuse/langfuse 2.3.0 (Langfuse 4.83.0), from https://langfuse.github.io/langfuse-k8s.
-# Every credential comes from the single `langfuse` Secret that `llm-bonsai setup secrets` builds from
+# Every credential comes from the single `langfuse` Secret that `llm-bonsai apply` (its secrets step) builds from
 # the lab's credentials, following the chart's examples/minimal-installation. Chart-generated passwords would not
 # survive a reinstall against retained volumes.
 
@@ -9,7 +9,7 @@ langfuse:
   encryptionKey:
     secretKeyRef: { name: langfuse, key: encryption-key }
   nextauth:
-    # url: set by `llm-bonsai setup langfuse` from host.toml's [publish], or bonsai.toml's [ports] (default http://localhost:3000).
+    # url: set by `llm-bonsai apply` from host.toml's [publish], or bonsai.toml's [ports] (default http://localhost:3000).
     secret:
       secretKeyRef: { name: langfuse, key: nextauth-secret }
 

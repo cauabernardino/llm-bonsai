@@ -55,7 +55,7 @@ def key_label(team_alias: str | None, key: KeyMetadata) -> str:
 
 
 def alias_from_keys(keys: Iterable[KeyMetadata]) -> str | None:
-    """A deleted team's alias, as `setup teams` and `connect` named its keys: search/alice → search,
+    """A deleted team's alias, as the teams step and `connect` named its keys: search/alice → search,
     search-key → search, connect/env/search → search."""
     for key in keys:
         if key.user_id and "/" in key.user_id:

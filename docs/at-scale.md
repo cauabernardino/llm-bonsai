@@ -12,7 +12,7 @@ llm-bonsai is a complete platform that works at small scale: the real software, 
 | Metrics | one Prometheus pod, a day of data in an `emptyDir` | the Prometheus Operator, recording rules, alerts, dashboards | Prometheus → Targets |
 | Access | port-forwards on loopback, or with network exposure an ingress with TLS from llm-bonsai's own CA, each page behind its own login | a public certificate, and single sign-on in front of every page | [ADR 0002](adr/0002-network-exposure.md) |
 | Credentials | random dev values in one Kubernetes Secret | a secret manager, rotated keys; provider keys only in the gateway | — |
-| Delivery | `llm-bonsai setup` steps, run by hand | GitOps: Argo CD applies everything from git and reverts drift | — |
+| Delivery | `llm-bonsai apply`, run by hand | GitOps: Argo CD applies everything from git and reverts drift | — |
 
 ## The gateway
 
@@ -75,4 +75,4 @@ llm-bonsai's passwords are random values in one Kubernetes Secret, written once.
 
 ## Delivery
 
-`llm-bonsai setup` installs every piece with Helm, and is safe to re-run. At scale, the same charts and values are applied from git: Argo CD (or Flux) syncs the cluster to the repository and reverts hand edits, so what's running is always what was reviewed.
+`llm-bonsai apply` installs every piece with Helm, and is safe to re-run. At scale, the same charts and values are applied from git: Argo CD (or Flux) syncs the cluster to the repository and reverts hand edits, so what's running is always what was reviewed.

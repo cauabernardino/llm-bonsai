@@ -90,7 +90,7 @@ def run(lab: Lab) -> None:
     client = lab.gateway.client_as(key_var(SUPPORT_BOT))
     prompt = f"Write a haiku about a bonsai tree. (run {uuid.uuid4().hex[:6]})"
     report.header(
-        "support-bot (long-lived key from `llm-bonsai setup teams`)",
+        "support-bot (long-lived key from `llm-bonsai apply`)",
         f"{prompt!r} (the random run id makes request #1 a guaranteed cache miss)",
     )
 

@@ -3,7 +3,7 @@
 The platform runs in one place and is driven from one, which may be the same machine ([ADR 0003](adr/0003-lab-host-and-workstation.md)):
 
 - the **lab host** runs the cluster. Its [host config](configuration.md#the-host-config), `host.toml`, says how big the cluster is and whether it publishes the platform to your network;
-- the **workstation** is where you work from: `setup`, the probes, `ui`. Its [lab config](configuration.md#the-lab-config), `bonsai.toml`, describes the platform.
+- the **workstation** is where you work from: `apply`, the probes, `ui`. Its [lab config](configuration.md#the-lab-config), `bonsai.toml`, describes the platform.
 
 Pick a path:
 
@@ -22,7 +22,7 @@ Both keep their files in the [lab home](configuration.md#lab-home), `~/.config/l
 | Disk | 40 GiB free where Docker keeps its data | — |
 | Tools | `kubectl` ≥ 1.36, `helm` ≥ 3.8, `minikube` ≥ 1.39, [`uv`](https://docs.astral.sh/uv/) | `kubectl`, `helm`, `uv` |
 
-These are the defaults. A smaller `[cluster]` in `host.toml` lowers them, and `setup preflight` checks against it.
+These are the defaults. A smaller `[cluster]` in `host.toml` lowers them, and `host check` checks against it.
 
 ## One machine
 
@@ -32,9 +32,9 @@ uv tool install git+https://github.com/cauabernardino/llm-bonsai   # puts `llm-b
 llm-bonsai --install-completion                                    # optional: tab completion in your shell
 ```
 
-1. **Check the machine.** `llm-bonsai setup preflight` is read-only, and says what to fix.
-2. **Create the cluster.** `llm-bonsai setup cluster` starts a minikube profile of its own, 6 CPUs, 14 GiB and 40 GB, and records what it runs in the cluster.
-3. **Install the platform.** `llm-bonsai setup all`: Ollama, Postgres, Valkey, Langfuse, LiteLLM, then the teams' keys. It takes 6–15 minutes the first time and downloads ~6.5 GiB. The platform's passwords and keys are generated into a Secret in the cluster: `llm-bonsai credentials show` lists them ([Credentials](configuration.md#credentials)).
+1. **Check the machine.** `llm-bonsai host check` is read-only, and says what to fix.
+2. **Create the cluster.** `llm-bonsai host up` starts a minikube profile of its own, 6 CPUs, 14 GiB and 40 GB, and records what it runs in the cluster.
+3. **Install the platform.** `llm-bonsai apply`: Ollama, Postgres, Valkey, Langfuse, LiteLLM, then the teams' keys. It records what each step applied in the cluster, so running it again later changes only what needs to. It takes 6–15 minutes the first time and downloads ~6.5 GiB. The platform's passwords and keys are generated into a Secret in the cluster: `llm-bonsai credentials show` lists them ([Credentials](configuration.md#credentials)).
 4. **Check it.** `llm-bonsai status` shows every piece's pods; `llm-bonsai probe smoke` checks the request path end to end.
 5. **Open the pages.** `llm-bonsai ui` forwards them to `localhost` until Ctrl-C, and lists each login.
 
@@ -106,13 +106,13 @@ kubernetes = 16443   # the Kubernetes API, for workstations
 ### 4. On the lab host: the cluster
 
 ```bash
-llm-bonsai setup preflight    # read-only: says what to fix
-llm-bonsai setup cluster      # creates the cluster, publishes both ports, and records them in the cluster
+llm-bonsai host check        # read-only: says what to fix
+llm-bonsai host up            # creates the cluster, publishes both ports, and records them in the cluster
 ```
 
 That's all the lab host runs: everything else goes through the Kubernetes API, from the workstation.
 
-**Docker publishes the ports only when minikube creates the cluster.** On an existing cluster, `setup cluster` warns about what `host.toml` asks for and the cluster lacks, and records what it really has. To publish, start over: `teardown --cluster`, then `setup cluster`, then `setup all` from the workstation. The platform's data is lost.
+**Docker publishes the ports only when minikube creates the cluster.** On an existing cluster, `host up` warns about what `host.toml` asks for and the cluster lacks, and records what it really has. To publish, start over: `host down`, then `host up`, then `apply` from the workstation. The platform's data is lost.
 
 ### 5. On the lab host: start the cluster at boot
 
@@ -161,15 +161,15 @@ llm-bonsai status                 # names the lab host, and shows the cluster
 ### 7. On the workstation: the platform
 
 ```bash
-llm-bonsai setup all          # the platform, plus `setup ingress`: Traefik, the platform's CA, an Ingress per page
+llm-bonsai apply              # the platform, plus its ingress step: Traefik, the platform's CA, an Ingress per page
 llm-bonsai probe smoke
 llm-bonsai ui                 # lists the pages' URLs
 ```
 
 The platform runs on its defaults. To change its model groups, teams or ports, see [Configuration](configuration.md#the-lab-config).
 
-- **The credentials stay in the cluster.** `setup all` generates them into a Secret there ([Credentials](configuration.md#credentials)), and saves the platform's CA as `ca.crt` in the workstation's lab home.
-- **`setup ingress`** installs Traefik in the `ingress` namespace, serving the HTTPS port only. It adds the platform's CA in cert-manager, which signs a certificate for the three pages, and an Ingress per page. Prometheus has no login of its own, so it gets basic auth, with a password generated into the credentials as `PROMETHEUS_PASSWORD`. `teardown` keeps Traefik and the CA, so clients go on trusting the same CA after a rebuild.
+- **The credentials stay in the cluster.** `apply` generates them into a Secret there ([Credentials](configuration.md#credentials)), and saves the platform's CA as `ca.crt` in the workstation's lab home.
+- **The ingress step** installs Traefik in the `ingress` namespace, serving the HTTPS port only. It adds the platform's CA in cert-manager, which signs a certificate for the three pages, and an Ingress per page. Prometheus has no login of its own, so it gets basic auth, with a password generated into the credentials as `PROMETHEUS_PASSWORD`. `teardown` keeps Traefik and the CA, so clients go on trusting the same CA after a rebuild.
 
 ### 8. Trust the CA
 
@@ -190,21 +190,21 @@ A browser on macOS that says "Unable to connect" while `curl` works needs the Lo
 
 - **The CLI says when the platform is elsewhere.**
   - `status` and `config show` name the lab host and how it's reached.
-  - `setup` and the probes say once where they run; the probes add that their timings include the network.
-  - `teardown` and `setup teams --prune` name the lab host in their question.
+  - `apply` and the probes say once where they run; the probes add that their timings include the network.
+  - `teardown` and `apply --prune` name the lab host in their question.
   - When the lab host doesn't answer, you get one message asking whether it's on, awake and on this network.
-- **Only the lab host drives minikube and Docker:** `setup preflight`, `setup cluster` and `teardown --cluster` run there. `teardown` works from anywhere, but only on the lab host can it delete what the cluster leaves on its node.
+- **Only the lab host drives minikube and Docker:** `host check`, `host up` and `host down` run there. `teardown` works from anywhere, but only on the lab host can it delete what the cluster leaves on its node.
 - **Each workstation has a certificate of its own,** with the platform's admin rights. Every kubectl and helm call goes through its kubeconfig, and so do the probes' port-forwards. If a workstation is lost, `llm-bonsai workstations remove <name>` from any other machine revokes it: its certificate no longer grants anything.
 - **The context keeps its name.** If the lab host sets `LLM_BONSAI_CONTEXT`, set the same on the workstation.
 - **Every machine shares the credentials.** They're in the cluster, so a second workstation needs only to `join`. `credentials show NAME` prints one.
 
 ### Changing the domain
 
-Edit `domain` in the lab host's `host.toml`, and run `setup cluster` there to record it. No new cluster is needed. The workstation's kubeconfig names the old domain, so `join` again from the workstation. Then `setup all` from there: the CA, the certificate, Langfuse's login and the gateway's URL all follow the domain. Trust the new `ca.crt`.
+Edit `domain` in the lab host's `host.toml`, and run `host up` there to record it. No new cluster is needed. The workstation's kubeconfig names the old domain, so `join` again from the workstation. Then `apply` from there: the CA, the certificate, Langfuse's login and the gateway's URL all follow the domain. Trust the new `ca.crt`.
 
 ### Back to local
 
-Remove `[publish]` from `host.toml`, then `teardown --cluster`, `setup cluster` and `setup all` on the lab host: with nothing published, it's also the only machine that reaches the platform. The new cluster publishes nothing. Its ingress step removes the Ingresses, and Langfuse and the gateway go back to their local URLs.
+Remove `[publish]` from `host.toml`, then `host down`, `host up` and `apply` on the lab host: with nothing published, it's also the only machine that reaches the platform. The new cluster publishes nothing. Its ingress step removes the Ingresses, and Langfuse and the gateway go back to their local URLs.
 
 ### Tip: manage the lab host from a browser
 
@@ -220,5 +220,5 @@ sudo apt install cockpit     # then open https://<lab host>:9090 and log in with
 
 ## Upgrading and uninstalling
 
-- **Upgrading:** `uv tool upgrade llm-bonsai` on each machine, then `llm-bonsai setup all`. The [release notes](https://github.com/cauabernardino/llm-bonsai/releases) say when a release needs more; `uv tool install git+…@v0.3.0` pins a release instead of the latest commit.
-- **Uninstalling:** `llm-bonsai teardown --cluster` on the lab host, `uv tool uninstall llm-bonsai`, then delete the lab home (`~/.config/llm-bonsai/`), which holds your own files. `teardown --cluster` deletes the credentials with the cluster: `credentials backup` first, to keep them.
+- **Upgrading:** `uv tool upgrade llm-bonsai` on each machine, then `llm-bonsai apply`: it reruns the steps whose charts, images or manifests the new version changed. The [release notes](https://github.com/cauabernardino/llm-bonsai/releases) say when a release needs more; `uv tool install git+…@v0.3.0` pins a release instead of the latest commit.
+- **Uninstalling:** `llm-bonsai host down` on the lab host, `uv tool uninstall llm-bonsai`, then delete the lab home (`~/.config/llm-bonsai/`), which holds your own files. `host down` deletes the credentials with the cluster: `credentials backup` first, to keep them.

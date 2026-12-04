@@ -138,8 +138,7 @@ def run(lab: Lab, variant: Variant, judge: bool) -> None:
     # The comparison is with the other prompt version, which each run records in its metadata.
     prepared = runner.prepare(lab, plan, compare_with={"assistant": other.value})
     report.header(
-        f"{SUPPORT_BOT} (long-lived key from `llm-bonsai setup teams`), for the app"
-        + (" and the judge" if judge else ""),
+        f"{SUPPORT_BOT} (long-lived key from `llm-bonsai apply`), for the app" + (" and the judge" if judge else ""),
         f"the {len(prepared.dataset.items)} questions of dataset {DATASET}, with the {prepared.target}",
     )
     for change in runner.describe_changes(prepared.changes):

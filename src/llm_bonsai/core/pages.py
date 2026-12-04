@@ -67,12 +67,12 @@ def pages(access: Access, prometheus: bool) -> list[Page]:
 
 
 def login_mismatch(installed: str | None, configured: str) -> str | None:
-    """Why logging in to Langfuse would fail, if the lab config moved it since `setup langfuse`."""
+    """Why logging in to Langfuse would fail, if the lab config moved it since it was installed."""
     if installed is None or installed == configured:
         return None
     return (
         f"Langfuse was installed for {installed}, but the lab config says {configured}: its login only works on "
-        "the first. Run `llm-bonsai setup langfuse` to move it."
+        "the first. Run `llm-bonsai apply` to move it."
     )
 
 

@@ -121,7 +121,7 @@ def show_shared(lab: Lab) -> None:
     """Whether this file is the lab config every workstation shares: the one last applied, from wherever."""
     shared = applied.shared_config(lab.kube)
     if shared is None:
-        report.line(("Shared ", "bold"), "not yet: the next `llm-bonsai apply` or `setup` shares this one")
+        report.line(("Shared ", "bold"), "not yet: the next `llm-bonsai apply` shares this one")
         return
     origin = f"the one {shared.by} applied on {shared.at[:10]}"
     if apply.shared_config(shared.text) is None:
@@ -174,10 +174,8 @@ def pull(
 
 
 def show_drift(lab: Lab, publish: Publish | None) -> None:
-    """Which setup steps haven't applied the lab config as it is now: what `apply` would run."""
-    changes = apply.changes(lab.kube, lab.config, publish)
-    if changes is None:
-        return
+    """Which steps haven't applied the lab config as it is now: what `apply` would run."""
+    changes = apply.changes(lab.kube, lab.credentials, lab.config, publish)
     if not changes:
         report.line(("Applied ", "bold"), "the platform runs this lab config")
         return
@@ -223,13 +221,11 @@ def show_host(lab: Lab) -> HostSettings | None:
         report.show(table)
         if facts is not None and wanted != recorded:
             report.note(
-                "In yellow, what the cluster runs differs from host.toml. `setup cluster` records a new domain; "
-                "the size and ports apply to a new cluster only (`teardown --cluster`, then `setup cluster`)."
+                "In yellow, what the cluster runs differs from host.toml. `host up` records a new domain; "
+                "the size and ports apply to a new cluster only (`host down`, then `host up`)."
             )
     if unreadable is not None:
         report.note(f"Couldn't read what the lab host runs: {unreadable}")
     elif facts is None:
-        report.note(
-            "The cluster has no record of its lab host yet: `llm-bonsai setup cluster` on the lab host adds it."
-        )
+        report.note("The cluster has no record of its lab host yet: `llm-bonsai host up` on the lab host adds it.")
     return facts

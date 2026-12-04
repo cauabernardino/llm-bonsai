@@ -2,7 +2,7 @@
 
 Every machine that drives the platform reads and writes the same Secret over the Kubernetes API, so a second
 workstation needs nothing but its kubeconfig. It lives in kube-system, like the lab host's facts: `teardown`
-keeps it, so a rebuilt platform gets the same passwords and keys, and `teardown --cluster` deletes it.
+keeps it, so a rebuilt platform gets the same passwords and keys, and `host down` deletes it.
 """
 
 import base64
@@ -16,8 +16,8 @@ NAMESPACE = "kube-system"
 SECRET = "llm-bonsai-credentials"  # noqa: S105 (a Secret's name, not a password)
 WHERE = f"{NAMESPACE}/{SECRET}"
 
-# The setup step that writes a value, for the ones `setup secrets` and `setup teams` don't.
-WRITTEN_BY = {SCRAPE_KEY_ENV: "setup prometheus", PROMETHEUS_PASSWORD_ENV: "setup ingress"}
+# What writes a value, for the ones the secrets and teams steps don't.
+WRITTEN_BY = {SCRAPE_KEY_ENV: "apply` with `[prometheus] enabled = true", PROMETHEUS_PASSWORD_ENV: "apply"}
 
 
 def secret(
@@ -69,11 +69,11 @@ class Credentials:
             if not name.isupper():
                 raise LabError(f"{name} isn't a credential's name; `llm-bonsai credentials show` lists them")
             step = WRITTEN_BY.get(name) or (
-                "setup teams"
+                "apply"
                 if name.startswith("LITELLM_KEY_")
                 else f"credentials set {name}"
                 if name.endswith("_API_KEY")  # a provider's key, which only you can give
-                else "setup secrets"
+                else "apply"
             )
             raise LabError(f"{name} missing from the platform's credentials ({WHERE}); run `llm-bonsai {step}`")
         return value

@@ -20,7 +20,7 @@ TEAMS = probe_teams(LabConfig().default_chat, LabConfig().default_embed)
 
 
 def test_team_id_of_a_missing_team_points_at_setup_teams() -> None:
-    with pytest.raises(LabError, match="setup teams"):
+    with pytest.raises(LabError, match="llm-bonsai apply"):
         FakeLiteLLM({}).admin().team_id("payments-ai")
 
 

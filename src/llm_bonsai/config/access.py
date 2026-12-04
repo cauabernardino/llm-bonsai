@@ -1,7 +1,7 @@
 """How people reach the platform's pages: what the lab host publishes, or `ui`'s local ports.
 
 The two come from different machines (docs/adr/0003): the lab host's `host.toml` says whether it publishes
-the platform to the network, and on which name, recorded in the cluster by `setup cluster`; the workstation's
+the platform to the network, and on which name, recorded in the cluster by `host up`; the workstation's
 `bonsai.toml` holds the local ports `ui` forwards to otherwise. Every URL the platform prints or configures is
 built here.
 """

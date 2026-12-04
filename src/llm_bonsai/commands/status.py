@@ -59,9 +59,7 @@ def show(kube: Kube) -> bool:
     facts = read_facts(kube.configmap_data)
     report.line(("context ", "bold"), kube.location.kube_context)
     report.line(("lab host ", "bold"), describe_lab_host(kube))
-    report.line(
-        ("cluster ", "bold"), facts.describe() if facts else "not recorded; `llm-bonsai setup cluster` records it"
-    )
+    report.line(("cluster ", "bold"), facts.describe() if facts else "not recorded; `llm-bonsai host up` records it")
     for node in found.nodes:
         report.line(*node_line(node, found.node_metrics.get(node.metadata.name)))
         note = capacity_note(node, facts.cluster) if facts else None

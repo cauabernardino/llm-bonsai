@@ -4,6 +4,8 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+import typer
+from fakes import credentials as held
 from typer.testing import CliRunner
 
 from llm_bonsai.cli import app
@@ -31,47 +33,98 @@ def steps(changes: list[apply.Change]) -> list[str]:
     return [change.step for change in changes]
 
 
+def wanted(config: LabConfig, publish: Publish | None) -> dict[str, str | None]:
+    return apply.wanted(config, publish, held())
+
+
+def as_recorded(found: dict[str, str | None]) -> dict[str, str]:
+    """What the cluster records after every step ran: a step that's off has no record."""
+    return {step: value for step, value in found.items() if value is not None}
+
+
 def test_only_the_steps_whose_inputs_changed_are_planned(tmp_path: Path) -> None:
-    before = apply.wanted(LabConfig(), LOCAL)
-    assert apply.plan(before, before) == []
+    before = wanted(LabConfig(), LOCAL)
+    assert apply.plan(before, as_recorded(before)) == []
     memory = config_from(tmp_path, '[ollama]\nmemory_limit = "3Gi"\n')
-    assert steps(apply.plan(apply.wanted(memory, LOCAL), before)) == ["ollama"]
+    assert steps(apply.plan(wanted(memory, LOCAL), as_recorded(before))) == ["ollama"]
     new_default_chat = config_from(
         tmp_path,
         '[[models]]\nname = "chat"\nollama = "llama3.2:1b"\nkind = "chat"\n'
         '[[models]]\nname = "embed"\nollama = "nomic-embed-text"\nkind = "embed"\n',
     )
     # The probe teams follow the default chat group, so their models change too.
-    assert steps(apply.plan(apply.wanted(new_default_chat, LOCAL), before)) == ["ollama", "litellm", "teams"]
-    assert steps(apply.plan(apply.wanted(config_from(tmp_path, TEAM), LOCAL), before)) == ["teams"]
+    assert steps(apply.plan(wanted(new_default_chat, LOCAL), as_recorded(before))) == ["ollama", "litellm", "teams"]
+    assert steps(apply.plan(wanted(config_from(tmp_path, TEAM), LOCAL), as_recorded(before))) == ["teams"]
     port = LabConfig(ports=Ports(langfuse=3100))
-    assert steps(apply.plan(apply.wanted(port, LOCAL), before)) == ["langfuse"]  # its login URL
-    assert steps(apply.plan(apply.wanted(LabConfig(ports=Ports(gateway=4100)), LOCAL), before)) == []  # `ui` only
+    assert steps(apply.plan(wanted(port, LOCAL), as_recorded(before))) == ["langfuse"]  # its login URL
+    assert (
+        steps(apply.plan(wanted(LabConfig(ports=Ports(gateway=4100)), LOCAL), as_recorded(before))) == []
+    )  # `ui` only
 
 
 def test_a_new_domain_on_the_lab_host_reruns_langfuse_and_the_ingress() -> None:
-    before = apply.wanted(LabConfig(), LAN)
-    moved = apply.wanted(LabConfig(), Publish(domain="other.lan"))
-    assert steps(apply.plan(moved, before)) == ["langfuse", "ingress"]
+    before = wanted(LabConfig(), LAN)
+    moved = wanted(LabConfig(), Publish(domain="other.lan"))
+    assert steps(apply.plan(moved, as_recorded(before))) == ["langfuse", "ingress"]
     # Once the platform is published, Langfuse's URL is the ingress's: the local port no longer matters.
-    assert apply.plan(apply.wanted(LabConfig(ports=Ports(langfuse=3100)), LAN), before) == []
+    assert apply.plan(wanted(LabConfig(ports=Ports(langfuse=3100)), LAN), as_recorded(before)) == []
 
 
 def test_a_new_chart_version_counts_as_a_change(monkeypatch: pytest.MonkeyPatch) -> None:
-    before = apply.wanted(LabConfig(), LAN)
+    before = wanted(LabConfig(), LAN)
     monkeypatch.setattr(apply, "OLLAMA", infra.OLLAMA.model_copy(update={"version": "99.0.0"}))
-    assert steps(apply.plan(apply.wanted(LabConfig(), LAN), before)) == ["ollama"]
+    assert steps(apply.plan(wanted(LabConfig(), LAN), as_recorded(before))) == ["ollama"]
     traefik = ingress.TRAEFIK.model_copy(update={"version": "99.0.0"})
     monkeypatch.setattr(ingress, "TRAEFIK", traefik)
-    assert steps(apply.plan(apply.wanted(LabConfig(), LAN), before)) == ["ollama", "ingress"]
+    assert steps(apply.plan(wanted(LabConfig(), LAN), as_recorded(before))) == ["ollama", "ingress"]
 
 
 def test_a_step_without_a_record_says_so() -> None:
-    wanted = apply.wanted(LabConfig(), LOCAL)
-    recorded = {step: value for step, value in wanted.items() if step != "teams"}
-    (change,) = apply.plan(wanted, recorded)
+    now = wanted(LabConfig(), LOCAL)
+    recorded = {step: value for step, value in as_recorded(now).items() if step != "teams"}
+    (change,) = apply.plan(now, recorded)
     assert change == apply.Change("teams", recorded=False)
-    assert change.describe() == "teams (the teams and members, their models and limits; no record of an earlier run)"
+    assert change.describe() == "teams (the teams and members, their models and limits; not applied yet)"
+
+
+def test_a_new_cluster_gets_every_step_but_the_ones_turned_off() -> None:
+    assert steps(apply.plan(wanted(LabConfig(), LOCAL), {})) == [step for step in apply.STEPS if step != "prometheus"]
+
+
+def test_prometheus_follows_the_lab_config_but_one_installed_before_records_is_left_alone(tmp_path: Path) -> None:
+    off, on = wanted(LabConfig(), LOCAL), wanted(config_from(tmp_path, "[prometheus]\nenabled = true\n"), LOCAL)
+    assert steps(apply.plan(on, as_recorded(off))) == ["prometheus"]
+    (removal,) = apply.plan(off, as_recorded(on))
+    assert removal.removes and removal.describe() == "prometheus (turned off in the lab config: removes it)"
+    assert apply.plan(off, as_recorded(off), force=True, only=["prometheus"]) == []  # off, and never applied
+
+
+def test_only_and_force_pick_steps_by_hand() -> None:
+    now = wanted(LabConfig(), LOCAL)
+    assert apply.plan(now, as_recorded(now), only=["litellm"]) == []
+    (forced,) = apply.plan(now, as_recorded(now), only=["litellm"], force=True)
+    assert forced.describe() == "litellm (the model groups; rerun on request)"
+    assert len(apply.plan(now, as_recorded(now), force=True)) == len(apply.STEPS) - 1  # all but prometheus, off
+    with pytest.raises(LabError, match="no step lite; the steps are namespaces, secrets"):
+        apply.plan(now, {}, only=["lite"])
+
+
+def test_new_generated_or_provider_credentials_rerun_the_steps_that_use_them() -> None:
+    lab = LabConfig.model_validate(
+        {
+            "models": [
+                {"name": "chat-small", "ollama": "qwen2.5:1.5b", "kind": "chat"},
+                {"name": "embed", "ollama": "nomic-embed-text", "kind": "embed"},
+                {"name": "glm", "provider": "zai", "model": "glm-5", "key": "ZAI_API_KEY", "kind": "chat"},
+            ]
+        }
+    )
+    before = apply.wanted(lab, LOCAL, held(ZAI_API_KEY="old", LITELLM_MASTER_KEY="sk-1"))
+    after = apply.wanted(lab, LOCAL, held(ZAI_API_KEY="new", LITELLM_MASTER_KEY="sk-1"))
+    assert steps(apply.plan(after, as_recorded(before))) == ["litellm"]
+    generated = apply.wanted(lab, LOCAL, held(ZAI_API_KEY="old"))  # the master key went missing
+    assert steps(apply.plan(generated, as_recorded(before))) == ["secrets"]
+    assert "sk-1" not in str(before) and "old" not in str(before)  # recorded by checksum only
 
 
 class FakeCluster:
@@ -109,6 +162,8 @@ class FakeCluster:
         if host_config.FACTS_CONFIGMAP in cmd:  # the lab host's record: local exposure
             return json.dumps(host_config.facts_configmap(HostSettings()))
         if "configmap" in cmd or "ingress" in cmd:
+            return ""
+        if "secret" in cmd and "json" in cmd:  # the platform's credentials: none yet
             return ""
         if "secret" in cmd:  # the gateway's step checks its UI login's Secret exists
             return "secret/litellm-ui\n"
@@ -151,15 +206,21 @@ def test_each_step_records_what_it_applied_and_an_override_drops_the_gateways(
     installer.install_litellm(LabConfig())
     installer.install_langfuse(Access())
     installer.install_ingress(Access())
-    wanted = apply.wanted(LabConfig(), LOCAL)
-    assert cluster.record == {step: wanted[step] for step in ("ollama", "litellm", "langfuse", "ingress")}
+    now = wanted(LabConfig(), LOCAL)
+    assert cluster.record == {step: now[step] for step in ("ollama", "litellm", "langfuse", "ingress")}
+
+    installer.install_postgres()
+    installer.install_namespaces()
+    recorded = applied.recorded(kube)
+    assert recorded["postgres"] == now["postgres"] and recorded["namespaces"] == now["namespaces"]
 
     installer.install_litellm(LabConfig(), ["gateway.replicaCount=2"])  # a probe's one-off override
     assert cluster.record is not None and "litellm" not in cluster.record  # so `apply` puts it back
     apply.record_teams(kube, LabConfig(), matches=True)
-    assert steps(apply.plan(wanted, applied.recorded(kube))) == ["litellm"]
+    ran = ("ollama", "litellm", "langfuse", "ingress", "teams")
+    assert steps(apply.plan(now, applied.recorded(kube), only=ran)) == ["litellm"]
     apply.record_teams(kube, LabConfig(), matches=False)  # the gateway kept a team the file dropped
-    assert steps(apply.plan(wanted, applied.recorded(kube))) == ["litellm", "teams"]
+    assert steps(apply.plan(now, applied.recorded(kube), only=ran)) == ["litellm", "teams"]
 
     applied.forget(kube)  # what `teardown` does first
     assert applied.recorded(kube) == {}
@@ -189,7 +250,7 @@ def cli_lab(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, cluster: FakeCluste
 
 def test_apply_plans_and_stops_on_a_dry_run(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     cluster = FakeCluster()
-    cluster.record = dict(apply.wanted(LabConfig(), LOCAL))
+    cluster.record = as_recorded(wanted(LabConfig(), LOCAL))
     cli_lab(monkeypatch, tmp_path, cluster)
     up_to_date = CliRunner().invoke(app, ["apply"], terminal_width=200)
     assert up_to_date.exit_code == 0 and "up to date" in up_to_date.output
@@ -205,33 +266,51 @@ def test_apply_plans_and_stops_on_a_dry_run(monkeypatch: pytest.MonkeyPatch, tmp
     assert "Not applied to teams yet: `llm-bonsai apply` runs what changed" in shown.output
 
 
-def test_apply_runs_the_changed_steps_in_order_and_stops_at_a_failure(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    cluster = FakeCluster()
-    cli_lab(monkeypatch, tmp_path, cluster)
-    ran: list[str] = []
+def no_installs(monkeypatch: pytest.MonkeyPatch, ran: list[str] | None = None, failing: str = "") -> None:
+    """Every step's installer method records its step instead of touching the cluster; `failing`'s raises."""
 
-    def step(name: str, fails: bool = False) -> Callable[..., None]:
+    def step(name: str) -> Callable[..., None]:
         def run(self: infra.Installer, *args: object) -> None:
-            ran.append(name)
-            if fails:
+            if ran is not None:
+                ran.append(name)
+            if name == failing:
                 raise LabError(f"{name} failed")
 
         return run
 
-    for name in ("ollama", "langfuse", "ingress"):
-        monkeypatch.setattr(infra.Installer, f"install_{name}", step(name))
-    monkeypatch.setattr(infra.Installer, "install_litellm", step("litellm", fails=True))
+    for name in [step for step in apply.STEPS if step not in ("teams", "prometheus")]:
+        monkeypatch.setattr(infra.Installer, f"install_{name.replace('-', '_')}", step(name))
+
+
+def test_apply_installs_a_new_platform_in_order_and_stops_at_a_failure(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    cli_lab(monkeypatch, tmp_path, FakeCluster(gateway_running=False))
+    ran: list[str] = []
+    no_installs(monkeypatch, ran, failing="litellm")
     result = CliRunner().invoke(app, ["apply"], terminal_width=200)
-    assert ran == ["ollama", "langfuse", "litellm"]  # in setup all's order, and nothing after the failure
+    assert ran == list(apply.STEPS)[: list(apply.STEPS).index("litellm") + 1]  # nothing after the failure
     assert isinstance(result.exception, LabError) and "litellm failed" in str(result.exception)
 
 
-def test_apply_needs_a_lab_to_bring_up_to_date(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    cli_lab(monkeypatch, tmp_path, FakeCluster(gateway_running=False))
-    result = CliRunner().invoke(app, ["apply"])
-    assert result.exit_code == 1 and "`llm-bonsai setup all` installs it" in str(result.exception)
+def test_set_overrides_only_the_gateway(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    cli_lab(monkeypatch, tmp_path, FakeCluster())
+    result = CliRunner().invoke(app, ["apply", "--set", "gateway.replicaCount=2"])
+    assert "use it with --only litellm" in str(result.exception)
+
+
+def test_old_setup_commands_say_what_replaced_them_and_run_it(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    cluster = FakeCluster()
+    cluster.record = as_recorded(wanted(LabConfig(), LOCAL))
+    cli_lab(monkeypatch, tmp_path, cluster)
+    ran: list[str] = []
+    no_installs(monkeypatch, ran)
+    result = CliRunner().invoke(app, ["setup", "ollama"], terminal_width=200)
+    assert result.exit_code == 0, result.output
+    assert "`llm-bonsai setup ollama` is now `llm-bonsai apply --only ollama --force`" in result.output
+    assert ran == ["ollama"]  # up to date, and run anyway, as `setup ollama` always did
+    refused = CliRunner().invoke(app, ["setup", "prometheus"])
+    assert "add `[prometheus]` with `enabled = true`" in str(refused.exception)
 
 
 MAC_CONFIG = f"version = 1\n# the search team, for the RAG experiments\n{TEAM}"
@@ -258,7 +337,7 @@ def test_a_step_asks_before_applying_a_lab_config_other_than_the_shared_one(
     cluster = FakeCluster()
     shared_by_the_mac(cluster)
     cli_lab(monkeypatch, tmp_path, cluster)  # this machine has no bonsai.toml: the defaults
-    declined = CliRunner().invoke(app, ["setup", "ollama"], input="n\n", terminal_width=200)
+    declined = CliRunner().invoke(app, ["apply", "--only", "ollama", "--force"], input="n\n", terminal_width=200)
     assert declined.exit_code == 1
     assert "differs from the one machine applied on 2026-12-01 (`llm-bonsai config pull` takes theirs;" in (
         declined.output
@@ -271,7 +350,7 @@ def test_a_step_asks_before_applying_a_lab_config_other_than_the_shared_one(
 
 def test_applying_shares_this_lab_config_and_says_who(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     cluster = FakeCluster()
-    cluster.record = dict(apply.wanted(lab_config.parse(MAC_CONFIG, tmp_path), LOCAL))
+    cluster.record = as_recorded(wanted(lab_config.parse(MAC_CONFIG, tmp_path), LOCAL))
     cli_lab(monkeypatch, tmp_path, cluster)
     (tmp_path / "bonsai.toml").write_text(MAC_CONFIG)
     result = CliRunner().invoke(app, ["apply"], terminal_width=200)
@@ -324,10 +403,7 @@ def test_apply_yes_and_dry_run_never_ask(monkeypatch: pytest.MonkeyPatch, tmp_pa
     cli_lab(monkeypatch, tmp_path, cluster)  # the defaults here: teams differ from the Mac's, so a step would run
     dry = CliRunner().invoke(app, ["apply", "--dry-run"], terminal_width=200)
     assert dry.exit_code == 0 and "Apply this machine's" not in dry.output
-    monkeypatch.setattr(infra.Installer, "install_ollama", nothing)
-    monkeypatch.setattr(infra.Installer, "install_langfuse", nothing)
-    monkeypatch.setattr(infra.Installer, "install_litellm", nothing)
-    monkeypatch.setattr(infra.Installer, "install_ingress", nothing)
+    no_installs(monkeypatch)
     monkeypatch.setattr("llm_bonsai.commands.apply.teams.ensure_teams", matches)
     monkeypatch.setattr("llm_bonsai.clients.gateway.Gateway.admin", no_admin)
     monkeypatch.setattr("llm_bonsai.clients.gateway.Gateway.after_redeploy", nothing)
@@ -341,8 +417,8 @@ def test_the_machine_that_applied_it_isnt_asked(monkeypatch: pytest.MonkeyPatch,
     shared_by_the_mac(cluster)
     cluster.maps[applied.CONFIG_CONFIGMAP]["applied-by"] = "the lab host"  # this machine, editing its own file
     cli_lab(monkeypatch, tmp_path, cluster)
-    monkeypatch.setattr(infra.Installer, "install_ollama", nothing)
-    assert CliRunner().invoke(app, ["setup", "ollama"]).exit_code == 0
+    no_installs(monkeypatch)
+    assert CliRunner().invoke(app, ["apply", "--only", "ollama", "--force"]).exit_code == 0
 
 
 def test_a_machine_on_an_exported_admin_kubeconfig_is_named_by_its_host(
@@ -365,7 +441,7 @@ def test_a_shared_config_from_a_newer_llm_bonsai_differs_and_says_so(
     cli_lab(monkeypatch, tmp_path, cluster)
     shown = CliRunner().invoke(app, ["config", "show"], terminal_width=200)
     assert shown.exit_code == 0 and "written by a newer llm-bonsai: upgrade to read it" in shown.output
-    asked = CliRunner().invoke(app, ["setup", "ollama"], input="n\n", terminal_width=200)
+    asked = CliRunner().invoke(app, ["apply", "--only", "ollama", "--force"], input="n\n", terminal_width=200)
     assert "applied on 2026-12-01, with a newer llm-bonsai" in asked.output
 
 
@@ -374,6 +450,109 @@ def test_what_is_shared_is_the_text_read_before_the_steps_ran(monkeypatch: pytes
     kube = kube_on(monkeypatch, tmp_path, cluster)
     (tmp_path / "bonsai.toml").write_text(MAC_CONFIG)
     config = lab_config.load(tmp_path)
-    (tmp_path / "bonsai.toml").write_text("version = 1\n# edited while setup all ran\n")
+    (tmp_path / "bonsai.toml").write_text("version = 1\n# edited while apply ran\n")
     apply.share(kube, config)
     assert cluster.maps[applied.CONFIG_CONFIGMAP]["bonsai.toml"] == MAC_CONFIG
+
+
+@pytest.mark.parametrize(
+    ("args", "asked_with_yes"),
+    [
+        (["apply"], False),
+        (["apply", "--yes"], True),
+        (["apply", "--only", "teams", "--force", "--yes"], True),
+        (["apply", "--prune", "--yes"], False),  # a stale lab config must never prune another machine's teams
+        (["setup", "all", "--yes"], True),  # the old commands go through the same check
+    ],
+)
+def test_applying_checks_the_lab_config_first(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, args: list[str], asked_with_yes: bool
+) -> None:
+    cli_lab(monkeypatch, tmp_path, FakeCluster())  # no records: every step would run
+    asked: list[bool] = []
+
+    def confirm(lab: object, yes: bool) -> None:
+        asked.append(yes)
+        raise typer.Exit(3)  # before any step touches anything
+
+    monkeypatch.setattr("llm_bonsai.commands.apply.confirm_lab_config", confirm)
+    assert CliRunner().invoke(app, args).exit_code == 3
+    assert asked == [asked_with_yes]
+
+
+def test_a_reworded_comment_in_a_shipped_file_isnt_a_change(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    (tmp_path / "values.yaml").write_text("# made by setup ollama\nollama:\n  gpu: false  # none here\n")
+    monkeypatch.setattr("llm_bonsai.config.location.INFRA", tmp_path)
+    before = infra.content_hash("values.yaml")
+    (tmp_path / "values.yaml").write_text("# made by apply\n\nollama:\n  gpu: false  # none here\n")
+    assert infra.content_hash("values.yaml") == before
+    (tmp_path / "values.yaml").write_text("# made by apply\nollama:\n  gpu: true  # none here\n")
+    assert infra.content_hash("values.yaml") != before
+
+
+def run_steps(monkeypatch: pytest.MonkeyPatch, events: list[str], teams_match: bool = True) -> None:
+    """The steps that talk to the gateway, recording what they did and when the gateway was waited for."""
+    no_installs(monkeypatch, events)
+
+    def ensure_teams(admin: object, credentials: object, planned: object, prune: bool, confirm: object) -> bool:
+        events.append(f"teams prune={prune}")
+        return teams_match
+
+    def after_redeploy(self: object) -> None:
+        events.append("gateway ready")
+
+    monkeypatch.setattr("llm_bonsai.commands.apply.teams.ensure_teams", ensure_teams)
+    monkeypatch.setattr("llm_bonsai.clients.gateway.Gateway.admin", no_admin)
+    monkeypatch.setattr("llm_bonsai.clients.gateway.Gateway.after_redeploy", after_redeploy)
+
+    def remove_prometheus(self: object) -> None:
+        events.append("prometheus removed")
+
+    monkeypatch.setattr(infra.Installer, "remove_prometheus", remove_prometheus)
+
+
+def test_teams_wait_for_a_gateway_the_same_run_replaced(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    cluster = FakeCluster()
+    cli_lab(monkeypatch, tmp_path, cluster)
+    events: list[str] = []
+    run_steps(monkeypatch, events)
+    result = CliRunner().invoke(app, ["apply", "--only", "litellm", "--only", "teams", "--force"])
+    assert result.exit_code == 0, result.output
+    assert events == ["litellm", "gateway ready", "teams prune=False"]
+
+
+def test_prune_looks_for_extra_teams_even_when_the_teams_record_matches(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    cluster = FakeCluster()
+    cluster.record = as_recorded(wanted(LabConfig(), LOCAL))  # up to date: a team made in the UI leaves no trace here
+    cli_lab(monkeypatch, tmp_path, cluster)
+    events: list[str] = []
+    run_steps(monkeypatch, events)
+    assert CliRunner().invoke(app, ["apply", "--prune", "--yes"]).exit_code == 0
+    assert events == ["teams prune=True"]
+    refused = CliRunner().invoke(app, ["apply", "--prune", "--only", "litellm"])
+    assert "use it without --only, or with --only teams" in str(refused.exception)
+
+
+def test_teams_left_beyond_the_file_dont_keep_it_from_being_shared(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    cluster = FakeCluster()
+    cli_lab(monkeypatch, tmp_path, cluster)
+    run_steps(monkeypatch, [], teams_match=False)
+    assert CliRunner().invoke(app, ["apply"]).exit_code == 0
+    assert cluster.maps[applied.CONFIG_CONFIGMAP]["applied-by"] == "the lab host"
+    assert "teams" not in (cluster.record or {})  # still pending, until `--prune`
+
+
+def test_turning_prometheus_off_removes_it(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    cluster = FakeCluster()
+    on = wanted(config_from(tmp_path, "[prometheus]\nenabled = true\n"), LOCAL)
+    cluster.record = as_recorded(on)
+    (tmp_path / "bonsai.toml").write_text("version = 1\n[prometheus]\nenabled = false\n")
+    cli_lab(monkeypatch, tmp_path, cluster)
+    events: list[str] = []
+    run_steps(monkeypatch, events)
+    assert CliRunner().invoke(app, ["apply"]).exit_code == 0
+    assert events == ["prometheus removed"]

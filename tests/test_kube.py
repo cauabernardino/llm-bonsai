@@ -200,13 +200,13 @@ def test_a_missing_context_points_at_setup_cluster(monkeypatch: pytest.MonkeyPat
 
     monkeypatch.setattr("llm_bonsai.clients.kube.run", contexts)
     kube = Kube(KUBE.location)  # a fresh one: KUBE remembers finding its context in earlier tests
-    with pytest.raises(LabError, match="setup cluster") as raised:
+    with pytest.raises(LabError, match="host up") as raised:
         kube.require_context()
     assert "LLM_BONSAI_CONTEXT=minikube" in str(raised.value)
 
 
 class FakeCluster:
-    """Answers the kubectl and helm calls of `setup secrets` and `teardown`: the named Secrets exist, nothing
+    """Answers the kubectl and helm calls of the secrets step and `teardown`: the named Secrets exist, nothing
     else does, and any command naming a release in `failing` fails."""
 
     def __init__(self, *secrets: str, failing: tuple[str, ...] = ()) -> None:
@@ -313,7 +313,7 @@ def test_the_gateway_step_asks_for_setup_secrets_on_a_lab_without_the_ui_login(
 ) -> None:
     cluster = FakeCluster()  # credentials imported, say, but no Secret applied from them
     with pytest.raises(
-        LabError, match=r"gateway/litellm-ui, the LiteLLM UI's login, is missing; run `llm-bonsai setup secrets`"
+        LabError, match=r"gateway/litellm-ui, the LiteLLM UI's login, is missing; run `llm-bonsai apply`"
     ):
         installer(monkeypatch, cluster, tmp_path, held(LITELLM_UI_PASSWORD="pw")).install_litellm(LabConfig())
     assert not cluster.applied
@@ -406,7 +406,7 @@ def test_the_gateway_gets_only_the_provider_keys_its_model_groups_name() -> None
         generated.provider_keys(held(), PROVIDER_CONFIG)
 
 
-def test_a_changed_provider_key_rolls_the_gateway_but_isnt_recorded_as_a_lab_config_change(
+def test_a_changed_provider_key_rolls_the_gateway_and_counts_as_a_change_without_its_value(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     overlays: list[dict[str, Any]] = []
@@ -431,8 +431,8 @@ def test_a_changed_provider_key_rolls_the_gateway_but_isnt_recorded_as_a_lab_con
 
     first, same, changed = install("zk-1"), install("zk-1"), install("zk-2")
     assert first == same != changed  # Helm rolls the pod only when a key's value changed
-    assert recorded[0] == recorded[2]  # `apply` compares the lab config, which didn't change
-    assert "zk-1" not in str(overlays) and "zk-2" not in str(overlays)
+    assert recorded[0] == recorded[1] != recorded[2]  # so a key set with `credentials set` makes `apply` restart it
+    assert "zk-1" not in str(overlays + recorded) and "zk-2" not in str(overlays + recorded)
 
 
 def test_the_gateway_follows_a_config_without_prices_and_with_embeddings_first() -> None:
@@ -659,9 +659,9 @@ def test_from_another_machine_an_unreachable_api_names_the_lab_host(
 
 
 def test_minikube_commands_refuse_to_run_away_from_the_lab_host(tmp_path: Path) -> None:
-    with pytest.raises(LabError, match="setup cluster runs on the lab host"):
-        remote_location(tmp_path).require_lab_host("setup cluster")
-    LabLocation(home=tmp_path / "local", kube_context="lab-ctx").require_lab_host("setup cluster")
+    with pytest.raises(LabError, match="host up runs on the lab host"):
+        remote_location(tmp_path).require_lab_host("host up")
+    LabLocation(home=tmp_path / "local", kube_context="lab-ctx").require_lab_host("host up")
 
 
 def test_away_from_the_lab_host_leftover_data_directories_are_reported_not_deleted(

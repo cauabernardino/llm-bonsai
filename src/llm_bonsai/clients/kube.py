@@ -23,7 +23,7 @@ def missing_context(context: str, kubeconfig: Path | None) -> str:
             "join the platform again with `llm-bonsai join you@<lab host>`"
         )
     return (
-        f"no kube context {context!r}: create the platform's cluster with `llm-bonsai setup cluster`. "
+        f"no kube context {context!r}: create the platform's cluster with `llm-bonsai host up`. "
         "A platform created by an earlier llm-bonsai runs in the `minikube` context instead: "
         "`export LLM_BONSAI_CONTEXT=minikube`."
     )
@@ -51,7 +51,7 @@ class Kube:
         self._context_found = False
 
     def require_context(self) -> None:
-        """Fail with a pointer to `setup cluster`, not kubectl's own error, when the platform's context is missing."""
+        """Fail with a pointer to `host up`, not kubectl's own error, when the platform's context is missing."""
         if self._context_found:
             return
         contexts = run(*self._kubeconfig_argv("kubectl"), "config", "get-contexts", "-o", "name").split()

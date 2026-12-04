@@ -4,6 +4,8 @@ status: accepted (2026-11-30); builds the network mode that ADR 0001 deferred
 
 # Network exposure: Traefik on a published port, a lab CA, and the Kubernetes API for remote management
 
+> Since 0.4, `apply` runs what the `setup <step>` commands did, `host check`/`host up` replace `setup preflight`/`setup cluster`, and `host down` replaces `teardown --cluster`. This record keeps the commands of its day.
+
 With network exposure, the lab runs on a **lab host** and is used and managed from other machines on the same network. It started as `[access] exposure = "network"` in `bonsai.toml`; since [ADR 0003](0003-lab-host-and-workstation.md), it's `[publish]` in the lab host's `host.toml`.
 
 **How traffic gets in.** minikube's docker driver puts the cluster inside a container, and on macOS nothing in that container can be reached from the network. `setup cluster` therefore asks Docker to publish two ports on every interface of the lab host when it creates the cluster:

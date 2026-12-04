@@ -1,6 +1,6 @@
 # Chart otwld/ollama 1.96.0 (Ollama 0.40.17). Runs on CPU: the cluster has no GPU.
 # ollama.models.pull and resources.limits.memory come from the lab config ([[models]], [ollama]),
-# set by `llm-bonsai setup ollama`. The chart pulls the models in a postStart hook, and the pod only
+# set by `llm-bonsai apply`. The chart pulls the models in a postStart hook, and the pod only
 # turns Ready once every one is on disk.
 
 extraEnv:

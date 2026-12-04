@@ -12,7 +12,6 @@ from typer.testing import CliRunner
 
 from llm_bonsai.cli import app, describe, refused, unreachable
 from llm_bonsai.clients import shell
-from llm_bonsai.commands import setup as setup_command
 from llm_bonsai.commands.probe import concurrency_levels
 from llm_bonsai.config import host_config
 from llm_bonsai.config.access import Access
@@ -33,7 +32,8 @@ def subcommands(*path: str) -> set[str]:
 
 def test_command_tree() -> None:
     assert subcommands() == {
-        "setup",
+        "host",
+        "setup",  # hidden: 0.3's commands, gone in 0.5
         "apply",
         "status",
         "usage",
@@ -48,7 +48,8 @@ def test_command_tree() -> None:
         "workstations",
         "teardown",
     }
-    assert subcommands("credentials") == {"show", "set", "import", "backup"}
+    assert subcommands("credentials") == {"show", "set", "generate", "import", "backup"}
+    assert subcommands("host") == {"check", "up", "down"}
     assert subcommands("workstations") == {"add", "list", "remove"}
     assert subcommands("eval") == {"init", "list", "scorers", "run"}
     assert subcommands("config") == {"init", "show", "pull"}
@@ -80,7 +81,7 @@ def test_teardown_from_another_machine_names_the_lab_host_it_would_wipe(
     assert "Delete the platform's releases and all their data on the lab host bonsai.lan?" in result.output
 
 
-def test_setup_refuses_to_guess_local_for_a_network_lab_with_no_record_of_its_host(
+def test_apply_refuses_to_guess_local_for_a_network_lab_with_no_record_of_its_host(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("LLM_BONSAI_CONTEXT", "lab-ctx")
@@ -91,8 +92,8 @@ def test_setup_refuses_to_guess_local_for_a_network_lab_with_no_record_of_its_ho
         return "ingress.networking.k8s.io/langfuse\n" if "ingress" in cmd else ""  # Ingresses, but no ConfigMap
 
     monkeypatch.setattr("llm_bonsai.clients.kube.run", run)
-    result = CliRunner().invoke(app, ["setup", "langfuse"])
-    assert isinstance(result.exception, LabError) and "setup cluster` on the lab host first" in str(result.exception)
+    result = CliRunner().invoke(app, ["apply"])
+    assert isinstance(result.exception, LabError) and "host up` on the lab host first" in str(result.exception)
 
 
 def test_config_show_puts_host_toml_next_to_what_the_cluster_runs(
@@ -222,7 +223,7 @@ def test_ui_warns_when_langfuse_was_installed_for_another_url() -> None:
     assert pages.login_mismatch("http://localhost:3000", "http://localhost:3000") is None
     assert pages.login_mismatch(None, "http://localhost:3000") is None
     warning = pages.login_mismatch("http://localhost:3000", "http://bonsai.test:3000")
-    assert warning is not None and "setup langfuse" in warning
+    assert warning is not None and "llm-bonsai apply" in warning
 
 
 def test_ui_reads_the_url_langfuse_was_installed_for() -> None:
@@ -298,14 +299,14 @@ def test_credentials_back_up_to_a_private_file_and_restore_into_a_new_cluster(
     listed = CliRunner().invoke(app, ["credentials", "show"])
     assert listed.output.split() == ["LANGFUSE_SALT", "LITELLM_MASTER_KEY"] and "sk-x" not in listed.output
     typo = CliRunner().invoke(app, ["credentials", "show", "LITELLM_MASTER_KY"])
-    assert str(typo.exception).endswith("run `llm-bonsai setup secrets`. Or did you mean LITELLM_MASTER_KEY?")
+    assert str(typo.exception).endswith("run `llm-bonsai apply`. Or did you mean LITELLM_MASTER_KEY?")
 
     backup = tmp_path / "lab.env"
     assert CliRunner().invoke(app, ["credentials", "backup", str(backup)]).exit_code == 0
     assert backup.stat().st_mode & 0o777 == 0o600 and "LITELLM_MASTER_KEY='sk-x'" in backup.read_text()
     assert CliRunner().invoke(app, ["credentials", "backup", str(backup)]).exit_code == 1  # never overwritten
 
-    stored.clear()  # `teardown --cluster`, then a new cluster
+    stored.clear()  # `host down`, then a new cluster
     restored = CliRunner().invoke(app, ["credentials", "import", str(backup)], terminal_width=200)
     assert restored.exit_code == 0, restored.output
     assert "LANGFUSE_SALT, LITELLM_MASTER_KEY into kube-system/llm-bonsai-credentials" in restored.output
@@ -358,7 +359,7 @@ def test_config_init_names_the_member_me_when_the_system_cant_say_who(
     assert 'name = "me"' in (tmp_path / "bonsai.toml").read_text()
 
 
-@pytest.mark.parametrize("command", [["setup", "all"], ["setup", "teams"], ["probe", "smoke"]])
+@pytest.mark.parametrize("command", [["apply"], ["host", "up"], ["probe", "smoke"]])
 def test_help_never_reaches_the_cluster(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, command: list[str]) -> None:
     (tmp_path / "kubeconfig").write_text("{}")  # a workstation, whose lab host is on another machine
     monkeypatch.setenv("LLM_BONSAI_HOME", str(tmp_path))
@@ -370,25 +371,3 @@ def test_help_never_reaches_the_cluster(monkeypatch: pytest.MonkeyPatch, tmp_pat
     result = CliRunner().invoke(app, [*command, "--help"])
     assert result.exit_code == 0, result.output
     assert f"{' '.join(command)} [OPTIONS]" in " ".join(result.output.split())
-
-
-@pytest.mark.parametrize(
-    ("args", "asked_with_yes"),
-    [
-        *((["setup", step], False) for step in ("ollama", "langfuse", "litellm", "teams", "all")),
-        *((["setup", step, "--yes"], True) for step in ("ollama", "langfuse", "litellm", "teams", "all")),
-        (["setup", "teams", "--prune", "--yes"], False),  # a stale lab config must never prune
-    ],
-)
-def test_each_step_that_applies_the_lab_config_checks_it_first(
-    monkeypatch: pytest.MonkeyPatch, args: list[str], asked_with_yes: bool
-) -> None:
-    asked: list[bool] = []
-
-    def confirm(lab: object, yes: bool) -> None:
-        asked.append(yes)
-        raise typer.Exit(3)  # before the step touches anything
-
-    monkeypatch.setattr(setup_command, "confirm_lab_config", confirm)
-    assert CliRunner().invoke(app, args).exit_code == 3
-    assert asked == [asked_with_yes]

@@ -62,11 +62,11 @@ Each tool gets a key of its own, per team or member. The first `connect` makes i
 
 - **In the holder's team, with the holder's models and limits.** A team's limits are shared by all its keys, so a team's tool key draws on the same budget. A member's limits apply to each of their keys on its own, so a member with a $1 budget and two tools can spend $1 through each; the team's limits still cap them all.
 - **Saved in the platform's [credentials](configuration.md#credentials)** as `LITELLM_KEY_<TEAM>[_<MEMBER>]_<TOOL>`, with the alias `connect/<tool>/<team>[/<member>]` on the gateway. Every machine that drives the platform gets the same key.
-- **Kept up to date:** `setup teams` (and `apply`) gives tool keys their holder's models and limits as the lab config now has them, so a model group or budget taken from a member is taken from their tools too. Running `connect` again does the same, and reuses the key.
+- **Kept up to date:** `apply`'s teams step gives tool keys their holder's models and limits as the lab config now has them, so a model group or budget taken from a member is taken from their tools too. Running `connect` again does the same, and reuses the key.
 
 `usage` lists the key under its team as `<holder> via <tool>`, such as `lab/jane via claude-code`, and Langfuse tags each request with `user_api_key_alias:connect/claude-code/lab/jane`.
 
-`llm-bonsai connect claude-code --revoke` deletes the key, even for a holder no longer in the lab config. Removing the member, or the team, from the lab config and running `setup teams --prune` deletes their tool keys with them. `setup teams` doesn't list tool keys, and never makes one.
+`llm-bonsai connect claude-code --revoke` deletes the key, even for a holder no longer in the lab config. Removing the member, or the team, from the lab config and running `apply --prune` deletes their tool keys with them. The teams step doesn't list tool keys, and never makes one.
 
 ## Which model group
 

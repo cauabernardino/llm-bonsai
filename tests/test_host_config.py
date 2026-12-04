@@ -98,5 +98,5 @@ CLUSTER = HostSettings().values()  # a whole [cluster], as recorded
     ],
 )
 def test_an_unreadable_record_says_to_write_it_again(data: dict[str, str]) -> None:
-    with pytest.raises(LabError, match="run `llm-bonsai setup cluster` on the lab host to write it again"):
+    with pytest.raises(LabError, match="run `llm-bonsai host up` on the lab host to write it again"):
         host_config.facts_from(data)
