@@ -77,6 +77,7 @@ def run(
     if prune and only and "teams" not in only:
         raise LabError("--prune deletes teams: use it without --only, or with --only teams")
     lab = lab_of(ctx)
+    applied.refuse_if_newer_applied(lab.kube)
     config, access = lab.config, recorded_access(lab)
     changes = apply.changes(
         lab.kube, lab.credentials, config, access.publish, only=only, force=force or bool(set_values)

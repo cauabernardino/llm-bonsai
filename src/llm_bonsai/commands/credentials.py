@@ -12,6 +12,7 @@ from llm_bonsai.clients.credentials import WHERE
 from llm_bonsai.commands.context import installer_of, lab_of, on_lab_host
 from llm_bonsai.config import env
 from llm_bonsai.config.lab_config import PROVIDER_KEY
+from llm_bonsai.core.install import applied
 from llm_bonsai.errors import LabError
 
 app = typer.Typer(
@@ -102,6 +103,7 @@ def generate(
     `apply` does this by itself; it refuses when the databases already started with values the credentials lack.
     """
     lab = lab_of(ctx)
+    applied.refuse_if_newer_applied(lab.kube)  # it applies the components' Secrets as this llm-bonsai builds them
     report.note(f"Generating the platform's missing credentials{on_lab_host(lab)}.")
     installer_of(ctx).install_secrets(force)
 

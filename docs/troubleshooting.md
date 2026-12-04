@@ -15,6 +15,8 @@ The `kubectl` commands below assume the lab host. From a workstation, add `--kub
 | Langfuse chart: `ClickHouse operator CRDs not found` | The operator and cert-manager must come first. | `llm-bonsai apply` runs them in that order; `apply --only langfuse --force` retries Langfuse alone. |
 | No traces in Langfuse | Wrong callback, host or keys. | `callbacks` must include `langfuse_otel`; check `LANGFUSE_OTEL_HOST` and that the `litellm-langfuse` Secret matches the platform's credentials (`apply --only secrets --force` reapplies it). |
 | `GET /api/public/traces`: "not available ... v4 events_only mode" | Expected in Langfuse v4. | Use `/api/public/v2/observations`. |
+| `apply`: `llm-bonsai X applied this platform, and this one is Y` | A machine with a newer llm-bonsai applied it, and this one would put back older charts. | `uv tool upgrade llm-bonsai` here, then `apply` again. |
+| `host check`: helm older than 4.0 | Helm 4 installs releases with server-side apply; Helm 3 doesn't. | Upgrade helm (`brew upgrade helm`, or the [release binary](https://helm.sh/docs/intro/install/)). |
 | `helm upgrade`: `another operation ... is in progress` | An interrupted `helm` run left the release pending. | If it was the first install: `helm uninstall litellm -n gateway`, then `llm-bonsai apply`. |
 | `helm upgrade`: `conflict with "kubectl-set"` | Helm 4 uses server-side apply, and a field was edited by hand. | Undo the edit, or run the upgrade once with `--force-conflicts`. |
 | Embeddings: 400 `encoding_format ... not supported by ollama` | The OpenAI SDK's default base64 encoding. | Keep `drop_params: true`, or send `encoding_format="float"`. |

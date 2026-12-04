@@ -49,11 +49,13 @@ class Tool:
 
 _major, _minor = KUBERNETES_VERSION.removeprefix("v").split(".")[:2]
 SERVER_MINOR = (int(_major), int(_minor))
-# kubectl is supported within one minor version of the server; minikube 1.39 is the first to run 1.37.
+# kubectl is supported within one minor version of the server; minikube 1.39 is the first to run 1.37. Helm 4
+# installs releases with server-side apply, which Helm 3 doesn't know; Helm 3 gets only security fixes, until
+# February 2027 (helm.sh/blog/helm-v3-end-of-life).
 TOOLS = [
     Tool("kubectl", ["kubectl", "version", "--client", "-o", "json"], (SERVER_MINOR[0], SERVER_MINOR[1] - 1),
          f"±1 minor of Kubernetes {SERVER_MINOR[0]}.{SERVER_MINOR[1]}"),
-    Tool("helm", ["helm", "version", "--short"], (3, 8), "OCI chart registries"),
+    Tool("helm", ["helm", "version", "--short"], (4, 0), "server-side apply"),
     Tool("minikube", ["minikube", "version", "--short"], (1, 39), f"runs Kubernetes {KUBERNETES_VERSION}"),
 ]  # fmt: skip
 LINUX_DOCS = {

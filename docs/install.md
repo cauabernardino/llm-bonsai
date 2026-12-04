@@ -20,7 +20,7 @@ Both keep their files in the [lab home](configuration.md#lab-home), `~/.config/l
 | Memory | macOS: ~21 GiB (Docker Desktop ≥ 17 GB, plus 4 GiB for the rest); native Linux: 16 GB, run without a desktop | — |
 | Docker | usable without `sudo`, 6 CPUs | — |
 | Disk | 40 GiB free where Docker keeps its data | — |
-| Tools | `kubectl` ≥ 1.36, `helm` ≥ 3.8, `minikube` ≥ 1.39, [`uv`](https://docs.astral.sh/uv/) | `kubectl`, `helm`, `uv` |
+| Tools | `kubectl` ≥ 1.36, `helm` ≥ 4.0, `minikube` ≥ 1.39, [`uv`](https://docs.astral.sh/uv/) | `kubectl`, `helm`, `uv` |
 
 These are the defaults. A smaller `[cluster]` in `host.toml` lowers them, and `host check` checks against it.
 
@@ -28,7 +28,7 @@ These are the defaults. A smaller `[cluster]` in `host.toml` lowers them, and `h
 
 ```bash
 brew install kubernetes-cli helm minikube uv                       # on Linux, see "Prepare a Linux lab host"
-uv tool install git+https://github.com/cauabernardino/llm-bonsai   # puts `llm-bonsai` on your PATH
+uv tool install llm-bonsai                                         # puts `llm-bonsai` on your PATH
 llm-bonsai --install-completion                                    # optional: tab completion in your shell
 ```
 
@@ -74,7 +74,7 @@ Skip this on a Mac with Docker Desktop. The steps below were run on Debian 13, o
   A short press of the power button then does nothing, and a long one powers off cleanly.
 - **Install [Docker Engine](https://docs.docker.com/engine/install/debian/)** from Docker's repository, then let your user run it: `sudo usermod -aG docker $USER`, and log in again. The docker group is root-equivalent, like on any Docker host. To keep Docker's data on a second disk, set `{ "data-root": "/srv/docker" }` in `/etc/docker/daemon.json` before the first start; preflight measures free disk there.
 - **Harden it** once the platform runs: SSH with a key only, security updates, a firewall that sees Docker's ports, and disk encryption ([Hardening](hardening.md)). Encryption is chosen in the installer.
-- **Install the tools:** [kubectl](https://kubernetes.io/docs/tasks/tools/install-kubectl-linux/) from the Kubernetes repository, and the [helm](https://helm.sh/docs/intro/install/) and [minikube](https://minikube.sigs.k8s.io/docs/start/) release binaries, checked against their published sha256. Then [uv](https://docs.astral.sh/uv/getting-started/installation/), and the CLI: `uv tool install git+https://github.com/cauabernardino/llm-bonsai`.
+- **Install the tools:** [kubectl](https://kubernetes.io/docs/tasks/tools/install-kubectl-linux/) from the Kubernetes repository, and the [helm](https://helm.sh/docs/intro/install/) and [minikube](https://minikube.sigs.k8s.io/docs/start/) release binaries, checked against their published sha256. Then [uv](https://docs.astral.sh/uv/getting-started/installation/), and the CLI: `uv tool install llm-bonsai`.
 
 ### 2. Pick a domain
 
@@ -220,5 +220,6 @@ sudo apt install cockpit     # then open https://<lab host>:9090 and log in with
 
 ## Upgrading and uninstalling
 
-- **Upgrading:** `uv tool upgrade llm-bonsai` on each machine, then `llm-bonsai apply`: it reruns the steps whose charts, images or manifests the new version changed. The [release notes](https://github.com/cauabernardino/llm-bonsai/releases) say when a release needs more; `uv tool install git+…@v0.3.0` pins a release instead of the latest commit.
+- **Upgrading:** `uv tool upgrade llm-bonsai` on each machine, then `llm-bonsai apply`: it reruns the steps whose charts, images or manifests the new version changed. Upgrade every machine that applies: once a newer llm-bonsai has applied the platform, an older one refuses to (`status` shows which version applied it). The [release notes](https://github.com/cauabernardino/llm-bonsai/releases) say when a release needs more; `uv tool install llm-bonsai==0.4.0` pins a release.
+- **Checking a download:** each release on GitHub carries `SHA256SUMS` and build provenance: `gh attestation verify llm_bonsai-0.4.0-py3-none-any.whl --repo cauabernardino/llm-bonsai`. PyPI shows the same provenance on each file's page.
 - **Uninstalling:** `llm-bonsai host down` on the lab host, `uv tool uninstall llm-bonsai`, then delete the lab home (`~/.config/llm-bonsai/`), which holds your own files. `host down` deletes the credentials with the cluster: `credentials backup` first, to keep them.

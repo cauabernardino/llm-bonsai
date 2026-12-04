@@ -5,10 +5,11 @@ from collections.abc import Sequence
 import typer
 from rich.text import Text
 
-from llm_bonsai import report
+from llm_bonsai import __version__, report
 from llm_bonsai.clients.kube import Kube
 from llm_bonsai.commands.context import lab_of
 from llm_bonsai.config.host_config import read_facts
+from llm_bonsai.core.install import applied
 from llm_bonsai.core.remote import describe_lab_host
 from llm_bonsai.core.status import GIB, ComponentStatus, capacity_note, gib, quantity, snapshot
 from llm_bonsai.models.kube import Node, NodeMetrics
@@ -41,6 +42,14 @@ def memory_total(statuses: Sequence[ComponentStatus]) -> str:
     return f"The platform's pods use {total} GiB, not counting {missing}: metrics-server hasn't measured them yet."
 
 
+def applied_by_line(stamp: str | None) -> str:
+    if stamp is None:
+        return "no version recorded: not applied yet, or by an llm-bonsai that didn't record one"
+    if applied.newer_than_this(stamp):
+        return f"llm-bonsai {stamp}, newer than this one ({__version__}): `uv tool upgrade llm-bonsai`"
+    return f"llm-bonsai {stamp}" + ("" if stamp == __version__ else f" (this one is {__version__})")
+
+
 def node_line(node: Node, metrics: NodeMetrics | None) -> list[str | tuple[str, str]]:
     state: tuple[str, str] = ("Ready", "green") if node.ready else ("not Ready", "bold red")
     cpu = memory = None
@@ -60,6 +69,7 @@ def show(kube: Kube) -> bool:
     report.line(("context ", "bold"), kube.location.kube_context)
     report.line(("lab host ", "bold"), describe_lab_host(kube))
     report.line(("cluster ", "bold"), facts.describe() if facts else "not recorded; `llm-bonsai host up` records it")
+    report.line(("applied by ", "bold"), applied_by_line(applied.applied_by(kube)))
     for node in found.nodes:
         report.line(*node_line(node, found.node_metrics.get(node.metadata.name)))
         note = capacity_note(node, facts.cluster) if facts else None
