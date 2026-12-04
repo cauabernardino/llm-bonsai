@@ -86,6 +86,10 @@ _Avoid_: user (on its own), developer, account
 A virtual credential issued by the gateway to a team or one of its members. It carries that identity and its own limits.
 _Avoid_: token, API key (that means a provider's key)
 
+**Tool key**:
+A key `connect` makes for one tool, such as Claude Code, held by a team or member and under their limits, so usage shows what each tool spent.
+_Avoid_: connection, integration key
+
 **End user**:
 Whoever an application says a request is for, taken from the request's `user` field. The gateway records it but cannot vouch for it.
 _Avoid_: user (on its own), customer

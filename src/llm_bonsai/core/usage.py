@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from enum import StrEnum
 
-from llm_bonsai.catalog import PROBE_TEAMS, holder_of, key_alias
+from llm_bonsai.catalog import PROBE_TEAMS, holder_of, key_alias, tool_key_of
 from llm_bonsai.clients.gateway import GatewayAdmin
 from llm_bonsai.errors import LabError
 from llm_bonsai.models.gateway import MASTER_KEY_USER
@@ -36,10 +36,15 @@ class Row:
 
 
 def key_label(team_alias: str | None, key: KeyMetadata) -> str:
-    """Who a key belongs to: a member, the team key, the master key, or anything else by its alias."""
+    """Who a key belongs to: a member, the team key, a tool's key from `connect`, the master key, or anything else by
+    its alias."""
     deleted = "" if key.key_exists else " (deleted)"
     if key.user_id == MASTER_KEY_USER and key.key_alias is None:
         return "master key"
+    connected = tool_key_of(key.key_alias) if key.key_alias else None
+    if connected is not None:
+        holder, tool = connected
+        return f"{holder} via {tool}{deleted}"
     if key.user_id:
         return f"{key.user_id}{deleted}"
     if team_alias is not None and key.key_alias == key_alias(team_alias):
@@ -50,13 +55,15 @@ def key_label(team_alias: str | None, key: KeyMetadata) -> str:
 
 
 def alias_from_keys(keys: Iterable[KeyMetadata]) -> str | None:
-    """A deleted team's alias, as `setup teams` named its keys: search/alice → search, search-key → search."""
+    """A deleted team's alias, as `setup teams` and `connect` named its keys: search/alice → search,
+    search-key → search, connect/env/search → search."""
     for key in keys:
         if key.user_id and "/" in key.user_id:
             return key.user_id.split("/", 1)[0]
-        holder = holder_of(key.key_alias) if key.key_alias else None
+        connected = tool_key_of(key.key_alias) if key.key_alias else None
+        holder = connected[0] if connected else holder_of(key.key_alias) if key.key_alias else None
         if holder is not None:
-            return holder
+            return holder.split("/", 1)[0]
     return None
 
 

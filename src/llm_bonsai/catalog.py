@@ -1,6 +1,8 @@
 """The fixed parts of the platform: namespaces, Services, the probes' model group and teams. What the user
 configures is in lab_config."""
 
+from enum import StrEnum
+
 from llm_bonsai.models.lab import Component, Service, Team
 
 # Also spelled out in infra/ (namespaces.yaml, the plain manifests, Service hosts in the values files).
@@ -122,6 +124,36 @@ def key_alias(holder: str) -> str:
 def holder_of(alias: str) -> str | None:
     """Who a key alias from `key_alias` names; None for any other alias."""
     return alias.removesuffix("-key") if alias.endswith("-key") else None
+
+
+class Tool(StrEnum):
+    """What `connect` sets up to use the gateway, each with a key of its own per holder."""
+
+    claude_code = "claude-code"
+    openai = "openai"  # any OpenAI-compatible tool
+    env = "env"  # both sets of variables, for scripts
+
+
+CONNECT = "connect"  # the first part of a tool key's alias
+
+
+def tool_key_var(holder: str, tool: str) -> str:
+    """The credential holding the key `connect` made for a tool: claude-code for search/alice →
+    LITELLM_KEY_SEARCH_ALICE_CLAUDE_CODE."""
+    team, _, member = holder.partition("/")
+    return f"{key_var(team, member or None)}_{tool.upper().replace('-', '_')}"
+
+
+def tool_key_alias(holder: str, tool: str) -> str:
+    """connect/claude-code/search/alice: no other alias starts with connect/."""
+    return f"{CONNECT}/{tool}/{holder}"
+
+
+def tool_key_of(alias: str) -> tuple[str, str] | None:
+    """The holder and the tool a `tool_key_alias` names; None for any other alias."""
+    prefix, _, rest = alias.partition("/")
+    tool, _, holder = rest.partition("/")
+    return (holder, tool) if prefix == CONNECT and tool and holder else None
 
 
 def member_id(team: str, member: str) -> str:

@@ -41,6 +41,7 @@ def test_command_tree() -> None:
         "eval",
         "ui",
         "chat",
+        "connect",
         "config",
         "credentials",
         "join",

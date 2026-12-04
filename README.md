@@ -144,6 +144,7 @@ Requested model chat-broken → HTTP 200 in 3.04s
 | `probe eval` | The assistant scored over a dataset; run it with `--prompt strict` too, and compare | ~40 s |
 | `eval run` | Your own eval suite: cases, a prompt and scorers in one file, each run compared with the last ([more](docs/using-the-lab.md#eval-suites)) | seconds per case |
 | `chat` | A streamed conversation with the model, as one Langfuse session ([more](docs/using-the-lab.md#chat-with-the-model)) | interactive |
+| `connect` | Points Claude Code, the OpenAI SDK or a script at the gateway, with a key of its own ([more](docs/connect.md)) | seconds |
 | `usage` | Requests, tokens and spend per team and member, end user or model group, over UTC days ([more](docs/using-the-lab.md#usage)) | seconds |
 
 Every command takes `--help`, and `llm-bonsai -v <command>` echoes each `kubectl`, `helm` and `minikube` call it makes. `probe app` and `probe eval` take `--prompt strict` for the other prompt version, and `probe eval --no-judge` skips the LLM judge.
@@ -185,6 +186,7 @@ The platform works at small scale. A platform for many teams and real traffic ke
 - [How it's built](docs/how-its-built.md): the path of one request, then phase by phase with real output and the lessons, from why the node overstates its size to why model servers scale on queue depth.
 - [At scale](docs/at-scale.md): what each piece would change on a bigger platform, and which probe shows why.
 - [Using the platform yourself](docs/using-the-lab.md): `chat`, `curl` and the OpenAI SDK against the gateway, `usage` per team, member and model, your own eval suites, and PromQL for its metrics.
+- [Connecting your own tools](docs/connect.md): Claude Code, the OpenAI and Anthropic SDKs and your scripts on the platform's model groups, each with a key of its own.
 - [Installing](docs/install.md): step by step, on one machine, or on a lab host on your network used from a workstation.
 - [Configuration](docs/configuration.md): the lab home, every setting in `bonsai.toml` (ports, models, teams) and `host.toml` (the cluster's size, what it publishes), and how the platform stays in its own cluster.
 - [Memory budget](docs/memory.md): what each piece uses, idle and at peak.

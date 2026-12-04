@@ -41,6 +41,7 @@ classifiers = [
 ]
 # Capped below the next breaking release: the next major, or the next minor while still 0.x.
 dependencies = [
+    "certifi>=2024.2.2",  # calendar versions: no breaking release to cap below
     "cryptography>=50.0.2,<51",
     "httpx>=0.29.0,<0.30",
     "langfuse>=5.2,<6",

@@ -27,5 +27,6 @@ class GatewayTeam(ApiRecord):
 
 
 class KeyInfo(ApiRecord):
+    key_alias: str | None = None
     spend: Annotated[float, null_as(0.0)] = 0.0
     blocked: Annotated[bool, null_as(False)] = False

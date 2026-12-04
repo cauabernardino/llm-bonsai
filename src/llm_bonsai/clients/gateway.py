@@ -88,9 +88,11 @@ class GatewayAdmin:
         rows: list[Any] = self._http.post("/v2/key/info", json={"keys": [key]}).raise_for_status().json()["info"]
         return KeyInfo.model_validate(rows[0]) if rows else None
 
-    def key_is_valid(self, key: str) -> bool:
+    def key_is_valid(self, key: str, alias: str) -> bool:
+        """Whether the key is live, unblocked, and the one named `alias`: a credential whose name another holder's
+        key could share (search/alice-env's own and search/alice's for env) must not be taken for it."""
         info = self._key_info(key)
-        return info is not None and not info.blocked
+        return info is not None and not info.blocked and info.key_alias == alias
 
     def key_spend(self, key: str) -> float:
         """The spend Postgres has recorded for a key so far."""
