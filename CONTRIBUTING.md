@@ -37,7 +37,7 @@ A PR that breaks one of these needs to say why.
 - **Tool floors and host requirements:** `src/llm_bonsai/core/install/preflight.py`. The kubectl floor follows the Kubernetes version.
 - **Python dependencies:** `pyproject.toml` sets the ranges, `uv.lock` pins them. Run `uv lock` after changing them; CI fails on a stale lock. Each range stops below the next breaking release, because `uv tool install` ignores the lock and the caps are all an installed CLI gets. Dependabot widens them monthly.
 
-When you bump a version, update the [Pinned versions](docs/pinned-versions.md) table, the version comment at the top of the values file, and, for Kubernetes or a tool floor, the requirements in the README's quick start and in [Installing](docs/install.md#what-each-machine-needs).
+When you bump a version, update the [Pinned versions](docs/pinned-versions.md) table (`tests/test_docs.py` checks its charts, Kubernetes and the manifests' images against the code), the version comment at the top of the values file, and, for Kubernetes or a tool floor, the requirements in the README's quick start and in [Installing](docs/install.md#what-each-machine-needs).
 
 The default model groups and the lab config's schema are in `src/llm_bonsai/config/lab_config.py`; the gateway's model list and Ollama's pull list are generated from them (`core/install/infra.py`). The probe teams, their limits and `chat-broken` are in `src/llm_bonsai/catalog.py`; `core/teams.py` turns them and the lab config's teams into what the gateway should have.
 
@@ -100,9 +100,13 @@ For maintainers. Releases are cut by hand, whenever there's something worth ship
    ```bash
    git switch main && git pull
    git tag "v$(uv version --short)"
-   git push origin "v$(uv version --short)"   # the release workflow checks, builds and creates the GitHub Release
+   git push origin "v$(uv version --short)"   # the release workflow checks, builds and publishes
    ```
 
-The workflow refuses a tag that isn't on `main` or doesn't match the version in `pyproject.toml`. If it fails, fix the cause through a pull request, then move the tag to the new commit: `git push origin :refs/tags/vX.Y.Z`, tag again and push.
+The workflow checks and builds the package, installs the wheel on its own to run it, publishes it to PyPI, then creates the GitHub Release with `SHA256SUMS` and build provenance. PyPI takes it through Trusted Publishing, so no token is stored anywhere. That needs, once: the repository's `pypi` environment (Settings → Environments), and on PyPI a trusted publisher for the project `llm-bonsai`, repository `cauabernardino/llm-bonsai`, workflow `release.yml`, environment `pypi`.
+
+The workflow refuses a tag that isn't on `main` or doesn't match the version in `pyproject.toml`. If it fails before PyPI, fix the cause through a pull request, then move the tag to the new commit: `git push origin :refs/tags/vX.Y.Z`, tag again and push. Once PyPI has the package, it never takes that version again: rerun the failed jobs (the upload skips what PyPI already has), or release the fix as the next patch version.
+
+Between releases, a checkout reports the last release's version while it carries newer charts. `apply` from a checkout stamps the platform with that version, so an installed CLI of the same version isn't refused: apply from a checkout only on a platform you'll keep driving from one.
 
 Before 1.0, a minor bump may break things. When one does, add a line saying so to its release notes (`gh release edit` or the Releases page).

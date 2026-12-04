@@ -53,13 +53,13 @@ You need:
   - **Docker Desktop:** at least 16.5 GiB (Settings → Resources → Memory ≥ 17 GB);
   - **native Linux:** 15 GiB visible to Docker (`free -g`), 14 at the least;
 - 40 GiB of free disk where Docker keeps its data;
-- `kubectl` ≥ 1.36, `helm` ≥ 3.8, `minikube` ≥ 1.39, and [`uv`](https://docs.astral.sh/uv/) to install the CLI.
+- `kubectl` ≥ 1.36, `helm` ≥ 4.0, `minikube` ≥ 1.39, and [`uv`](https://docs.astral.sh/uv/) to install the CLI.
 
 `host check` checks everything but `uv`, and says what to fix.
 
 ```bash
 brew install kubernetes-cli helm minikube uv                       # on Linux, see Installing
-uv tool install git+https://github.com/cauabernardino/llm-bonsai   # puts `llm-bonsai` on your PATH
+uv tool install llm-bonsai                                         # puts `llm-bonsai` on your PATH
 
 llm-bonsai host check        # read-only machine check
 llm-bonsai host up           # a minikube profile of its own: 6 CPUs, 14 GiB, 40 GB

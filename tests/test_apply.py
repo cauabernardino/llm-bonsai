@@ -8,6 +8,7 @@ import typer
 from fakes import credentials as held
 from typer.testing import CliRunner
 
+from llm_bonsai import __version__
 from llm_bonsai.cli import app
 from llm_bonsai.clients.kube import Kube
 from llm_bonsai.config import host_config, lab_config
@@ -207,7 +208,8 @@ def test_each_step_records_what_it_applied_and_an_override_drops_the_gateways(
     installer.install_langfuse(Access())
     installer.install_ingress(Access())
     now = wanted(LabConfig(), LOCAL)
-    assert cluster.record == {step: now[step] for step in ("ollama", "litellm", "langfuse", "ingress")}
+    assert applied.recorded(kube) == {step: now[step] for step in ("ollama", "litellm", "langfuse", "ingress")}
+    assert applied.applied_by(kube) == __version__
 
     installer.install_postgres()
     installer.install_namespaces()
@@ -238,7 +240,54 @@ def test_two_first_writes_at_once_merge_rather_than_replace(monkeypatch: pytest.
 
     monkeypatch.setattr("llm_bonsai.clients.kube.run", other_machine_first)
     applied.record(kube, "ollama", {"x": 1})
-    assert cluster.record == {"teams": "[]", "ollama": '{"x":1}'}
+    assert cluster.record == {"teams": "[]", "ollama": '{"x":1}', applied.VERSION: __version__}
+
+
+def test_the_stamp_only_goes_up(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    cluster = FakeCluster()
+    cluster.record = {applied.VERSION: "99.0.0"}  # a newer llm-bonsai applied between our check and our record
+    applied.record(kube_on(monkeypatch, tmp_path, cluster), "ollama", {"x": 1})
+    assert cluster.maps[applied.CONFIGMAP][applied.VERSION] == "99.0.0"
+
+
+def test_credentials_generate_refuses_a_platform_a_newer_llm_bonsai_applied(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    cluster = FakeCluster()
+    cluster.record = {applied.VERSION: "99.0.0"}
+    cli_lab(monkeypatch, tmp_path, cluster)
+    ran: list[str] = []
+    no_installs(monkeypatch, ran)
+    refused = CliRunner().invoke(app, ["credentials", "generate"])
+    assert "llm-bonsai 99.0.0 applied this platform" in str(refused.exception) and ran == []
+
+
+@pytest.mark.parametrize(
+    ("stamp", "newer"),
+    [("99.0.0", True), ("0.0.1", False), (__version__, False), ("0.3", False), ("unknown", False)],
+)
+def test_a_newer_stamp_is_one_with_a_higher_release(stamp: str, newer: bool) -> None:
+    assert applied.newer_than_this(stamp) is newer
+
+
+def test_apply_refuses_a_platform_a_newer_llm_bonsai_applied(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    cluster = FakeCluster()
+    cluster.record = {**as_recorded(wanted(LabConfig(), LOCAL)), applied.VERSION: "99.0.0"}
+    cli_lab(monkeypatch, tmp_path, cluster)
+    ran: list[str] = []
+    no_installs(monkeypatch, ran)
+    for args in (["apply"], ["apply", "--only", "ollama", "--force"], ["apply", "--dry-run"]):
+        refused = CliRunner().invoke(app, args)
+        assert isinstance(refused.exception, LabError), refused.output
+        assert "llm-bonsai 99.0.0 applied this platform" in str(refused.exception)
+        assert "uv tool upgrade llm-bonsai" in str(refused.exception)
+    assert ran == []
+    shown = CliRunner().invoke(app, ["config", "show"], terminal_width=200)  # reading it still works
+    assert shown.exit_code == 0, shown.output
+
+    cluster.maps[applied.CONFIGMAP][applied.VERSION] = "0.0.1"  # an older one: this one takes over
+    assert CliRunner().invoke(app, ["apply", "--only", "ollama", "--force"]).exit_code == 0
+    assert ran == ["ollama"]
 
 
 def cli_lab(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, cluster: FakeCluster) -> None:

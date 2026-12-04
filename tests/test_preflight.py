@@ -103,8 +103,9 @@ def test_missing_and_outdated_tools_fail_with_an_install_hint() -> None:
     assert found["kubectl"].status is Status.FAIL and "kubernetes.io" in (found["kubectl"].fix or "")
     assert found["helm"].found == "missing" and "helm.sh" in (found["helm"].fix or "")
     assert found["minikube"].status is Status.OK
-    mac = by_name(checks(replace(MAC, tools={**MAC.tools, "kubectl": "v1.31.4"})))
+    mac = by_name(checks(replace(MAC, tools={**MAC.tools, "kubectl": "v1.31.4", "helm": "v3.19.0+g3d8990f"})))
     assert mac["kubectl"].fix == "brew upgrade kubernetes-cli"
+    assert mac["helm"].status is Status.FAIL and mac["helm"].fix == "brew upgrade helm"
 
 
 def test_unsupported_os_and_architecture_fail_without_crashing() -> None:

@@ -20,6 +20,7 @@ from rich.text import Text
 from llm_bonsai import report
 from llm_bonsai.catalog import GATEWAY, PAYMENTS_AI
 from llm_bonsai.clients.lab import Lab
+from llm_bonsai.core.install import applied
 from llm_bonsai.core.install.infra import Installer
 
 RPM_LIMIT = 3
@@ -145,6 +146,7 @@ def takeaways(without: Outcome, with_valkey: Outcome) -> list[str]:
 
 def run(lab: Lab, keep_replicas: bool) -> None:
     lab.gateway.require()
+    applied.refuse_if_newer_applied(lab.kube)  # it redeploys the gateway with this llm-bonsai's chart
     report.header(
         f"throwaway key per scenario, team {PAYMENTS_AI}: {RPM_LIMIT} requests/min (deleted at the end)",
         f"{PROMPT!r} × {BURST} (max_tokens=1), sent from a pod inside the cluster",

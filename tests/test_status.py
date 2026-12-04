@@ -6,9 +6,10 @@ from typing import Any
 import pytest
 from rich.text import Text
 
+from llm_bonsai import __version__
 from llm_bonsai.catalog import COMPONENTS
 from llm_bonsai.clients.kube import Kube
-from llm_bonsai.commands.status import memory_cells, memory_total, show
+from llm_bonsai.commands.status import applied_by_line, memory_cells, memory_total, show
 from llm_bonsai.config.host_config import Cluster
 from llm_bonsai.config.location import LabLocation
 from llm_bonsai.core.status import GIB, ComponentStatus, assess, capacity_note, quantity, unhealthy
@@ -242,3 +243,10 @@ def test_status_fails_when_a_required_component_has_no_pods() -> None:
 def test_a_missing_context_keeps_its_own_advice() -> None:
     with pytest.raises(LabError, match="host up"):
         show(FakeKube([], context_exists=False))
+
+
+def test_status_says_which_llm_bonsai_applied_the_platform() -> None:
+    assert applied_by_line(__version__) == f"llm-bonsai {__version__}"
+    assert applied_by_line("0.0.1") == f"llm-bonsai 0.0.1 (this one is {__version__})"
+    assert "newer than this one" in applied_by_line("99.0.0") and "uv tool upgrade" in applied_by_line("99.0.0")
+    assert "not applied yet" in applied_by_line(None)

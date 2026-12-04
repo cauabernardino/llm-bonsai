@@ -46,6 +46,7 @@ The file starts with `version = 1`, its schema version. Then come its tables, ea
 
 - **A new cluster has no records,** so `apply` runs every step: that's how a platform is installed.
 - **A new llm-bonsai counts too.** Each Helm step records its chart's version and its values file, and each manifest step its file's hash, so after an upgrade `apply` reruns the steps whose charts, images or manifests moved.
+- **An older llm-bonsai is refused.** Each record also stamps the version of llm-bonsai that wrote it, and `status` shows it. `apply` (and `probe replicas`, which redeploys the gateway) refuses a platform a newer llm-bonsai applied: it would put back older charts under a gateway whose database the newer LiteLLM already migrated. Upgrade that machine first: `uv tool upgrade llm-bonsai`.
 - **So do the credentials, by checksum.** A generated credential that's missing reruns `secrets`, and a provider's key changed with `credentials set` reruns `litellm`, which restarts the gateway. Their values are never recorded.
 - **`--dry-run`** lists the steps and runs none. **`--only STEP`** runs one step if it changed, and **`--force`** runs it anyway; `apply --force` alone reruns everything, which repairs a platform.
 - **`apply --only litellm --set KEY=VALUE`** overrides the gateway's chart once, so it drops the gateway's record: the next `apply` puts the gateway back.
