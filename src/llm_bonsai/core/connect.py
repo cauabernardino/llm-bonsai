@@ -1,4 +1,4 @@
-"""Connect your own tools to the gateway: Claude Code, anything OpenAI-compatible, or a script.
+"""Connect your own tools to the gateway: Claude Code, any tool on Anthropic's or OpenAI's API, or a script.
 
 `connect` gives each tool and holder a key of its own, so `usage` shows which tool spent what, and revoking one
 tool's key leaves the others working. The tool reads the gateway's URL, the key and the model group from
@@ -54,33 +54,56 @@ class Connection:
     trust: Trust | None  # None with local exposure: plain HTTP on localhost
 
     def variables(self) -> dict[str, str]:
-        anthropic = {
-            "ANTHROPIC_BASE_URL": self.gateway_url,
-            "ANTHROPIC_AUTH_TOKEN": self.key,  # sent as a Bearer token, and preferred over a claude.ai login
-            **dict.fromkeys(CLAUDE_CODE_MODELS, self.model),
+        """The variables the tool reads, plus the CA ones with network exposure: Node adds NODE_EXTRA_CA_CERTS to its
+        CAs, while Python, OpenSSL and Rust clients take SSL_CERT_FILE, and `requests` REQUESTS_CA_BUNDLE, instead of
+        theirs. Each tool gets all three: which runtime a tool is built on isn't known here."""
+        anthropic = {"ANTHROPIC_BASE_URL": self.gateway_url, "ANTHROPIC_API_KEY": self.key}  # sent as x-api-key
+        openai = {
+            "OPENAI_BASE_URL": f"{self.gateway_url}/v1",
+            "OPENAI_API_BASE": f"{self.gateway_url}/v1",  # what clients from before openai 1.0 read
+            "OPENAI_API_KEY": self.key,
         }
-        if self.local:
-            # Claude Code asks for extended thinking, which LiteLLM hands on to Ollama, and Ollama refuses it for a
-            # model that can't think (measured with qwen2.5:1.5b: HTTP 400 "does not support thinking").
-            anthropic["CLAUDE_CODE_DISABLE_THINKING"] = "1"
-        openai = {"OPENAI_BASE_URL": f"{self.gateway_url}/v1", "OPENAI_API_KEY": self.key}
-        # Both, whatever the tool: Node reads the first (adding to its CAs), Python and OpenSSL the second.
         trust = (
             {}
             if self.trust is None
             else {
                 "NODE_EXTRA_CA_CERTS": str(self.trust.ca),
                 "SSL_CERT_FILE": str(self.trust.bundle),
+                "REQUESTS_CA_BUNDLE": str(self.trust.bundle),
             }
         )
         if self.tool is Tool.claude_code:
+            return {**self.claude_code(), **trust}
+        if self.tool is Tool.anthropic:
             return {**anthropic, **trust}
         if self.tool is Tool.openai:
             return {**openai, **trust}
         return {**anthropic, **openai, **trust}
 
+    def claude_code(self) -> dict[str, str]:
+        found = {
+            "ANTHROPIC_BASE_URL": self.gateway_url,
+            # A Bearer token: Claude Code prefers it to a claude.ai login, and, unlike ANTHROPIC_API_KEY, doesn't ask
+            # whether to use it.
+            "ANTHROPIC_AUTH_TOKEN": self.key,
+            **dict.fromkeys(CLAUDE_CODE_MODELS, self.model),
+        }
+        if self.local:
+            # Claude Code asks for extended thinking, which LiteLLM hands on to Ollama, and Ollama refuses it for a
+            # model that can't think (measured with qwen2.5:1.5b: HTTP 400 "does not support thinking").
+            found["CLAUDE_CODE_DISABLE_THINKING"] = "1"
+        return found
+
+    def cleared(self) -> list[str]:
+        """The Anthropic credential the tool doesn't use, which an earlier `connect` in the same shell may have set:
+        the Anthropic SDK would send both, and Claude Code asks about an ANTHROPIC_API_KEY."""
+        if self.tool is Tool.claude_code:
+            return ["ANTHROPIC_API_KEY"]
+        return ["ANTHROPIC_AUTH_TOKEN"] if self.tool in (Tool.anthropic, Tool.env) else []
+
     def exports(self) -> str:
-        return "".join(f"export {name}={shlex.quote(value)}\n" for name, value in self.variables().items())
+        unsets = "".join(f"unset {name}\n" for name in self.cleared())
+        return unsets + "".join(f"export {name}={shlex.quote(value)}\n" for name, value in self.variables().items())
 
 
 def is_local(model: str, config: LabConfig) -> bool:

@@ -18,7 +18,8 @@ def command(
     tool: Annotated[
         Tool,
         typer.Argument(
-            help="claude-code (Claude Code), openai (any OpenAI-compatible tool or SDK), or env (both, for scripts).",
+            help="claude-code (Claude Code), anthropic (any tool on Anthropic's API), "
+            "openai (any OpenAI-compatible tool), or env (both APIs, for scripts).",
             show_default=False,
         ),
     ],

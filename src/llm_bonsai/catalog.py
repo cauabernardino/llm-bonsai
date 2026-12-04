@@ -127,11 +127,13 @@ def holder_of(alias: str) -> str | None:
 
 
 class Tool(StrEnum):
-    """What `connect` sets up to use the gateway, each with a key of its own per holder."""
+    """What `connect` sets up to use the gateway, each with a key of its own per holder: Claude Code, or any tool by
+    the API it speaks."""
 
     claude_code = "claude-code"
+    anthropic = "anthropic"  # any tool on Anthropic's Messages API
     openai = "openai"  # any OpenAI-compatible tool
-    env = "env"  # both sets of variables, for scripts
+    env = "env"  # both APIs' variables, for scripts
 
 
 CONNECT = "connect"  # the first part of a tool key's alias

@@ -58,6 +58,7 @@ def test_claude_code_gets_the_gateway_a_bearer_key_and_the_model_group_for_every
     assert variables["ANTHROPIC_AUTH_TOKEN"] == "sk-1"
     assert all(variables[name] == "chat-glm" for name in CLAUDE_CODE_MODELS)
     assert not any(name.startswith("OPENAI") for name in variables)
+    assert "ANTHROPIC_API_KEY" not in variables  # Claude Code would ask whether to use it
     assert "CLAUDE_CODE_DISABLE_THINKING" not in variables
 
 
@@ -66,22 +67,47 @@ def test_claude_code_doesnt_ask_ollama_for_thinking() -> None:
     assert local.variables()["CLAUDE_CODE_DISABLE_THINKING"] == "1"
 
 
-def test_openai_tools_get_the_v1_url() -> None:
+def test_openai_tools_get_the_v1_url_under_both_names_clients_read() -> None:
     assert connection(Tool.openai).variables() == {
         "OPENAI_BASE_URL": "https://gateway.lab.example:8443/v1",
+        "OPENAI_API_BASE": "https://gateway.lab.example:8443/v1",
         "OPENAI_API_KEY": "sk-1",
     }
 
 
+def test_anthropic_tools_get_the_key_the_sdks_read() -> None:
+    assert connection(Tool.anthropic).variables() == {
+        "ANTHROPIC_BASE_URL": "https://gateway.lab.example:8443",
+        "ANTHROPIC_API_KEY": "sk-1",
+    }
+
+
 @pytest.mark.parametrize("tool", list(Tool))
-def test_with_network_exposure_node_adds_the_ca_and_openssl_gets_the_bundle_that_keeps_public_cas(tool: Tool) -> None:
+def test_with_network_exposure_node_adds_the_ca_and_the_rest_get_the_bundle_that_keeps_public_cas(tool: Tool) -> None:
     variables = connection(tool, TRUST).variables()
     assert variables["NODE_EXTRA_CA_CERTS"] == str(TRUST.ca)
-    assert variables["SSL_CERT_FILE"] == str(TRUST.bundle)
+    assert variables["SSL_CERT_FILE"] == variables["REQUESTS_CA_BUNDLE"] == str(TRUST.bundle)
 
 
-def test_env_gets_both_sets() -> None:
-    assert {"ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY"} <= set(connection(Tool.env).variables())
+def test_env_gets_both_apis_without_claude_codes_own() -> None:
+    variables = connection(Tool.env).variables()
+    assert {"ANTHROPIC_API_KEY", "OPENAI_API_KEY"} <= set(variables)
+    assert "ANTHROPIC_AUTH_TOKEN" not in variables and not set(CLAUDE_CODE_MODELS) & set(variables)
+
+
+@pytest.mark.parametrize(
+    ("first", "then", "left"),
+    [
+        (Tool.claude_code, Tool.anthropic, "ANTHROPIC_AUTH_TOKEN"),
+        (Tool.anthropic, Tool.claude_code, "ANTHROPIC_API_KEY"),
+        (Tool.claude_code, Tool.env, "ANTHROPIC_AUTH_TOKEN"),
+    ],
+)
+def test_a_later_connect_in_the_same_shell_clears_the_other_anthropic_credential(
+    first: Tool, then: Tool, left: str
+) -> None:
+    script = connection(first).exports() + connection(then).exports() + f'printf %s "${{{left}-unset}}"'
+    assert subprocess.run(["sh", "-c", script], capture_output=True, text=True, check=True).stdout == "unset"
 
 
 def test_the_ca_is_saved_from_the_cluster_and_bundled_after_the_public_cas(tmp_path: Path) -> None:
@@ -98,7 +124,7 @@ def test_exports_survive_the_shell() -> None:
     odd = Connection(Tool.openai, "http://localhost:4000", "sk-it's $HOME", "chat-small", True, None)
     script = odd.exports() + 'printf %s "$OPENAI_API_KEY"'
     assert subprocess.run(["sh", "-c", script], capture_output=True, text=True, check=True).stdout == "sk-it's $HOME"
-    assert all(line.startswith("export ") for line in odd.exports().splitlines())
+    assert all(line.startswith(("export ", "unset ")) for line in odd.exports().splitlines())
 
 
 def test_a_tool_key_is_named_after_its_holder_and_tool_and_found_again_from_its_alias() -> None:
