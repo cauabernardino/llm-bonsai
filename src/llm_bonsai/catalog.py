@@ -20,7 +20,7 @@ INGRESS_NAMESPACE = "ingress"
 
 GATEWAY = Service(namespace=GATEWAY_NAMESPACE, name="litellm", port=4000)
 LANGFUSE = Service(namespace=OBSERVABILITY_NAMESPACE, name="langfuse-web", port=3000)
-# Optional (`llm-bonsai setup prometheus`): not part of `setup all`.
+# Optional: `[prometheus] enabled = true` in the lab config.
 PROMETHEUS = Service(namespace=OBSERVABILITY_NAMESPACE, name="prometheus", port=9090)
 # The project Langfuse's headless init creates.
 LANGFUSE_PROJECT_ID = "llm-bonsai"
@@ -29,26 +29,26 @@ GATEWAY_POD_LABELS = "app.kubernetes.io/name=litellm,app.kubernetes.io/component
 # What `status` reports on, in the order it lists them. The selectors are the charts' and manifests' own labels.
 COMPONENTS = (
     # The cluster's own: without DNS no Service resolves, and without the provisioner no volume binds.
-    Component(name="CoreDNS", namespace="kube-system", selector="k8s-app=kube-dns", setup="cluster"),
+    Component(name="CoreDNS", namespace="kube-system", selector="k8s-app=kube-dns", step="cluster"),
     Component(
         name="storage-provisioner",
         namespace="kube-system",
         selector="integration-test=storage-provisioner",
-        setup="cluster",
+        step="cluster",
     ),
     Component(
         name="metrics-server",
         namespace="kube-system",
         selector="k8s-app=metrics-server",
-        setup="cluster",
+        step="cluster",
         required=False,
     ),
-    Component(name="LiteLLM", namespace=GATEWAY_NAMESPACE, selector=GATEWAY_POD_LABELS, setup="litellm"),
-    Component(name="Postgres", namespace=GATEWAY_NAMESPACE, selector="app=postgres", setup="postgres"),
-    Component(name="Valkey", namespace=GATEWAY_NAMESPACE, selector="app=valkey", setup="valkey"),
-    Component(name="Ollama", namespace=MODELS_NAMESPACE, selector="app.kubernetes.io/name=ollama", setup="ollama"),
+    Component(name="LiteLLM", namespace=GATEWAY_NAMESPACE, selector=GATEWAY_POD_LABELS, step="litellm"),
+    Component(name="Postgres", namespace=GATEWAY_NAMESPACE, selector="app=postgres", step="postgres"),
+    Component(name="Valkey", namespace=GATEWAY_NAMESPACE, selector="app=valkey", step="valkey"),
+    Component(name="Ollama", namespace=MODELS_NAMESPACE, selector="app.kubernetes.io/name=ollama", step="ollama"),
     *(
-        Component(name=name, namespace=OBSERVABILITY_NAMESPACE, selector=selector, setup="langfuse")
+        Component(name=name, namespace=OBSERVABILITY_NAMESPACE, selector=selector, step="langfuse")
         for name, selector in (
             ("Langfuse web", "app.kubernetes.io/instance=langfuse,app.kubernetes.io/component=web"),
             ("Langfuse worker", "app.kubernetes.io/instance=langfuse,app.kubernetes.io/component=worker"),
@@ -63,27 +63,27 @@ COMPONENTS = (
         name="Prometheus",
         namespace=OBSERVABILITY_NAMESPACE,
         selector="app=prometheus",
-        setup="prometheus",
+        step="prometheus",
         required=False,
     ),
     Component(
         name="Traefik",
         namespace=INGRESS_NAMESPACE,
         selector="app.kubernetes.io/name=traefik",
-        setup="ingress",
+        step="ingress",
         required=False,
     ),
     Component(
         name="cert-manager",
         namespace="cert-manager",
         selector="app.kubernetes.io/instance=cert-manager",
-        setup="cert-manager",
+        step="cert-manager",
     ),
     Component(
         name="ClickHouse operator",
         namespace="clickhouse-operator",
         selector="app.kubernetes.io/instance=clickhouse-operator",
-        setup="clickhouse-operator",
+        step="clickhouse-operator",
     ),
 )
 
@@ -102,9 +102,9 @@ MASTER_KEY_ENV = "LITELLM_MASTER_KEY"
 # The LiteLLM UI's admin login (UI_USERNAME/UI_PASSWORD), so the master key is never typed into a browser.
 GATEWAY_UI_USER = "admin"
 GATEWAY_UI_PASSWORD_ENV = "LITELLM_UI_PASSWORD"  # noqa: S105 (a credential's name, not a password)
-# The key Prometheus scrapes the gateway with (`setup prometheus`).
+# The key Prometheus scrapes the gateway with (the prometheus step).
 SCRAPE_KEY_ENV = "LITELLM_KEY_PROMETHEUS"
-# The basic-auth password the ingress puts in front of Prometheus, which has no login (`setup ingress`).
+# The basic-auth password the ingress puts in front of Prometheus, which has no login (the ingress step).
 PROMETHEUS_PASSWORD_ENV = "PROMETHEUS_PASSWORD"  # noqa: S105 (a credential's name, not a password)
 PROMETHEUS_USER = "admin"
 
@@ -117,7 +117,7 @@ def key_var(team: str, member: str | None = None) -> str:
 
 
 def key_alias(holder: str) -> str:
-    """The alias `setup teams` gives a key: search → search-key, search/alice → search/alice-key."""
+    """The alias the teams step gives a key: search → search-key, search/alice → search/alice-key."""
     return f"{holder}-key"
 
 

@@ -2,7 +2,7 @@
 #
 # It finds gateway pods through the Kubernetes API instead of scraping the Service, which would hit
 # a different pod on every scrape whenever there are 2 replicas (`probe replicas`).
-# The scrape key comes from the prometheus-litellm Secret, made by `llm-bonsai setup prometheus`.
+# The scrape key comes from the prometheus-litellm Secret, made by `llm-bonsai apply` when the lab config enables Prometheus.
 apiVersion: v1
 kind: ServiceAccount
 metadata:

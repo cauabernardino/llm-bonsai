@@ -42,9 +42,9 @@ migrationJob:
 # In monolith mode every gateway.* value configures the monolith pod.
 gateway:
   numWorkers: 1
-  # Made by `llm-bonsai setup secrets`: LANGFUSE_PUBLIC_KEY / LANGFUSE_SECRET_KEY for the langfuse_otel
+  # Made by `llm-bonsai apply` (its secrets step): LANGFUSE_PUBLIC_KEY / LANGFUSE_SECRET_KEY for the langfuse_otel
   # callback, and UI_USERNAME / UI_PASSWORD, the UI's admin login. Without them, the UI's login is `admin` and
-  # the master key. And by `setup litellm`: the keys of the providers the lab config's model groups use.
+  # the master key. And by its litellm step: the keys of the providers the lab config's model groups use.
   envSecrets:
     - litellm-langfuse
     - litellm-ui
@@ -77,7 +77,7 @@ gateway:
   config:
     proxy_config:
       # model_list and router_settings.fallbacks are generated from the lab config's [[models]] by
-      # `llm-bonsai setup litellm` (setup/infra.py litellm_values): each model group, plus chat-broken,
+      # `llm-bonsai apply` (core/install/infra.py litellm_values): each model group, plus chat-broken,
       # which points at nothing and falls back to the default chat group.
       #
       # A cloud model would only ever be added like this, reading its key from env:

@@ -31,12 +31,12 @@ class Lab:
 
     @cached_property
     def host_config(self) -> host_file.HostConfig:
-        """This machine's host.toml: only meaningful on the lab host (`setup cluster`, `setup preflight`)."""
+        """This machine's host.toml: only meaningful on the lab host (`host up`, `host check`)."""
         return host_file.load(self.location.home)
 
     @cached_property
     def host_facts(self) -> host_file.HostSettings | None:
-        """What the lab host's cluster runs and publishes, as `setup cluster` recorded it; None before that.
+        """What the lab host's cluster runs and publishes, as `host up` recorded it; None before that.
         A cluster read, cached for the command."""
         return host_file.read_facts(self.kube.configmap_data)
 

@@ -45,7 +45,7 @@ class Component(Record):
     name: str
     namespace: str
     selector: str  # equality only, such as app=web,tier=front
-    setup: str  # the `setup` step that installs it
+    step: str  # the `apply` step that installs it, or "cluster": `host up`
     required: bool = True
 
 

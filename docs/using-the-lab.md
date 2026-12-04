@@ -87,7 +87,7 @@ $ llm-bonsai usage
 Not shown: 226 requests ($1.35) from the probe teams and the master key (--include-probe); 15 requests ($0.0566) from deleted teams and keys (--include-deleted).
 ```
 
-- **Each team lists its keys:** the team key and each member. A key `setup teams` didn't make shows as an unknown key, and keys the gateway didn't itemise as `other keys`.
+- **Each team lists its keys:** the team key and each member. A key the teams step didn't make shows as an unknown key, and keys the gateway didn't itemise as `other keys`.
 - **`--include-probe`** adds the probes' traffic: the probe teams' keys, their throwaway keys, and the master key, which only `probe smoke` sends requests with. `chat --as support-bot` talks as a probe team, so its turns count here too; without `--as`, `chat` uses your own key and shows up by default.
 - **`--include-deleted`** adds deleted teams and keys, whose history the gateway keeps. A deleted team is named after its keys and marked `deleted team`.
 - **Other views:** `--by model` sums by model group. `--by end-user` sums by the request's `user`: the probes send a run id there, `chat` the team or member it talks as. Requests that name no `user` aren't in it; it says how many. End users are listed under the teams of the keys they used, as those teams are now, and `--team` picks them the same way.
@@ -140,7 +140,7 @@ The gateway serves Prometheus metrics on `/metrics`, and only an admin key may r
 curl -sL -H "Authorization: Bearer $LITELLM_MASTER_KEY" localhost:4000/metrics | grep '^litellm_'
 ```
 
-For the same metrics over time, install the optional Prometheus pod with `llm-bonsai setup prometheus`, run `llm-bonsai ui`, and paste these into Prometheus → Query:
+For the same metrics over time, turn on the optional Prometheus pod with `[prometheus] enabled = true` in the lab config and `llm-bonsai apply`, run `llm-bonsai ui`, and paste these into Prometheus → Query:
 
 | Question | PromQL |
 |---|---|

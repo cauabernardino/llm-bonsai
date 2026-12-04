@@ -4,6 +4,8 @@ status: accepted (2026-11-30); shipped in order: the split of host.toml from bon
 
 # Lab host and workstation: each fact has one owner
 
+> Since 0.4, `apply` runs what the `setup <step>` commands did, `host check`/`host up` replace `setup preflight`/`setup cluster`, and `host down` replaces `teardown --cluster`. This record keeps the commands of its day.
+
 Running the lab on a spare machine and driving it from a laptop (ADR 0002) showed two roles:
 
 - the **lab host** runs the cluster;

@@ -214,7 +214,7 @@ def run(lab: Lab, levels: list[int], duration: float, model: str | None, max_tok
     model = model or lab.config.default_chat
     generator = support_bot_load(lab, model, max_tokens)
     report.header(
-        f"{SUPPORT_BOT} (long-lived key from `llm-bonsai setup teams`)",
+        f"{SUPPORT_BOT} (long-lived key from `llm-bonsai apply`)",
         f"{PROMPT!r} (every request, streamed, max_tokens={max_tokens})",
     )
     results_table = report.table(

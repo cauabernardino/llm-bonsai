@@ -4,6 +4,8 @@ status: accepted (2026-12-02); reverses the rule that the lab never takes a paid
 
 # Your own provider's models, next to Ollama's
 
+> Since 0.4, `apply` runs what the `setup <step>` commands did, `host check`/`host up` replace `setup preflight`/`setup cluster`, and `host down` replaces `teardown --cluster`. This record keeps the commands of its day.
+
 Until now the lab took no paid API keys: every model group was served by Ollama, and the budgets ran on made-up prices. That kept it free and offline, but costs were a fiction. A budget ran out because the lab config said a token cost $0.0002, not because anyone paid. Langfuse's costs and `usage`'s spend showed the same invented numbers.
 
 **Decision.** A model group may name a provider, a model and the credential holding your key (`provider`, `model`, `key`). The gateway sends its requests there, and LiteLLM prices them from its own list of every provider's prices. Spend, budgets and Langfuse's costs then show money a provider really charged.

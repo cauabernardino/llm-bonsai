@@ -129,6 +129,10 @@ class Ollama(Table):
     ] = "2560Mi"
 
 
+class Prometheus(Table):
+    enabled: bool = False
+
+
 DEFAULT_MODELS = (
     ModelGroup(name="chat-small", ollama="qwen2.5:1.5b", kind="chat", price=Price(input=0.0001, output=0.0002)),
     ModelGroup(name="embed", ollama="nomic-embed-text", kind="embed"),
@@ -197,6 +201,7 @@ class Settings(Table):
     models: Annotated[tuple[ModelGroup, ...], Field(strict=False)] = DEFAULT_MODELS
     ollama: Ollama = Ollama()
     teams: Annotated[tuple[Team, ...], Field(strict=False)] = ()
+    prometheus: Prometheus = Prometheus()
 
     @model_validator(mode="after")
     def usable_models(self) -> Self:
@@ -281,21 +286,22 @@ def settings_of(model: Settings) -> dict[str, Any]:
     return {name: getattr(model, name) for name in Settings.model_fields}
 
 
-# Which setup step applies a key once it changes, for `config show`; the longest matching prefix wins.
+# What applies a key once it changes, for `config show`; the longest matching prefix wins. `apply` runs the steps
+# whose inputs a change touches.
 APPLIED_BY = {
-    "ports.langfuse": "setup langfuse, then ui",
+    "ports.langfuse": "apply, then ui",
     "ports": "ui",
-    # The probe teams' models follow the default model groups, so their keys change too.
-    "models": "setup ollama, setup litellm, then setup teams",
-    "ollama": "setup ollama",
-    "teams": "setup teams",
+    "models": "apply",
+    "ollama": "apply",
+    "teams": "apply (--prune deletes the ones you removed)",
+    "prometheus": "apply",
 }
 
 
 def applied_by(key: str) -> str:
     prefix = max((p for p in APPLIED_BY if key == p or key.startswith((f"{p}.", f"{p}["))), key=len, default=None)
     if prefix is None:
-        raise LookupError(f"no setup step for {key}; add it to APPLIED_BY")
+        raise LookupError(f"nothing applies {key}; add it to APPLIED_BY")
     return APPLIED_BY[prefix]
 
 
@@ -428,12 +434,12 @@ def describe_member(member: Member) -> str:
 
 STARTER = f"""\
 # The lab config for llm-bonsai. Every key is optional: a missing one keeps the default shown here.
-# `llm-bonsai config show` prints the effective config and which setup step applies each change.
+# `llm-bonsai config show` prints the effective config. `llm-bonsai apply` applies a change.
 version = {VERSION}
 
 [ports]
 # The local ports `llm-bonsai ui` serves each page on, at localhost. Langfuse only accepts logins on the
-# exact URL it was installed with, so after changing its port run `llm-bonsai setup langfuse`. When the
+# exact URL it was installed with, so after changing its port run `llm-bonsai apply`. When the
 # lab host publishes the platform to your network ([publish] in its host.toml), it serves the pages over
 # HTTPS instead, and these aren't used.
 langfuse = 3000
@@ -443,7 +449,7 @@ prometheus = 9090
 # The model groups the gateway offers. The list replaces the defaults below as a whole, and needs at least
 # one "chat" and one "embed" group served by Ollama: the first of each is the default that probes, `chat`
 # and the eval judge use. The probes also get chat-broken, which falls back to the default chat group.
-# After a change: `setup ollama`, `setup litellm`, then `setup teams`; keep the lab team's models below in step.
+# Keep the lab team's models below in step with them.
 [[models]]
 name = "chat-small"
 ollama = "qwen2.5:1.5b"           # any tag from https://ollama.com/library
@@ -476,8 +482,8 @@ memory_limit = "2560Mi"
 # Teams of your own, next to the probe teams (payments-ai and support-bot), which always exist. Each
 # team gets a team key, saved to the platform's credentials as LITELLM_KEY_<ALIAS>, and each member a key of their own,
 # LITELLM_KEY_<ALIAS>_<NAME>. The team's limits are shared by all its keys; a member's, all optional,
-# narrow theirs further. Without [[teams]], there are none besides the probe teams. After a change:
-# `setup teams` (with --prune to delete teams and members you removed).
+# narrow theirs further. Without [[teams]], there are none besides the probe teams. `apply --prune` deletes
+# teams and members you removed.
 #
 # The platform's own team, with you in it: `chat --as lab/{{user}}` talks through your key. Add each model group
 # you declare to its models, and give it a max_budget, in real dollars, once one of them is a provider's.
@@ -490,4 +496,9 @@ models = ["chat-small"]           # declared model groups
 [[teams.members]]
 name = "{{user}}"
 # models = ["chat-small"]         # a subset of the team's; all of them when left out
+
+[prometheus]
+# One Prometheus pod scraping the gateway's metrics. `apply` installs it, and removes it again once this
+# is false; its metrics are kept in the pod only. One from before llm-bonsai 0.4 is adopted by true.
+enabled = false
 """

@@ -1,9 +1,9 @@
 """The `llm-bonsai` command: the root app, which registers every command and turns failures into messages.
 
-`setup` builds the platform, `apply` brings it up to date with its lab config, `status` shows its pods, `usage`
-its traffic, `probe` pokes it, `eval` scores your own suites, `connect` points your own tools at it, `ui` serves
-its web pages, `config` shows how it's configured, `credentials` its passwords and keys, `join` drives it from
-another machine, `teardown` removes it.
+`host` makes the cluster on the lab host, `apply` installs the platform and keeps it up to date with its lab config,
+`status` shows its pods, `usage` its traffic, `probe` pokes it, `eval` scores your own suites, `connect` points your
+own tools at it, `ui` serves its web pages, `config` shows how it's configured, `credentials` its passwords and keys,
+`join` drives it from another machine, `teardown` removes it.
 """
 
 import signal
@@ -25,6 +25,7 @@ from llm_bonsai.commands import (
     connect,
     credentials,
     evals,
+    host,
     probe,
     setup,
     status,
@@ -37,8 +38,8 @@ from llm_bonsai.config.location import LabLocation
 from llm_bonsai.errors import LabError
 
 EPILOG = """\
-New platform: `llm-bonsai setup preflight`, `setup cluster`, `setup all`, then `probe smoke`. To drive a platform on
-another machine: `llm-bonsai join you@<lab host>`.
+New platform: `llm-bonsai host check`, `host up`, `apply`, then `probe smoke`. To drive a platform on another machine:
+`llm-bonsai join you@<lab host>`.
 
 `LLM_BONSAI_HOME` moves the lab home (`bonsai.toml`, `evals/`, `kubeconfig`); `LLM_BONSAI_CONTEXT` picks another kube
 context. Docs: https://github.com/cauabernardino/llm-bonsai
@@ -53,8 +54,9 @@ app = typer.Typer(
     pretty_exceptions_show_locals=False,
 )
 BUILD, LOOK, TRY = "Build the platform", "Look at it", "Try things"
-app.add_typer(setup.app, name="setup", rich_help_panel=BUILD)
+app.add_typer(host.app, name="host", rich_help_panel=BUILD)
 app.command("apply", rich_help_panel=BUILD)(apply.command)
+app.add_typer(setup.app, name="setup", hidden=True)  # 0.3's commands, gone in 0.5
 app.add_typer(config.app, name="config", rich_help_panel=BUILD)
 app.add_typer(credentials.app, name="credentials", rich_help_panel=BUILD)
 app.command("join", rich_help_panel=BUILD)(workstations.join)

@@ -34,7 +34,7 @@ TRAEFIK = Chart(
     wait_timeout="5m",
 )
 INGRESS_CLASS = TRAEFIK.release  # the chart names its IngressClass after the release
-# The websecure entrypoint's NodePort, which `setup cluster` publishes on the lab host's https port.
+# The websecure entrypoint's NodePort, which `host up` publishes on the lab host's https port.
 NODE_PORT = 30443
 
 # Each Certificate shares its name with the Secret cert-manager writes it to.
@@ -43,7 +43,7 @@ TLS_CERTIFICATE = "llm-bonsai-tls"  # also in infra/traefik/values.yaml, as the 
 CA_ISSUER = "llm-bonsai-ca"
 CA_FILE = "ca.crt"  # in the lab home: what browsers and clients on other machines trust
 BASIC_AUTH = "prometheus-basic-auth"
-# On what `setup ingress` creates in the platform's namespaces, so `teardown` and local exposure can find it.
+# On what the ingress step creates in the platform's namespaces, so `teardown` and local exposure can find it.
 LABELS = {PART_OF_LABEL: PART_OF, COMPONENT_LABEL: "ingress"}
 SELECTOR = ",".join(f"{key}={value}" for key, value in LABELS.items())
 MIDDLEWARE_CRD = "middlewares.traefik.io"
@@ -176,7 +176,7 @@ def middleware(name: str, namespace: str, spec: dict[str, Any]) -> dict[str, Any
 def ingress_objects(access: Access, prometheus_password: str) -> list[dict[str, Any]]:
     """An Ingress per page, the gateway's API map hidden, and basic auth in front of Prometheus.
 
-    Prometheus' Ingress exists even before `setup prometheus`: until then Traefik answers 404,
+    Prometheus' Ingress exists even while Prometheus is off: until then Traefik answers 404,
     as for any host it has no route to."""
     namespace = PROMETHEUS.namespace
     return [

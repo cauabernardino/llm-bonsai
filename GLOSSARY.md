@@ -17,7 +17,7 @@ The machine you work from: it holds the lab config and drives the platform over 
 _Avoid_: controller (that's Kubernetes'), client, remote
 
 **Host config**:
-The lab host's `host.toml`: how big its cluster is, and what it publishes to the network on which domain. Only `setup cluster` on the lab host applies it, and records what it ran in the cluster for workstations.
+The lab host's `host.toml`: how big its cluster is, and what it publishes to the network on which domain. Only `host up` on the lab host applies it, and records what it ran in the cluster for workstations.
 _Avoid_: machine config, cluster config
 
 **Lab home**:
@@ -29,7 +29,7 @@ The `bonsai.toml` last applied to the platform, from whichever workstation, kept
 _Avoid_: remote config, synced config
 
 **Apply**:
-Rerunning only the setup steps whose part of the lab config changed since they last ran (`llm-bonsai apply`). Each step records what it applied in the cluster.
+Installing the platform, or bringing it up to date, by running each step that's new or whose inputs changed since it last ran (`llm-bonsai apply`). Each step records what it applied in the cluster, so a new cluster gets every step and an unchanged platform none.
 _Avoid_: sync, deploy, reconcile (in output)
 
 **Credentials**:

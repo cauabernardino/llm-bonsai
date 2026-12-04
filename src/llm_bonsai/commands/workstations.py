@@ -82,7 +82,7 @@ def join(
         report.note(f"The platform's CA is in {lab.location.home / CA_FILE}: trust it where you open the pages.")
         report.note("Next: `llm-bonsai status`.")
     else:
-        report.note("Next: `llm-bonsai setup all`, which sets the platform up from here and saves its CA.")
+        report.note("Next: `llm-bonsai apply`, which sets the platform up from here and saves its CA.")
 
 
 def runs_the_lab(lab: Lab) -> bool:

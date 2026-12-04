@@ -151,7 +151,7 @@ def ensure_holder_key(
     user_id: str | None,
     key_limits: dict[str, Any],
 ) -> str:
-    """A team's or member's key; what happened to it, as `setup teams` reports it."""
+    """A team's or member's key; what happened to it, as the teams step reports it."""
     alias = key_alias(holder)
     _, new = ensure_key(
         admin,
@@ -168,7 +168,7 @@ def clean_up(
     admin: GatewayAdmin, credentials: Credentials, teams: Sequence[Team], prune: bool, confirm: Callable[[str], None]
 ) -> bool:
     """Report the teams and members the gateway has beyond `teams`, or with `prune`, delete them, their
-    keys, and the users and credentials `setup teams` made for them. Whether none are left."""
+    keys, and the users and credentials the teams step made for them. Whether none are left."""
     wanted = {team.alias: {member.user_id for member in team.members} for team in teams}
     extra_teams: list[GatewayTeam] = []
     extra_members: list[tuple[GatewayTeam, str]] = []
@@ -186,7 +186,7 @@ def clean_up(
     if not prune:
         report.line(
             ("not in the lab config: ", "bold yellow"),
-            f"{described}. `llm-bonsai setup teams --prune` deletes them and their keys.",
+            f"{described}. `llm-bonsai apply --prune` deletes them and their keys.",
         )
         return False
     confirm(described)
@@ -210,7 +210,7 @@ def clean_up(
 def forget_member(
     admin: GatewayAdmin, credentials: Credentials, team: GatewayTeam, user_id: str, kept: set[str]
 ) -> None:
-    """Delete the user and credential of a member `setup teams` added: one named <alias>/<name>, which
+    """Delete the user and credential of a member the teams step added: one named <alias>/<name>, which
     exists for that team only. One added some other way, such as in the LiteLLM UI, keeps its user."""
     alias, _, name = user_id.partition("/")
     if alias != team.team_alias or not TEAM_NAME.fullmatch(alias) or not TEAM_NAME.fullmatch(name):

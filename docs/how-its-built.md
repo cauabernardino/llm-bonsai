@@ -2,6 +2,8 @@
 
 The platform was built in phases. Each one adds a piece of a real GenAI platform. This page explains what each phase installs, shows abridged output from real runs, and lists what's worth knowing. Your timings will differ.
 
+The commands are the ones each phase used. Since 0.4, `apply` runs what the `setup <step>` commands did (`apply --only <step>` for one of them), `host check` and `host up` replace `setup preflight` and `setup cluster`, `host down` replaces `teardown --cluster`, and `[prometheus] enabled = true` in the lab config replaces `setup prometheus`.
+
 | Phase | What it adds | Status |
 |---|---|---|
 | [0](#phase-0-preflight-and-a-local-cluster) | Preflight and a local cluster | ✅ |

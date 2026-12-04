@@ -1,13 +1,14 @@
 """The cluster and everything installed into it, one method per step.
 
-Every step is idempotent (`helm upgrade --install`, `kubectl apply`), so any of them,
-or `install_all`, can be re-run to converge the cluster on what is in infra/ and the lab config.
+Every step is idempotent (`helm upgrade --install`, `kubectl apply`), so any of them can be re-run to converge the
+cluster on what is in infra/ and the lab config. Each records what it applied (`applied`), which is how `apply`
+knows to rerun it.
 """
 
 import base64
 import hashlib
 import json
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -89,6 +90,7 @@ KUBERNETES_VERSION = "v1.37.0"
 # Where the API server listens inside minikube's node container.
 APISERVER_PORT = 8443
 GIB = 2**30
+SCRAPE_SECRET = "prometheus-litellm"  # noqa: S105 (a Secret's name, not a password)
 
 # Where minikube's storage-provisioner keeps each volume: <root><namespace>/<claim name>.
 HOSTPATH_ROOT = "/tmp/hostpath-provisioner/"  # noqa: S108 (a path on the node, not a local temp file)
@@ -249,15 +251,49 @@ def litellm_values(config: LabConfig) -> dict[str, Any]:
     return {"gateway": {"config": {"proxy_config": proxy_config}}}
 
 
+def content_hash(relative: str) -> str:
+    """A file under infra/ by what it says, not how it's written up: blank lines and whole-line comments don't count,
+    so a reworded comment doesn't make `apply` rerun a step. A `#` line inside a block scalar would be missed too: the
+    only one today, Prometheus's config, reads it as a comment as well."""
+    lines = infra_file(relative).read_text().splitlines()
+    content = "\n".join(line for line in lines if line.strip() and not line.lstrip().startswith("#"))
+    return hashlib.sha256(content.encode()).hexdigest()[:16]
+
+
 def release_inputs(chart: Chart, overlay: dict[str, Any]) -> dict[str, Any]:
     """What a Helm step applies, as `apply` compares it: the pinned chart, the values file it ships with (by
     hash), and the overlay generated from the lab config. A new llm-bonsai that moves any of them counts too."""
-    shipped = hashlib.sha256(infra_file(chart.values).read_bytes()).hexdigest()[:16] if chart.values else None
+    shipped = content_hash(chart.values) if chart.values else None
     return {"chart": f"{chart.chart}@{chart.version}", "values": shipped, "overlay": overlay}
 
 
+def litellm_inputs(config: LabConfig, credentials: Credentials) -> dict[str, Any]:
+    """What the litellm step applies: the release, and the providers' keys by checksum (a missing one as empty), since
+    the gateway reads them only when it starts. Never their values."""
+    names = sorted({group.key for group in config.models if group.key})
+    keys = generated.checksum({name: credentials.find(name) or "" for name in names})
+    return {**release_inputs(LITELLM, litellm_values(config)), "provider_keys": keys}
+
+
+def manifest_inputs(*files: str) -> dict[str, Any]:
+    """What a step that applies plain manifests applies, as `apply` compares it: each file, by hash. A new
+    llm-bonsai with another image digest counts as a change."""
+    return {name: content_hash(name) for name in files}
+
+
+NAMESPACES = ("namespaces.yaml", "network-policies.yaml")
+POSTGRES, VALKEY, PROMETHEUS = "postgres/postgres.yaml", "valkey/valkey.yaml", "prometheus/prometheus.yaml"
+
+
+def secrets_inputs(credentials: Credentials) -> dict[str, Any]:
+    """What the secrets step applies: the generated credentials, by checksum, so one that's missing (or imported)
+    counts as a change; never their values."""
+    values = {name: credentials.find(name) or "" for name in generated.GENERATORS}
+    return {"credentials": generated.checksum(values)}
+
+
 def ingress_inputs(access: Access) -> dict[str, Any]:
-    """What `setup ingress` applies: whether the lab host publishes, on which name and port, and Traefik."""
+    """What the ingress step applies: whether the lab host publishes, on which name and port, and Traefik."""
     if access.publish is None:
         return {"publish": None}
     return {
@@ -296,8 +332,9 @@ class Installer:
 
     def install_namespaces(self) -> None:
         """The platform's namespaces, and who may connect to the pods in each."""
-        self._applied(self._kube.apply_file("namespaces.yaml"))
-        self._applied(self._kube.apply_file("network-policies.yaml"))
+        for name in NAMESPACES:
+            self._applied(self._kube.apply_file(name))
+        applied.record(self._kube, "namespaces", manifest_inputs(*NAMESPACES))
 
     def install_secrets(self, force: bool = False) -> None:
         missing = [
@@ -308,6 +345,7 @@ class Installer:
         added = self._credentials.fill_missing(generated.GENERATORS)
         report.line((f"{WHERE}: ", "bold"), f"added {', '.join(added)}" if added else "nothing to add (all present)")
         self._applied(self._kube.apply_objects(generated.kubernetes_secrets(self._credentials)))
+        applied.record(self._kube, "secrets", secrets_inputs(self._credentials))
 
     def _refuse_to_replace(self, missing: list[str]) -> None:
         """New passwords for a platform that already has its databases wouldn't match the ones they started with."""
@@ -321,7 +359,7 @@ class Installer:
                 f"the platform's credentials ({WHERE}) lack {len(missing)} generated values, but the cluster "
                 f"already has {', '.join(found)}: new passwords wouldn't match the ones its databases started with. "
                 "`llm-bonsai credentials import FILE` restores them from a backup; or wipe the platform with "
-                "`llm-bonsai teardown` first. `llm-bonsai setup secrets --force` writes new ones anyway."
+                "`llm-bonsai teardown` first. `llm-bonsai credentials generate --force` writes new ones anyway."
             )
 
     def install_ollama(self, config: LabConfig) -> None:
@@ -331,20 +369,24 @@ class Installer:
         applied.record(self._kube, "ollama", release_inputs(OLLAMA, values))
 
     def install_postgres(self) -> None:
-        self._applied(self._kube.apply_file("postgres/postgres.yaml"))
+        self._applied(self._kube.apply_file(POSTGRES))
         self._kube.rollout_status("statefulset/postgres", GATEWAY_NAMESPACE, timeout_s=180)
+        applied.record(self._kube, "postgres", manifest_inputs(POSTGRES))
 
     def install_valkey(self) -> None:
-        self._applied(self._kube.apply_file("valkey/valkey.yaml"))
+        self._applied(self._kube.apply_file(VALKEY))
         self._kube.rollout_status("deployment/valkey", GATEWAY_NAMESPACE, timeout_s=120)
+        applied.record(self._kube, "valkey", manifest_inputs(VALKEY))
 
     def install_cert_manager(self) -> None:
         self._kube.helm_upgrade(CERT_MANAGER)
         self._kube.wait_for_crds("certificates.cert-manager.io", "issuers.cert-manager.io")
+        applied.record(self._kube, "cert-manager", release_inputs(CERT_MANAGER, {}))
 
     def install_clickhouse_operator(self) -> None:
         self._kube.helm_upgrade(CLICKHOUSE_OPERATOR)
         self._kube.wait_for_crds("clickhouseclusters.clickhouse.com", "keeperclusters.clickhouse.com")
+        applied.record(self._kube, "clickhouse-operator", release_inputs(CLICKHOUSE_OPERATOR, {}))
 
     def install_langfuse(self, access: Access) -> None:
         values = langfuse_values(access)
@@ -362,13 +404,13 @@ class Installer:
             ports = " and ".join(str(port) for port in sorted(https | kubernetes))
             report.warning(
                 f"host.toml has no [publish], but the cluster still publishes {ports} on every interface. "
-                "Nothing is served there once `setup all` removes the Ingresses, but the Kubernetes API still "
-                "answers: `llm-bonsai teardown --cluster`, `setup cluster` and `setup all` close them.",
+                "Nothing is served there once `apply` removes the Ingresses, but the Kubernetes API still "
+                "answers: `llm-bonsai host down`, `host up` and `apply` close them.",
             )
         for difference in differences(host, found):
             report.warning(
-                f"host.toml {difference}. It applies to a new cluster only: `llm-bonsai teardown "
-                "--cluster`, `setup cluster` and `setup all`, which deletes the lab's data.",
+                f"host.toml {difference}. It applies to a new cluster only: `llm-bonsai host down`, "
+                "`host up` and `apply`, which deletes the lab's data.",
             )
         self._applied(self._kube.apply_objects([facts_configmap(found)]))
         return found
@@ -437,12 +479,22 @@ class Installer:
         return self._kube.kubectl("delete", ",".join(kinds), "-l", ingress.SELECTOR, "--all-namespaces")
 
     def install_prometheus(self, scrape_key: str) -> None:
-        """Optional, so not part of `install_all`. The gateway must be up to issue `scrape_key`."""
-        self._applied(
-            self._kube.apply_objects([secret("prometheus-litellm", OBSERVABILITY_NAMESPACE, {"key": scrape_key})])
-        )
-        self._applied(self._kube.apply_file("prometheus/prometheus.yaml"))
+        """Optional: `[prometheus] enabled` in the lab config. The gateway must be up to issue `scrape_key`."""
+        self._applied(self._kube.apply_objects([secret(SCRAPE_SECRET, OBSERVABILITY_NAMESPACE, {"key": scrape_key})]))
+        self._applied(self._kube.apply_file(PROMETHEUS))
         self._kube.rollout_status("deployment/prometheus", OBSERVABILITY_NAMESPACE, timeout_s=180)
+        applied.record(self._kube, "prometheus", manifest_inputs(PROMETHEUS))
+
+    def remove_prometheus(self) -> None:
+        """Once the lab config turns it off. Its metrics live in the pod (an emptyDir): nothing else to keep. The scrape
+        key stays on the gateway, where it only reaches /metrics, for when it's turned on again."""
+        self._applied(self._kube.kubectl("delete", "--ignore-not-found", "-f", str(infra_file(PROMETHEUS))))
+        self._applied(
+            self._kube.kubectl(
+                "delete", "secret", SCRAPE_SECRET, "--ignore-not-found", namespace=OBSERVABILITY_NAMESPACE
+            )
+        )
+        applied.forget(self._kube, "prometheus")
 
     def install_litellm(self, config: LabConfig, set_values: Iterable[str] = (), quiet: bool = False) -> None:
         """Postgres must be up first: migrations run as a pre-install hook.
@@ -456,13 +508,13 @@ class Installer:
         ):
             raise LabError(
                 f"{GATEWAY_NAMESPACE}/{generated.UI_SECRET}, the LiteLLM UI's login, is missing; "
-                "run `llm-bonsai setup secrets` first"
+                "run `llm-bonsai apply` first"
             )
         keys = generated.provider_keys(self._credentials, config)
         self._applied(self._kube.apply_objects([keys]))
         values = litellm_values(config)
         # The keys' checksum on the pod: the gateway reads its environment only when it starts, so a changed key
-        # must roll it. Not part of what's recorded: `apply` follows the lab config, not the keys' values.
+        # must roll it.
         checksum = {"podAnnotations": {PROVIDER_KEYS_CHECKSUM: generated.checksum(keys["data"])}}
         overlay = {"gateway": {**values["gateway"], **checksum}}
         if set_values:  # overridden: what runs isn't the lab config's, so `apply` puts it back
@@ -470,31 +522,7 @@ class Installer:
         self._kube.helm_upgrade(LITELLM, set_values, overlay=overlay, show_output=not quiet)
         self._wait_ready(GATEWAY_NAMESPACE, quiet=quiet)
         if not set_values:
-            applied.record(self._kube, "litellm", release_inputs(LITELLM, values))
-
-    def install_all(
-        self, config: LabConfig, access: Access, then: Sequence[tuple[str, Callable[[], None]]] = ()
-    ) -> None:
-        """Every install step in order, then the `then` steps, which need the platform running (teams)."""
-        # Langfuse goes before LiteLLM so the gateway's first requests are traced.
-        steps: list[tuple[str, Callable[[], None]]] = [
-            ("namespaces", self.install_namespaces),
-            ("secrets", self.install_secrets),
-            ("ollama", partial(self.install_ollama, config)),
-            ("postgres", self.install_postgres),
-            ("valkey", self.install_valkey),
-            ("cert-manager", self.install_cert_manager),
-            ("clickhouse-operator", self.install_clickhouse_operator),
-            ("langfuse", partial(self.install_langfuse, access)),
-            ("litellm", partial(self.install_litellm, config)),
-            ("ingress", partial(self.install_ingress, access)),
-            *then,
-        ]
-        for number, (name, step) in enumerate(steps, start=1):
-            report.step(number, len(steps), name)
-            step()
-        report.console.print()
-        report.line(("✓ platform installed. ", "bold green"), "Next: `llm-bonsai probe smoke`.")
+            applied.record(self._kube, "litellm", litellm_inputs(config, self._credentials))
 
     def uninstall(self) -> None:
         """Remove the platform's releases and data, keeping the cluster and its cluster-wide
@@ -509,11 +537,11 @@ class Installer:
             raise LabError(
                 f"namespace {', '.join(foreign)} wasn't created by llm-bonsai (no {PART_OF_LABEL}={PART_OF} label), "
                 "so teardown won't delete its data. If it is this platform's, label it with "
-                "`llm-bonsai setup namespaces`."
+                "`llm-bonsai apply --only namespaces --force`."
             )
         helm, kubectl = self._kube.helm, self._kube.kubectl
-        manifests = [str(infra_file(f)) for f in ("valkey/valkey.yaml", "postgres/postgres.yaml")]
-        prometheus = str(infra_file("prometheus/prometheus.yaml"))
+        manifests = [str(infra_file(f)) for f in (VALKEY, POSTGRES)]
+        prometheus = str(infra_file(PROMETHEUS))
         steps: list[Callable[[], str]] = [
             self.remove_ingresses,
             partial(kubectl, "delete", "--ignore-not-found", "-f", prometheus),
@@ -537,7 +565,7 @@ class Installer:
         if skipped:
             report.note("kept the database Secrets: some of the data they protect may still be there")
             return
-        # Their passwords belonged to the data just deleted, so the next `setup secrets` may write new ones.
+        # Their passwords belonged to the data just deleted, so the next `apply` may write new ones.
         for name, namespace in generated.PERSISTED_SECRETS:
             report.console.print(
                 kubectl("delete", "secret", name, "--ignore-not-found", namespace=namespace), end="", soft_wrap=True

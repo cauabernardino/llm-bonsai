@@ -372,10 +372,10 @@ def render(host: Host, results: list[Check], cluster: Cluster) -> None:
         report.show(report.panel("Fix these first", report.bullets(todo), style="red"))
         return
     if host.lab_context_exists:
-        first = f"The platform's cluster ({host.lab_context}) exists: install the platform with `llm-bonsai setup all`"
+        first = f"The platform's cluster ({host.lab_context}) exists: install the platform with `llm-bonsai apply`"
     else:
         first = (
-            f"Create the cluster: `llm-bonsai setup cluster` (minikube profile {host.lab_context} on Docker, "
+            f"Create the cluster: `llm-bonsai host up` (minikube profile {host.lab_context} on Docker, "
             f"{cluster.cpus} CPUs, {cluster.memory_gib} GiB, {cluster.disk_gb} GB of disk, from host.toml)"
         )
     nexts = [

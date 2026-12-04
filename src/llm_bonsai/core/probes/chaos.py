@@ -85,7 +85,7 @@ async def kill_during_load(lab: Lab) -> ChaosRun:
     if ready_at is None:
         raise LabError(
             f"no replacement gateway pod was Ready {2 * DURATION_S}s in, so the gateway may be down: "
-            f"{gateway_pods(lab)} shows why, and `llm-bonsai setup litellm` redeploys it"
+            f"{gateway_pods(lab)} shows why, and `llm-bonsai apply --only litellm --force` redeploys it"
         )
     report.line((f"t={ready_at:5.1f}s  ", "dim"), ("replacement pod Ready", "green"))
     return ChaosRun(await traffic, len(pods), killed_at, ready_at)
@@ -123,7 +123,7 @@ NOT_SHOWN = (
 def run(lab: Lab) -> None:
     lab.gateway.require()
     report.header(
-        f"{SUPPORT_BOT} (long-lived key from `llm-bonsai setup teams`)",
+        f"{SUPPORT_BOT} (long-lived key from `llm-bonsai apply`)",
         f"{load.PROMPT!r} ({CONCURRENCY} concurrent streams for {DURATION_S}s, max_tokens=32)",
     )
     report.note(f"A gateway pod gets deleted at t={KILL_AT_S}s, under load.")

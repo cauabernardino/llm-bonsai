@@ -50,9 +50,9 @@ def test_a_missing_value_names_the_step_that_writes_it() -> None:
         LabError, match=r"missing from the platform's credentials \(kube-system/llm-bonsai-credentials\); "
     ):
         credentials.kubernetes_secrets(lab)
-    with pytest.raises(LabError, match="run `llm-bonsai setup teams`"):
+    with pytest.raises(LabError, match="run `llm-bonsai apply`"):
         lab.get("LITELLM_KEY_SUPPORT_BOT")
-    with pytest.raises(LabError, match="run `llm-bonsai setup ingress`"):
+    with pytest.raises(LabError, match="run `llm-bonsai apply`"):
         lab.get("PROMETHEUS_PASSWORD")
 
 
@@ -112,5 +112,5 @@ def test_a_missing_key_still_names_the_step_that_writes_it_next_to_a_similar_nam
     lab = held(OPENAI_API_KEY="sk-o", LITELLM_KEY_SEARCH="sk-s")
     with pytest.raises(LabError, match=r"run `llm-bonsai credentials set ANTHROPIC_API_KEY`$"):
         lab.get("ANTHROPIC_API_KEY")
-    with pytest.raises(LabError, match=r"run `llm-bonsai setup teams`$"):
+    with pytest.raises(LabError, match=r"run `llm-bonsai apply`$"):
         lab.get("LITELLM_KEY_ALICE")

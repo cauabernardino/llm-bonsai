@@ -55,15 +55,15 @@ You need:
 - 40 GiB of free disk where Docker keeps its data;
 - `kubectl` ≥ 1.36, `helm` ≥ 3.8, `minikube` ≥ 1.39, and [`uv`](https://docs.astral.sh/uv/) to install the CLI.
 
-`setup preflight` checks everything but `uv`, and says what to fix.
+`host check` checks everything but `uv`, and says what to fix.
 
 ```bash
 brew install kubernetes-cli helm minikube uv                       # on Linux, see Installing
 uv tool install git+https://github.com/cauabernardino/llm-bonsai   # puts `llm-bonsai` on your PATH
 
-llm-bonsai setup preflight   # read-only machine check
-llm-bonsai setup cluster     # a minikube profile of its own: 6 CPUs, 14 GiB, 40 GB
-llm-bonsai setup all         # Ollama, Postgres, Valkey, Langfuse, LiteLLM, then the teams' keys (in the cluster): 6–15 min the first time, ~6.5 GiB of images and models
+llm-bonsai host check        # read-only machine check
+llm-bonsai host up           # a minikube profile of its own: 6 CPUs, 14 GiB, 40 GB
+llm-bonsai apply             # Ollama, Postgres, Valkey, Langfuse, LiteLLM, then the teams' keys (in the cluster): 6–15 min the first time, ~6.5 GiB of images and models
 llm-bonsai status            # every piece's pods: ready, restarts, memory
 llm-bonsai probe smoke       # end-to-end check
 llm-bonsai ui                # the web pages, until Ctrl-C (see "Where to look")
@@ -79,7 +79,7 @@ PASS  failed call traced in Langfuse (4.2s): ERROR generation: litellm.APIConnec
 all smoke checks passed
 ```
 
-Every step is safe to re-run, and each runs on its own (`llm-bonsai setup --help`). After editing the [lab config](docs/configuration.md#the-lab-config), `llm-bonsai apply` reruns only the steps the change needs. When you're done, `llm-bonsai teardown` removes the platform and its data but keeps the cluster, and `teardown --cluster` deletes the cluster too. Both ask first.
+`apply` records what each step applied, in the cluster. Run it again after editing the [lab config](docs/configuration.md#the-lab-config) or upgrading llm-bonsai, and it reruns only the steps the change needs; `apply --dry-run` lists them first. When you're done, `llm-bonsai teardown` removes the platform and its data but keeps the cluster, and `host down` deletes the cluster too. Both ask first.
 
 ### On a spare machine at home
 
@@ -88,12 +88,12 @@ A lab host, such as a 16 GB Linux notebook without a desktop, runs the cluster a
 ```bash
 # on the lab host: Docker, kubectl, helm, minikube and the CLI installed
 llm-bonsai config init --host     # host.toml: uncomment [publish]; domain = "192-168-1-20.sslip.io" needs no DNS
-llm-bonsai setup preflight
-llm-bonsai setup cluster          # publishes HTTPS and the Kubernetes API to your network
+llm-bonsai host check
+llm-bonsai host up                # publishes HTTPS and the Kubernetes API to your network
 
 # on your laptop: kubectl, helm and the CLI installed
 llm-bonsai join you@<lab host>    # this laptop's own certificate, over SSH
-llm-bonsai setup all              # the platform, plus an ingress with TLS from the platform's own CA
+llm-bonsai apply                  # the platform, plus an ingress with TLS from the platform's own CA
 llm-bonsai probe smoke
 llm-bonsai ui                     # lists the pages' URLs
 # then trust ~/.config/llm-bonsai/ca.crt in your browser (Installing, step 8)
@@ -167,7 +167,7 @@ A short tour:
 4. **App and gateway in one trace:** follow the link `probe app` prints. Its spans and the gateway's call share a trace through one `traceparent` header.
 5. **Prompt versions and experiments:** Langfuse → Prompts → `support-answer`. Then `probe eval` and `probe eval --prompt strict`: the second prints a link comparing the two runs side by side.
 6. **Your own eval suite:** `llm-bonsai eval init capitals`, then `llm-bonsai eval run capitals`. Edit `[prompt]` in `evals/capitals.toml` (in the lab home) and run it again: Langfuse → Prompts → `eval-capitals` has both versions, and the run prints a link comparing it with the first.
-7. **Metrics:** after `llm-bonsai setup prometheus`, Prometheus → Status → Targets shows the gateway pod `UP`. [Using the platform](docs/using-the-lab.md#metrics) has queries to paste.
+7. **Metrics:** with `[prometheus] enabled = true` in the lab config and `llm-bonsai apply`, Prometheus → Status → Targets shows the gateway pod `UP`. [Using the platform](docs/using-the-lab.md#metrics) has queries to paste.
 
 ## At scale
 

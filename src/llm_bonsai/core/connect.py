@@ -142,12 +142,12 @@ def ensure_tool_key(
     admin: GatewayAdmin, credentials: Credentials, holder: Team | Member, as_: str, tool: Tool
 ) -> tuple[str, bool]:
     """The tool's key, made on first use in the holder's team, with the holder's models and limits; and whether it
-    is new. An existing one gets them again, as `setup teams` gives them too."""
+    is new. An existing one gets them again, as the teams step gives them too."""
     team_alias = as_.partition("/")[0]
     team = admin.find_team(team_alias)
     user_id = holder.user_id if isinstance(holder, Member) else None
     if team is None or (user_id is not None and user_id not in team.member_ids):
-        raise LabError(f"the gateway has no {as_} yet; run `llm-bonsai setup teams`")
+        raise LabError(f"the gateway has no {as_} yet; run `llm-bonsai apply`")
     alias = tool_key_alias(as_, tool)
     limits = holder.key_limits()
     return ensure_key(
@@ -173,7 +173,7 @@ def save_trust(kube: Secrets, home: Path) -> Trust:
     """The platform's CA, from the cluster (so a CA reissued for a new domain is the one trusted), and the bundle."""
     found = kube.secret_data(INGRESS_NAMESPACE, CA_CERTIFICATE)
     if found is None:
-        raise LabError("the platform has no CA yet; run `llm-bonsai setup ingress` on the lab host")
+        raise LabError("the platform has no CA yet; run `llm-bonsai apply`")
     ca_pem = found["tls.crt"]
     home.mkdir(parents=True, exist_ok=True)
     trust = Trust(home / CA_FILE, home / CA_BUNDLE)
