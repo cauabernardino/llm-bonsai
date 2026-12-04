@@ -1,6 +1,6 @@
 # Using the platform yourself
 
-The probes show one thing each. This page is for poking at the platform directly: chatting with the model, calling the gateway, reading its usage, writing your own eval suites, and querying its metrics. The URLs are the defaults with local exposure, where `llm-bonsai ui` forwards the pages to `localhost`; [the lab config](configuration.md#the-lab-config) moves their ports. With network exposure, use the URLs `ui` lists instead, `https://gateway.<domain>:<port>` and so on, and trust `ca.crt` from the lab home ([Installing, step 8](install.md#8-trust-the-ca)).
+The probes show one thing each. This page is for poking at the platform directly: chatting with the model, calling the gateway, reading its usage, writing your own eval suites, and querying its metrics. The URLs are the defaults with local exposure, where `llm-bonsai ui` forwards the pages to `localhost`; [the lab config](configuration.md#the-lab-config) moves their ports. With network exposure, use the URLs `ui` lists instead, `https://gateway.<domain>:<port>` and so on, and trust `ca.crt` from the lab home ([Installing, step 8](install.md#6-trust-the-ca)).
 
 ## Chat with the model
 

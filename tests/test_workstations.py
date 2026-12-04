@@ -216,6 +216,7 @@ def test_join_writes_a_private_kubeconfig_named_after_this_machines_context(
     certificate = x509.load_pem_x509_certificate(base64.b64decode(user["client-certificate-data"]))
     assert key.public_key() == certificate.public_key()  # the key made here, for the certificate signed there
     assert (tmp_path / "ca.crt").read_text() == "PAGES CA"
+    assert (tmp_path / "lab-host").read_text() == "you@192.168.1.20\n"  # what the `host` commands run through
     assert (tmp_path / "bonsai.toml").read_text() == "version = 1\n"  # a new workstation gets the shared one
 
     (tmp_path / "bonsai.toml").write_text("version = 1\n# this machine's own\n")

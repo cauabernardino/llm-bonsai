@@ -218,6 +218,6 @@ On an existing cluster, `host up` warns about what `host.toml` asks for and the 
 
 - **Its own cluster.** The platform runs in its own minikube profile and kube context, both named `llm-bonsai`. Every `kubectl` and `helm` call the CLI makes names that context, so your other clusters are never touched.
 - **Another context.** `LLM_BONSAI_CONTEXT` points the CLI at another context, and at the minikube profile of the same name, which is the one `host up` creates and `host down` deletes.
-- **Another machine's platform.** A lab home with a `kubeconfig` in it (written by [`join`](install.md#6-on-the-workstation-join)) makes every call use that file instead of kubectl's own, so it never reaches the clusters in your `~/.kube/config`.
+- **Another machine's platform.** A lab home with a `kubeconfig` in it (written by [`join`](install.md#3-from-the-workstation-add-the-lab-host)) makes every call use that file instead of kubectl's own, so it never reaches the clusters in your `~/.kube/config`.
 - **Plain `kubectl` works too.** `host up` makes `llm-bonsai` kubectl's current context, which the `kubectl` commands in these docs assume.
 - **Only its own namespaces.** `teardown` won't empty a namespace the platform didn't create.

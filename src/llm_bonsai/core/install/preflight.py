@@ -124,8 +124,11 @@ def output_of(cmd: list[str]) -> str | None:
 
 def tool_version(tool: Tool) -> str | None:
     out = output_of(tool.command)
-    if out is None:
-        return None
+    return None if out is None else reported_version(tool, out)
+
+
+def reported_version(tool: Tool, out: str) -> str | None:
+    """The version line in a tool's output: kubectl's is JSON."""
     if tool.name != "kubectl":
         return out.splitlines()[0] if out else None
     try:

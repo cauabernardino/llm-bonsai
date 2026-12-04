@@ -1,6 +1,6 @@
 # Hardening the lab host
 
-A lab host with network exposure is a server on your home network. It answers on SSH and, if you use it, Cockpit, plus the two ports Docker publishes for the platform: the HTTPS port for every page (8443) and the Kubernetes API (16443). This page narrows who can reach each one, keeps the host patched, and protects what's on its disk. It was run on the Debian 13 notebook from [Installing](install.md#1-prepare-a-linux-lab-host).
+A lab host with network exposure is a server on your home network. It answers on SSH and, if you use it, Cockpit, plus the two ports Docker publishes for the platform: the HTTPS port for every page (8443) and the Kubernetes API (16443). This page narrows who can reach each one, keeps the host patched, and protects what's on its disk. It was run on the Debian 13 notebook from [Installing](install.md#1-prepare-the-lab-host).
 
 **The addresses on this page are examples, from that run:** the lab host at `192.168.1.105`, on the LAN `192.168.1.0/24`. Use your own in every command and file below. `ip -br addr` on the lab host shows its address and the LAN's prefix length (`/24`); for `192.168.1.105/24`, the LAN is `192.168.1.0/24`.
 
@@ -21,7 +21,7 @@ The domain points at the lab host, so its address must not change: reserve it fo
 
 ## SSH with a key only
 
-After `ssh-copy-id` ([Installing](install.md#1-prepare-a-linux-lab-host)) works, turn passwords off:
+After `ssh-copy-id` ([Installing](install.md#1-prepare-the-lab-host)) works, turn passwords off:
 
 ```bash
 printf 'PasswordAuthentication no\nKbdInteractiveAuthentication no\nPermitRootLogin no\n' \
@@ -45,7 +45,7 @@ printf 'APT::Periodic::Update-Package-Lists "1";\nAPT::Periodic::Unattended-Upgr
 sudo unattended-upgrade --dry-run --debug 2>&1 | grep -i 'allowed origins'
 ```
 
-- **It installs updates from Debian only,** once a day: security updates and stable point releases (`Allowed origins` lists them). Docker comes from Docker's own repository, so it isn't upgraded automatically. That's on purpose: restarting Docker stops the cluster, and [the boot service](install.md#5-on-the-lab-host-start-the-cluster-at-boot) brings it back only on the next boot. Upgrade Docker by hand, then run `sudo systemctl restart llm-bonsai-cluster`.
+- **It installs updates from Debian only,** once a day: security updates and stable point releases (`Allowed origins` lists them). Docker comes from Docker's own repository, so it isn't upgraded automatically. That's on purpose: restarting Docker stops the cluster, and [the boot service](install.md#4-on-the-lab-host-start-the-cluster-at-boot) brings it back only on the next boot. Upgrade Docker by hand, then run `sudo systemctl restart llm-bonsai-cluster`.
 - **It doesn't reboot.** A new kernel waits for the next reboot. `/run/reboot-required` exists when one is due.
 
 ## A firewall
