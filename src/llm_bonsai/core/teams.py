@@ -10,7 +10,17 @@ from collections.abc import Callable, Sequence
 from typing import Any
 
 from llm_bonsai import report
-from llm_bonsai.catalog import SCRAPE_KEY_ENV, SUPPORT_BOT, key_alias, key_var, member_id, probe_teams
+from llm_bonsai.catalog import (
+    SCRAPE_KEY_ENV,
+    SUPPORT_BOT,
+    Tool,
+    key_alias,
+    key_var,
+    member_id,
+    probe_teams,
+    tool_key_alias,
+    tool_key_var,
+)
 from llm_bonsai.clients.credentials import Credentials
 from llm_bonsai.clients.gateway import GatewayAdmin
 from llm_bonsai.config.lab_config import TEAM_NAME, LabConfig, limits
@@ -81,6 +91,7 @@ def ensure_teams(
     for team in teams:
         found = admin.ensure_team(team.alias, list(team.models), **team.team_limits())
         saved = ensure_holder_key(admin, credentials, team.env_var, found.team_id, team.alias, None, team.key_limits())
+        refresh_tool_keys(admin, credentials, team.alias, team.key_limits())
         shared = "" if team.limits_on_key or not team.members else " for the whole team"
         report.line(
             (team.alias, "bold"),
@@ -93,6 +104,7 @@ def ensure_teams(
             saved = ensure_holder_key(
                 admin, credentials, member.env_var, found.team_id, member.user_id, member.user_id, member.key_limits()
             )
+            refresh_tool_keys(admin, credentials, member.user_id, member.key_limits())
             own = limits(member.rpm_limit, member.max_budget, none="the team's limits")
             report.line(
                 ("  " + member.user_id, "bold"), f": member, {saved} (models {', '.join(member.models)}; {own})"
@@ -111,7 +123,7 @@ def ensure_key(
     """The key in the credentials, kept while the gateway still recognises it (with `key_limits` applied, so a changed
     limit takes effect on re-run), or a new one from `generate`, saved there. And whether it is new."""
     key = credentials.find(env_var)
-    if key and admin.key_is_valid(key):
+    if key and admin.key_is_valid(key, alias):
         admin.update_key(key, **key_limits)
         return key, False
     # A key left over from lost credentials would block the alias; remove it first.
@@ -119,6 +131,15 @@ def ensure_key(
     key = generate()
     credentials.set(env_var, key)
     return key, True
+
+
+def refresh_tool_keys(admin: GatewayAdmin, credentials: Credentials, holder: str, key_limits: dict[str, Any]) -> None:
+    """Give the keys `connect` made for the holder's tools the holder's models and limits, as the lab config now
+    has them: a model or budget taken away from the holder is taken from its tools too."""
+    for tool in Tool:
+        key = credentials.find(tool_key_var(holder, tool))
+        if key and admin.key_is_valid(key, tool_key_alias(holder, tool)):
+            admin.update_key(key, **key_limits)
 
 
 def ensure_holder_key(
@@ -170,7 +191,8 @@ def clean_up(
         return False
     confirm(described)
     # Keys still in use: a UI-made team or user whose name maps onto one of them mustn't clear it.
-    kept = {SCRAPE_KEY_ENV} | {team.env_var for team in teams} | {m.env_var for t in teams for m in t.members}
+    holders = [team.alias for team in teams] + [member.user_id for team in teams for member in team.members]
+    kept = {SCRAPE_KEY_ENV} | {held for holder in holders for held in holder_vars(holder)}
     for team, user_id in extra_members:
         admin.remove_member(team.team_id, user_id)  # and its keys in the team
         forget_member(admin, credentials, team, user_id, kept)
@@ -180,7 +202,7 @@ def clean_up(
             forget_member(admin, credentials, team, user_id, kept)
         admin.delete_team(team.team_id)  # and its keys
         if team.team_alias is not None and TEAM_NAME.fullmatch(team.team_alias):
-            forget_key(credentials, key_var(team.team_alias), kept)
+            forget_keys(credentials, team.team_alias, kept)
     report.line(("deleted ", "bold"), f"{described}, with their keys")
     return True
 
@@ -194,12 +216,19 @@ def forget_member(
     if alias != team.team_alias or not TEAM_NAME.fullmatch(alias) or not TEAM_NAME.fullmatch(name):
         return
     admin.delete_user(user_id)
-    forget_key(credentials, key_var(alias, name), kept)
+    forget_keys(credentials, user_id, kept)
 
 
-def forget_key(credentials: Credentials, env_var: str, kept: set[str]) -> None:
-    if env_var not in kept:
-        credentials.remove(env_var)
+def holder_vars(holder: str) -> list[str]:
+    """The credentials of a team's or member's keys: its own, and the ones `connect` made for its tools."""
+    team, _, member = holder.partition("/")
+    return [key_var(team, member or None), *(tool_key_var(holder, tool) for tool in Tool)]
+
+
+def forget_keys(credentials: Credentials, holder: str, kept: set[str]) -> None:
+    for name in holder_vars(holder):
+        if name not in kept:
+            credentials.remove(name)
 
 
 def key_holder(teams: Sequence[Team], name: str) -> Team | Member:

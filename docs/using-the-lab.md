@@ -36,6 +36,8 @@ You type at a `›` prompt; what you send moves to the right, and each reply com
 
 ## Talk to the gateway
 
+To point Claude Code, an SDK or a script at the gateway with a key of its own, see [Connecting your own tools](connect.md). The rest of this section calls the gateway by hand.
+
 With local exposure, run `llm-bonsai ui` in another terminal first. With network exposure, use the gateway's and Langfuse's URLs from `ui` instead of `localhost:4000` and `:3000`, with `--cacert`.
 
 ```bash

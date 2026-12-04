@@ -1,85 +1,22 @@
 """The gateway's management API and the teams setup, against a fake LiteLLM."""
 
-import json
 from pathlib import Path
 from typing import Any
 
-import httpx
 import pytest
+from fakes import FakeLiteLLM
 from fakes import credentials as held
 from pydantic import ValidationError
 
 from llm_bonsai.catalog import SCRAPE_KEY_ENV, probe_teams
-from llm_bonsai.clients.gateway import GatewayAdmin
 from llm_bonsai.config.lab_config import LabConfig
-from llm_bonsai.core.install.prometheus import SCRAPE_LIMITS, ensure_scrape_key
+from llm_bonsai.core.install.prometheus import SCRAPE_KEY_ALIAS, SCRAPE_LIMITS, ensure_scrape_key
 from llm_bonsai.core.teams import ensure_teams, planned
 from llm_bonsai.errors import LabError
 from llm_bonsai.models.kube import Pod
 from llm_bonsai.models.langfuse import Observation
 
 TEAMS = probe_teams(LabConfig().default_chat, LabConfig().default_embed)
-
-
-class FakeLiteLLM:
-    """Just enough of LiteLLM's /team, /key and /user endpoints, recording every call."""
-
-    def __init__(self, teams: dict[str, str], valid_keys: tuple[str, ...] = ()) -> None:
-        self.teams = dict(teams)  # alias -> id
-        self.unnamed: list[str] = []  # ids of teams made without an alias
-        self.valid_keys = set(valid_keys)
-        self.blocked_keys: set[str] = set()
-        self.users: dict[str, str] = {}  # id -> role
-        self.members: dict[str, set[str]] = {}  # team id -> user ids
-        self.calls: list[tuple[str, Any]] = []
-        self.urls: list[str] = []
-
-    def handle(self, request: httpx.Request) -> httpx.Response:
-        path = request.url.path
-        self.urls.append(str(request.url))
-        body: dict[str, Any] = json.loads(request.content) if request.content else dict(request.url.params)
-        self.calls.append((path, body))
-        if path == "/team/list":
-            listed = [self.team(alias, team_id) for alias, team_id in self.teams.items()]
-            return httpx.Response(200, json=listed + [self.team(None, team_id) for team_id in self.unnamed])
-        if path == "/team/new":
-            self.teams[body["team_alias"]] = f"id-{body['team_alias']}"
-            return httpx.Response(200, json=self.team(body["team_alias"], self.teams[body["team_alias"]]))
-        if path == "/team/delete":
-            self.teams = {a: i for a, i in self.teams.items() if i not in body["team_ids"]}
-            self.unnamed = [i for i in self.unnamed if i not in body["team_ids"]]
-        if path == "/team/member_add":
-            self.users.setdefault(body["member"]["user_id"], "internal_user")
-            self.members.setdefault(body["team_id"], set()).add(body["member"]["user_id"])
-        if path == "/team/member_delete":
-            self.members[body["team_id"]].discard(body["user_id"])
-        if path == "/user/delete":
-            for user_id in body["user_ids"]:
-                del self.users[user_id]
-        if path == "/v2/key/info":
-            rows = [
-                {"spend": 0.0123, "blocked": key in self.blocked_keys} for key in body["keys"] if key in self.valid_keys
-            ]
-            return httpx.Response(200, json={"key": body["keys"], "info": rows})
-        if path == "/user/info":
-            return httpx.Response(200 if body["user_id"] in self.users else 404, json={})
-        if path == "/user/new":
-            self.users[body["user_id"]] = body["user_role"]
-            return httpx.Response(200, json={})
-        if path == "/key/generate":
-            return httpx.Response(200, json={"key": f"sk-{body['key_alias']}"})
-        return httpx.Response(200, json={})
-
-    def team(self, alias: str | None, team_id: str) -> dict[str, Any]:
-        members = [{"user_id": "default_user_id", "role": "admin"}]
-        members += [{"user_id": user_id, "role": "user"} for user_id in sorted(self.members.get(team_id, ()))]
-        return {"team_alias": alias, "team_id": team_id, "members_with_roles": members}
-
-    def admin(self) -> GatewayAdmin:
-        return GatewayAdmin(httpx.Client(base_url="http://gateway", transport=httpx.MockTransport(self.handle)))
-
-    def paths(self) -> list[str]:
-        return [path for path, _ in self.calls]
 
 
 def test_team_id_of_a_missing_team_points_at_setup_teams() -> None:
@@ -98,14 +35,22 @@ def test_key_spend_of_an_unknown_key_fails_clearly() -> None:
 
 def test_a_blocked_key_is_not_valid() -> None:
     fake = FakeLiteLLM({}, valid_keys=("sk-1",))
+    fake.aliases["sk-1"] = "search-key"
+    assert fake.admin().key_is_valid("sk-1", "search-key")
     fake.blocked_keys.add("sk-1")
-    assert not fake.admin().key_is_valid("sk-1")
+    assert not fake.admin().key_is_valid("sk-1", "search-key")
+
+
+def test_a_key_saved_under_another_holders_name_is_not_theirs() -> None:
+    fake = FakeLiteLLM({}, valid_keys=("sk-1",))
+    fake.aliases["sk-1"] = "connect/env/search/alice"  # LITELLM_KEY_SEARCH_ALICE_ENV, as search/alice-env's would be
+    assert not fake.admin().key_is_valid("sk-1", "search/alice-env-key")
 
 
 def test_keys_never_go_in_the_url() -> None:
     fake = FakeLiteLLM({}, valid_keys=("sk-1",))
     admin = fake.admin()
-    admin.key_is_valid("sk-1")
+    admin.key_is_valid("sk-1", "search-key")
     admin.key_spend("sk-1")
     assert fake.urls and all("sk-1" not in url for url in fake.urls)
 
@@ -126,6 +71,7 @@ def test_ensure_teams_keeps_a_valid_key_and_updates_its_limits(tmp_path: Path) -
     env = held()
     env.set(team.env_var, "sk-existing")
     fake = FakeLiteLLM({t.alias: f"id-{t.alias}" for t in TEAMS}, valid_keys=("sk-existing",))
+    fake.aliases["sk-existing"] = f"{team.alias}-key"
 
     ensure_teams(fake.admin(), env, TEAMS)
 
@@ -152,6 +98,7 @@ def test_scrape_key_is_kept_while_valid(tmp_path: Path) -> None:
     env = held()
     env.set(SCRAPE_KEY_ENV, "sk-existing")
     fake = FakeLiteLLM({}, valid_keys=("sk-existing",))
+    fake.aliases["sk-existing"] = SCRAPE_KEY_ALIAS
 
     assert ensure_scrape_key(fake.admin(), env) == "sk-existing"
     assert ("/key/update", {"key": "sk-existing", **SCRAPE_LIMITS}) in fake.calls

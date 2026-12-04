@@ -1,9 +1,9 @@
 """The `llm-bonsai` command: the root app, which registers every command and turns failures into messages.
 
 `setup` builds the platform, `apply` brings it up to date with its lab config, `status` shows its pods, `usage`
-its traffic, `probe` pokes it, `eval` scores your own suites, `ui` serves its web pages, `config` shows how
-it's configured, `credentials` its passwords and keys, `join` drives it from another machine, `teardown`
-removes it.
+its traffic, `probe` pokes it, `eval` scores your own suites, `connect` points your own tools at it, `ui` serves
+its web pages, `config` shows how it's configured, `credentials` its passwords and keys, `join` drives it from
+another machine, `teardown` removes it.
 """
 
 import signal
@@ -22,6 +22,7 @@ from llm_bonsai.commands import (
     apply,
     chat,
     config,
+    connect,
     credentials,
     evals,
     probe,
@@ -65,6 +66,7 @@ app.command("ui", rich_help_panel=LOOK)(ui.command)
 app.add_typer(probe.app, name="probe", rich_help_panel=TRY)
 app.add_typer(evals.app, name="eval", rich_help_panel=TRY)
 app.command("chat", rich_help_panel=TRY)(chat.command)
+app.command("connect", rich_help_panel=TRY)(connect.command)
 
 
 def show_version(value: bool) -> None:
