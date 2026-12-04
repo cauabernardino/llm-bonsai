@@ -159,8 +159,8 @@ def up(ctx: typer.Context) -> None:
         report.note("Next: `llm-bonsai apply`.")
     else:
         report.note(
-            "Next, on your workstation: `llm-bonsai join you@<this machine>`, then `llm-bonsai apply` "
-            "(docs/install.md)."
+            "Next, from the workstation: `llm-bonsai apply`, after `llm-bonsai join you@<this machine>` if it hasn't "
+            "joined (docs/install.md)."
         )
 
 
