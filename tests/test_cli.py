@@ -17,7 +17,7 @@ from llm_bonsai.config import host_config
 from llm_bonsai.config.access import Access
 from llm_bonsai.config.host_config import HostSettings, Publish
 from llm_bonsai.config.lab_config import Ports
-from llm_bonsai.core import ollama, pages
+from llm_bonsai.core import pages
 from llm_bonsai.errors import LabError
 
 
@@ -38,6 +38,7 @@ def test_command_tree() -> None:
         "status",
         "logs",
         "debug",
+        "models",
         "usage",
         "probe",
         "eval",
@@ -51,6 +52,7 @@ def test_command_tree() -> None:
         "teardown",
     }
     assert subcommands("debug") == {"bundle"}
+    assert subcommands("models") == {"ls", "ps", "pull", "rm"}
     assert subcommands("credentials") == {"show", "set", "generate", "import", "backup"}
     assert subcommands("host") == {"add", "check", "up", "down", "config", "upgrade"}
     assert subcommands("workstations") == {"add", "list", "remove"}
@@ -269,16 +271,6 @@ def test_a_broken_config_doesnt_block_commands_that_dont_need_it(
     again = CliRunner().invoke(app, ["config", "init"])
     assert isinstance(again.exception, LabError) and "already exists" in str(again.exception)
     assert CliRunner().invoke(app, ["teardown"], input="n\n").output.startswith("Delete the platform")
-
-
-def test_config_show_finds_downloads_no_model_group_uses() -> None:
-    listed = """NAME                       ID              SIZE      MODIFIED
-qwen2.5:1.5b               65ec06548149    986 MB    2 days ago
-nomic-embed-text:latest    0a109f422b47    274 MB    2 days ago
-qwen2.5:0.5b               a8b0c5157701    397 MB    3 days ago
-"""
-    assert ollama.ollama_tags(listed) == {"qwen2.5:1.5b", "nomic-embed-text:latest", "qwen2.5:0.5b"}
-    assert ollama.same_model("nomic-embed-text") == ollama.same_model("nomic-embed-text:latest")
 
 
 def test_credentials_back_up_to_a_private_file_and_restore_into_a_new_cluster(

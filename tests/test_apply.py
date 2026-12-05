@@ -330,6 +330,10 @@ def no_installs(monkeypatch: pytest.MonkeyPatch, ran: list[str] | None = None, f
 
         return run
 
+    def loaded(self: object, model: str) -> None:  # the warm-up after the ollama step
+        pass
+
+    monkeypatch.setattr("llm_bonsai.clients.ollama.Ollama.load", loaded)
     for name in [step for step in apply.STEPS if step not in ("teams", "prometheus")]:
         monkeypatch.setattr(infra.Installer, f"install_{name.replace('-', '_')}", step(name))
 

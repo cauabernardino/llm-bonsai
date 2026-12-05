@@ -1,9 +1,11 @@
 """`llm-bonsai apply`: install the platform, or bring it up to date with its lab config, running only the steps a
 change needs."""
 
+import time
 from collections.abc import Callable, Sequence
 from typing import Annotated
 
+import httpx
 import typer
 
 from llm_bonsai import report
@@ -143,6 +145,10 @@ def run(
         apply.record_teams(lab.kube, config, matches)
         teams.warn_without_budget(config)
 
+    def ollama_step() -> None:
+        installer.install_ollama(config)
+        warm_up(lab, config.first("chat").ollama or "")
+
     def prometheus_step() -> None:
         if not config.prometheus.enabled:
             installer.remove_prometheus()
@@ -156,7 +162,7 @@ def run(
     steps: dict[str, Callable[[], None]] = {
         "namespaces": installer.install_namespaces,
         "secrets": installer.install_secrets,
-        "ollama": lambda: installer.install_ollama(config),
+        "ollama": ollama_step,
         "postgres": installer.install_postgres,
         "valkey": installer.install_valkey,
         "cert-manager": installer.install_cert_manager,
@@ -177,6 +183,18 @@ def run(
 
 
 DIFFERENCES_SHOWN = 8  # per step
+
+
+def warm_up(lab: Lab, model: str) -> None:
+    """Load the default chat model after Ollama restarted, so the first request doesn't wait for it. A failure is a
+    warning: the platform is installed, and the first request loads the model anyway."""
+    started = time.monotonic()
+    try:
+        lab.ollama.load(model)
+    except (LabError, httpx.HTTPError) as error:
+        report.warning(f"couldn't load {model} ahead of the first request: {error}")
+        return
+    report.line(("✓ ", "green"), f"{model} loaded in {time.monotonic() - started:.1f} s: the first request won't wait")
 
 
 def warn_if_scaled(lab: Lab, gateway_reruns: bool) -> None:

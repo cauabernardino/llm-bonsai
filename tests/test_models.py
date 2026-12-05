@@ -1,0 +1,120 @@
+"""Ollama's models against the lab config's model groups, and Ollama's API, against a fake."""
+
+import json
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+from typer.testing import CliRunner
+
+from llm_bonsai.cli import app
+from llm_bonsai.clients.kube import Kube
+from llm_bonsai.clients.ollama import Ollama
+from llm_bonsai.config.lab_config import LabConfig, ModelGroup
+from llm_bonsai.config.location import LabLocation
+from llm_bonsai.core import ollama
+from llm_bonsai.errors import LabError
+from llm_bonsai.models.ollama import LocalModel
+
+CONFIG = LabConfig(
+    models=(
+        ModelGroup(name="chat-small", ollama="qwen2.5:1.5b", kind="chat"),
+        ModelGroup(name="chat-cheap", ollama="qwen2.5:1.5b", kind="chat"),
+        ModelGroup(name="embed", ollama="nomic-embed-text", kind="embed"),
+        ModelGroup(name="cloud", provider="zai", model="glm-5.3-flash", key="ZAI_API_KEY", kind="chat"),
+    )
+)
+ON_DISK = [LocalModel(name="qwen2.5:1.5b", size=986_000_000), LocalModel(name="qwen2.5:0.5b", size=397_000_000)]
+
+
+def test_each_download_names_the_groups_that_use_it_and_a_tag_without_version_is_latest() -> None:
+    found = {download.model.name: download.groups for download in ollama.downloads(CONFIG, ON_DISK)}
+    assert found == {"qwen2.5:0.5b": (), "qwen2.5:1.5b": ("chat-small", "chat-cheap")}
+    assert ollama.users(CONFIG, "nomic-embed-text:latest") == ["embed"]
+    assert ollama.missing(CONFIG, ON_DISK) == ["nomic-embed-text:latest"]
+
+
+class FakeKube(Kube):
+    def __init__(self, answer: Callable[[], str]) -> None:
+        super().__init__(LabLocation(home=Path("/nonexistent"), kube_context="lab-ctx"))
+        self.answer = answer
+
+    def kubectl(self, *args: str, namespace: str | None = None, stdin: str | None = None) -> str:
+        assert "--raw" in args and args[-1] == "/api/v1/namespaces/models/services/ollama:11434/proxy/api/tags"
+        return self.answer()
+
+
+def test_config_show_lists_downloads_no_group_uses_and_nothing_when_ollama_cant_say() -> None:
+    tags = {"models": [{"name": "qwen2.5:1.5b"}, {"name": "qwen2.5:0.5b"}, {"name": "nomic-embed-text:latest"}]}
+    assert ollama.undeclared_downloads(FakeKube(lambda: json.dumps(tags)), CONFIG) == ["qwen2.5:0.5b"]
+
+    def down() -> str:
+        raise LabError("the cluster doesn't answer")
+
+    assert ollama.undeclared_downloads(FakeKube(down), CONFIG) == []
+    assert ollama.undeclared_downloads(FakeKube(lambda: "<html>503</html>"), CONFIG) == []
+
+
+class FakeOllama(Ollama):
+    def __init__(self, handle: Callable[[httpx.Request], httpx.Response]) -> None:
+        self.handle = handle
+
+    def http(self) -> httpx.Client:
+        return httpx.Client(base_url="http://ollama", transport=httpx.MockTransport(self.handle))
+
+
+def ndjson(*lines: dict[str, Any]) -> bytes:
+    return b"".join(json.dumps(line).encode() + b"\n" for line in lines)
+
+
+def test_a_pull_streams_its_progress_and_an_error_line_stops_it() -> None:
+    def pulling(request: httpx.Request) -> httpx.Response:
+        assert json.loads(request.content) == {"model": "qwen2.5:0.5b"}
+        return httpx.Response(200, content=ndjson(
+            {"status": "pulling manifest"},
+            {"status": "pulling a8b0", "digest": "sha256:a8b0", "total": 100, "completed": 40},
+            {"status": "success"},
+        ))  # fmt: skip
+
+    steps = list(FakeOllama(pulling).pull("qwen2.5:0.5b"))
+    assert [(s.status, s.completed) for s in steps] == [
+        ("pulling manifest", None),
+        ("pulling a8b0", 40),
+        ("success", None),
+    ]
+
+    def failing(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200, content=ndjson({"status": "pulling manifest"}, {"error": "pull model manifest: file does not exist"})
+        )
+
+    with pytest.raises(LabError, match="couldn't pull nope:1b: pull model manifest: file does not exist"):
+        list(FakeOllama(failing).pull("nope:1b"))
+
+
+def test_deleting_a_model_ollama_doesnt_have_says_how_to_list_them() -> None:
+    def missing(request: httpx.Request) -> httpx.Response:
+        assert request.method == "DELETE" and json.loads(request.content) == {"model": "qwen2.5:0.5b"}
+        return httpx.Response(404, json={"error": "model 'qwen2.5:0.5b' not found"})
+
+    with pytest.raises(LabError, match="models ls"):
+        FakeOllama(missing).delete("qwen2.5:0.5b")
+
+
+def test_rm_refuses_a_model_a_group_still_uses(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    (tmp_path / "bonsai.toml").write_text(
+        'version = 1\n[[models]]\nname = "chat-small"\nollama = "qwen2.5:1.5b"\nkind = "chat"\n'
+        '[[models]]\nname = "embed"\nollama = "nomic-embed-text"\nkind = "embed"\n'
+    )
+    monkeypatch.setenv("LLM_BONSAI_HOME", str(tmp_path))
+    deleted: list[str] = []
+
+    def delete(self: Ollama, model: str) -> None:
+        deleted.append(model)
+
+    monkeypatch.setattr(Ollama, "delete", delete)
+    refused = CliRunner().invoke(app, ["models", "rm", "nomic-embed-text:latest"])
+    assert isinstance(refused.exception, LabError) and "embed use nomic-embed-text:latest" in str(refused.exception)
+    assert deleted == []
