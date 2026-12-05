@@ -87,7 +87,8 @@ COMPONENTS = (
     ),
 )
 
-OLLAMA_URL = "http://ollama.models.svc.cluster.local:11434"
+OLLAMA = Service(namespace=MODELS_NAMESPACE, name="ollama", port=11434)
+OLLAMA_URL = f"http://{OLLAMA.name}.{OLLAMA.namespace}.svc.cluster.local:{OLLAMA.port}"
 
 # The probes' own model group, added next to the lab config's: it points at a host that doesn't exist,
 # and falls back to the default chat model group.

@@ -13,7 +13,7 @@ from llm_bonsai.clients.credentials import encoded, secret
 from llm_bonsai.clients.shell import run
 from llm_bonsai.config.location import LabLocation, infra_file
 from llm_bonsai.errors import LabError
-from llm_bonsai.models.lab import Chart
+from llm_bonsai.models.lab import Chart, Service
 
 
 def missing_context(context: str, kubeconfig: Path | None) -> str:
@@ -82,6 +82,17 @@ class Kube:
         """kubectl with its output straight on the terminal, for what's long or never ends (`logs --follow`)."""
         self.require_context()
         run(*self.kubectl_argv(namespace), *args, capture=False)
+
+    def service_get(self, service: Service, path: str, timeout_s: int = 10) -> Any:
+        """A GET to a Service's API through the API server's service proxy: JSON, and no port-forward to open."""
+        proxied = f"/api/v1/namespaces/{service.namespace}/services/{service.name}:{service.port}/proxy{path}"
+        answer = self.kubectl(f"--request-timeout={timeout_s}s", "get", "--raw", proxied)
+        try:
+            return json.loads(answer)
+        except ValueError as error:
+            raise LabError(
+                f"{service.namespace}/{service.name} answered {path} with something other than JSON"
+            ) from error
 
     def api_server(self) -> str:
         """The Kubernetes API the platform's context points at, read from the kubeconfig: no request is made."""

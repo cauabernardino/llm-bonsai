@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 
 import httpx
 
-from llm_bonsai.catalog import COMPONENTS
+from llm_bonsai.catalog import COMPONENTS, OLLAMA
 from llm_bonsai.clients.gateway import Gateway
 from llm_bonsai.clients.kube import Kube
 from llm_bonsai.config.host_config import Cluster
@@ -21,6 +21,7 @@ from llm_bonsai.config.lab_config import LabConfig
 from llm_bonsai.errors import LabError
 from llm_bonsai.models.kube import Event, Node, NodeMetrics, Pod, PodMetrics, Reason
 from llm_bonsai.models.lab import Component
+from llm_bonsai.models.ollama import Loaded, LoadedModel
 
 QUANTITY = re.compile(r"\+?(\d+\.?\d*|\.\d+)(?:([eE][+-]?\d+)|([a-zA-Z]*))")
 SUFFIXES = {
@@ -194,6 +195,7 @@ class Snapshot:
     node_metrics: dict[str, NodeMetrics]
     statuses: list[ComponentStatus]
     measured: bool  # whether metrics-server answered for the pods
+    loaded: tuple[LoadedModel, ...] | None = None  # the models in Ollama's memory; None while it can't say
 
     def problems(self) -> list[str]:
         """What isn't ready: nodes, then required components (and installed optional ones)."""
@@ -237,7 +239,17 @@ def snapshot(kube: Kube) -> Snapshot:
             replace(status, warnings=pod_warnings(events, status.pods)) if not status.healthy else status
             for status in statuses
         ]
-    return Snapshot(nodes, node_metrics(kube), statuses, usage is not None)
+    return Snapshot(nodes, node_metrics(kube), statuses, usage is not None, loaded_models(kube, statuses))
+
+
+def loaded_models(kube: Kube, statuses: Sequence[ComponentStatus]) -> tuple[LoadedModel, ...] | None:
+    """What Ollama holds in memory, through the API server: no port-forward. Only asked once it's ready."""
+    if not any(status.component.namespace == OLLAMA.namespace and status.healthy for status in statuses):
+        return None
+    try:
+        return Loaded.model_validate(kube.service_get(OLLAMA, "/api/ps")).models
+    except LabError:
+        return None
 
 
 @dataclass(frozen=True)
@@ -319,6 +331,17 @@ def document(found: Snapshot, models: Sequence[ModelHealth] | None) -> dict[str,
                 ],
             }
             for status in found.statuses
+        ],
+        "loaded_models": None
+        if found.loaded is None
+        else [
+            {
+                "name": model.name,
+                "memory_bytes": model.size,
+                "context_length": model.context_length,
+                "expires_at": model.expires_at.isoformat() if model.expires_at else None,
+            }
+            for model in found.loaded
         ],
         "models": None
         if models is None

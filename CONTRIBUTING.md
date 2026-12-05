@@ -61,7 +61,7 @@ src/llm_bonsai/           the package behind the `llm-bonsai` command
                           host records in the cluster), access (the URLs, from both), toml_file (strict,
                           versioned TOML, shared with eval suites)
   models/                 records, one module per context: base, lab, kube, gateway, usage, langfuse
-  clients/                shell, Kube (pinned kubectl/helm), port-forward tunnels, Gateway, Langfuse, and
+  clients/                shell, Kube (pinned kubectl/helm), port-forward tunnels, Gateway, Langfuse, Ollama, and
                           Lab: the clients one command uses, closed (with its port-forwards) when it ends
   core/                   the domains, free of the CLI: chat, connect, status, logs, debug, usage, teams, pages, ollama, assistant,
                           remote (where the platform runs, and the lab host over SSH), workstations (`join`: certificates of their own),
