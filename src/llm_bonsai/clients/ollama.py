@@ -14,6 +14,7 @@ from llm_bonsai.clients.tunnels import Tunnels
 from llm_bonsai.errors import LabError
 from llm_bonsai.models.ollama import PullProgress
 
+CHECK_TAG = "Check the name and its tag on https://ollama.com/library"
 # Loading a model reads it from disk into memory: seconds for a small one, more on a slow disk.
 LOAD_TIMEOUT_S = 300
 
@@ -31,13 +32,13 @@ class Ollama:
         with self.http() as http, http.stream("POST", "/api/pull", json={"model": model}) as response:
             if response.is_error:
                 response.read()
-                raise LabError(f"Ollama refused to pull {model}: {error_of(response)}")
+                raise LabError(f"Ollama refused to pull {model}: {error_of(response)}. {CHECK_TAG}")
             for line in response.iter_lines():
                 if not line.strip():
                     continue
                 progress = PullProgress.model_validate_json(line)
                 if progress.error:
-                    raise LabError(f"Ollama couldn't pull {model}: {progress.error}")
+                    raise LabError(f"Ollama couldn't pull {model}: {progress.error}. {CHECK_TAG}")
                 yield progress
 
     def delete(self, model: str) -> None:
@@ -50,10 +51,17 @@ class Ollama:
 
     def load(self, model: str) -> None:
         """Load a model into memory without generating anything: a generate request with no prompt."""
+        self._generate(model, {})
+
+    def unload(self, model: str) -> None:
+        """Free the memory a loaded model holds: deleting it from disk doesn't, until its keep-alive runs out."""
+        self._generate(model, {"keep_alive": 0})
+
+    def _generate(self, model: str, options: dict[str, object]) -> None:
         with self.http() as http:
-            response = http.post("/api/generate", json={"model": model}, timeout=LOAD_TIMEOUT_S)
+            response = http.post("/api/generate", json={"model": model, **options}, timeout=LOAD_TIMEOUT_S)
         if response.is_error:
-            raise LabError(f"Ollama couldn't load {model}: {error_of(response)}")
+            raise LabError(f"Ollama couldn't load or unload {model}: {error_of(response)}")
 
 
 def error_of(response: httpx.Response) -> str:

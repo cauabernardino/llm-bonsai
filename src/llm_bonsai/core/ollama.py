@@ -12,13 +12,19 @@ from llm_bonsai.models.ollama import Listed, Loaded, LoadedModel, LocalModel
 
 
 def same_model(tag: str) -> str:
-    """A tag as Ollama names it: without a version, it's `:latest`."""
-    return tag if ":" in tag else f"{tag}:latest"
+    """A tag as Ollama compares them: case aside, and `:latest` without a version. A registry's port
+    (host:port/name) isn't a version."""
+    name = tag.lower()
+    return name if ":" in name.rsplit("/", 1)[-1] else f"{name}:latest"
 
 
 def local_models(kube: Kube, timeout_s: int = 10) -> list[LocalModel]:
     """The models Ollama has on disk, through the API server: no port-forward."""
     return list(Listed.model_validate(kube.service_get(OLLAMA, "/api/tags", timeout_s)).models)
+
+
+def is_loaded(kube: Kube, model: str) -> bool:
+    return any(same_model(loaded.name) == same_model(model) for loaded in loaded_models(kube))
 
 
 def loaded_models(kube: Kube) -> list[LoadedModel]:

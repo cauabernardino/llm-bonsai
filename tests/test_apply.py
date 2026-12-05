@@ -11,6 +11,9 @@ from typer.testing import CliRunner
 from llm_bonsai import __version__
 from llm_bonsai.cli import app
 from llm_bonsai.clients.kube import Kube
+from llm_bonsai.clients.lab import Lab
+from llm_bonsai.clients.ollama import Ollama
+from llm_bonsai.commands.apply import warm_up
 from llm_bonsai.config import host_config, lab_config
 from llm_bonsai.config.access import Access
 from llm_bonsai.config.host_config import HostSettings, Publish
@@ -664,3 +667,21 @@ def test_a_record_edited_by_hand_into_something_else_reruns_its_step_rather_than
     recorded = {**as_recorded(wanted(LabConfig(), LOCAL)), "ollama": "not json {"}
     [change] = apply.plan(wanted(LabConfig(), LOCAL), recorded)
     assert change.step == "ollama" and change.differences[0].startswith('the record: "not json {" → {')
+
+
+def test_the_warm_up_loads_the_model_and_a_failure_is_only_a_warning(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    loaded: list[str] = []
+
+    def load(self: Ollama, model: str) -> None:
+        if model == "broken:1b":
+            raise LabError("Ollama couldn't load or unload broken:1b: model not found")
+        loaded.append(model)
+
+    monkeypatch.setattr(Ollama, "load", load)
+    lab = Lab(LabLocation(home=tmp_path, kube_context="lab-ctx"))
+    warm_up(lab, "qwen2.5:1.5b")
+    assert loaded == ["qwen2.5:1.5b"] and "qwen2.5:1.5b loaded in" in capsys.readouterr().out
+    warm_up(lab, "broken:1b")  # doesn't raise: the platform is installed, and the first request loads it anyway
+    assert "warning: couldn't load broken:1b ahead of the first request" in capsys.readouterr().err

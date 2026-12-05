@@ -1,6 +1,6 @@
 # Using the platform yourself
 
-The probes show one thing each. This page is for poking at the platform directly: chatting with the model, calling the gateway, reading its usage, writing your own eval suites, and querying its metrics. The URLs are the defaults with local exposure, where `llm-bonsai ui` forwards the pages to `localhost`; [the lab config](configuration.md#the-lab-config) moves their ports. With network exposure, use the URLs `ui` lists instead, `https://gateway.<domain>:<port>` and so on, and trust `ca.crt` from the lab home ([Installing, step 8](install.md#6-trust-the-ca)).
+The probes show one thing each. This page is for poking at the platform directly: chatting with the model, managing Ollama's models, calling the gateway, reading its usage, writing your own eval suites, and querying its metrics. The URLs are the defaults with local exposure, where `llm-bonsai ui` forwards the pages to `localhost`; [the lab config](configuration.md#the-lab-config) moves their ports. With network exposure, use the URLs `ui` lists instead, `https://gateway.<domain>:<port>` and so on, and trust `ca.crt` from the lab home ([Installing, step 8](install.md#6-trust-the-ca)).
 
 ## Chat with the model
 
@@ -33,6 +33,25 @@ You type at a `›` prompt; what you send moves to the right, and each reply com
 - Anything starting with `/` is a command and never reaches the model.
 - Keys you press while a reply streams aren't echoed into it; they show up at the next prompt.
 - Each turn is a normal request with your own key: the lab config's first member, `lab/<you>` from `config init`. It counts against that team's limits and budget. `--as` picks another [team or member](configuration.md#teams), or a probe team such as `support-bot`, which is also the default when the lab config has no members. Langfuse and the gateway see that team or member as the user, and the whole conversation as one **Langfuse session** (`metadata.session_id`). `--model` picks another model group; the default is the first chat group the key may use, an Ollama one when it may use any.
+
+## Ollama's models
+
+`models ls` lists what Ollama has on disk, against the model groups that use it; `models ps`, what's loaded now.
+
+```
+$ llm-bonsai models ls
+ model                     on disk   model groups
+ nomic-embed-text:latest   262 MiB   embed
+ qwen2.5:1.5b              940 MiB   chat-small
+
+1.2 GiB on disk, of the volume's 5.0 GiB.
+$ llm-bonsai models ps
+ model                      memory   context   unloads
+ qwen2.5:1.5b              1.3 GiB     4,096   in 20 h
+ nomic-embed-text:latest   371 MiB     2,048   in 20 h
+```
+
+To try a model before you add a group for it, `models pull qwen2.5:3b` downloads it with progress; a group that names it serves it after `apply`. `models rm` deletes one no group uses, and unloads it first if it's in memory. What each loaded model costs, and the `[ollama]` settings that change it, are in [the memory budget](memory.md#ollamas-memory).
 
 ## Talk to the gateway
 

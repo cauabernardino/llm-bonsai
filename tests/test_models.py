@@ -118,3 +118,53 @@ def test_rm_refuses_a_model_a_group_still_uses(monkeypatch: pytest.MonkeyPatch, 
     refused = CliRunner().invoke(app, ["models", "rm", "nomic-embed-text:latest"])
     assert isinstance(refused.exception, LabError) and "embed use nomic-embed-text:latest" in str(refused.exception)
     assert deleted == []
+
+
+@pytest.mark.parametrize(
+    ("declared", "listed"),
+    [
+        ("Qwen2.5:1.5B", "qwen2.5:1.5b"),
+        ("nomic-embed-text", "nomic-embed-text:latest"),
+        ("localhost:5000/m", "localhost:5000/m:latest"),
+    ],
+)
+def test_tags_match_as_ollama_compares_them(declared: str, listed: str) -> None:
+    assert ollama.same_model(declared) == ollama.same_model(listed)
+
+
+def test_a_pull_ollama_refuses_outright_says_to_check_the_tag() -> None:
+    def refused(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(400, json={"error": "invalid model name"})
+
+    with pytest.raises(LabError, match=r"refused to pull bad name: invalid model name\. Check the name"):
+        list(FakeOllama(refused).pull("bad name"))
+
+
+def test_rm_asks_first_and_unloads_a_loaded_model_before_deleting_it(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("LLM_BONSAI_HOME", str(tmp_path))
+    done: list[str] = []
+
+    def unload(self: Ollama, model: str) -> None:
+        done.append(f"unload {model}")
+
+    def delete(self: Ollama, model: str) -> None:
+        done.append(f"delete {model}")
+
+    monkeypatch.setattr(Ollama, "unload", unload)
+    monkeypatch.setattr(Ollama, "delete", delete)
+
+    def loaded(kube: Kube, model: str) -> bool:
+        return True
+
+    def on_this_machine(self: Kube) -> None:
+        return None
+
+    monkeypatch.setattr(ollama, "is_loaded", loaded)
+    monkeypatch.setattr(Kube, "remote_host", on_this_machine)
+    kept = CliRunner().invoke(app, ["models", "rm", "qwen2.5:0.5b"], input="n\n")
+    assert kept.exit_code == 1 and "Delete qwen2.5:0.5b from Ollama?" in kept.output and done == []
+    deleted = CliRunner().invoke(app, ["models", "rm", "qwen2.5:0.5b"], input="y\n")
+    assert deleted.exit_code == 0, deleted.output
+    assert done == ["unload qwen2.5:0.5b", "delete qwen2.5:0.5b"]

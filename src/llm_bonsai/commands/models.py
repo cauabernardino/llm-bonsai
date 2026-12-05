@@ -57,7 +57,7 @@ def ps(ctx: typer.Context) -> None:
         context = f"{model.context_length:,}" if model.context_length else "–"
         table.add_row(model.name, size(model.size), context, until)
     report.show(table)
-    report.note("Memory includes each model's KV cache: its context, times OLLAMA_NUM_PARALLEL.")
+    report.note("Memory includes each model's KV cache: its context, times OLLAMA_NUM_PARALLEL for a chat model.")
 
 
 def unloads(when: datetime, now: datetime) -> str:
@@ -89,8 +89,13 @@ def pull(ctx: typer.Context, model: MODEL) -> None:
 
 
 @app.command("rm")
-def rm(ctx: typer.Context, model: MODEL) -> None:
-    """Delete a model from Ollama's disk. One a model group still uses is refused: `apply` would pull it again."""
+def rm(
+    ctx: typer.Context,
+    model: MODEL,
+    yes: Annotated[bool, typer.Option("--yes", "-y", help="Delete without asking.")] = False,
+) -> None:
+    """Delete a model from Ollama's disk, unloading it first if it's in memory. One a model group still uses is
+    refused: `apply` would pull it again."""
     lab = lab_of(ctx)
     using = ollama.users(lab.config, model)
     if using:
@@ -98,5 +103,10 @@ def rm(ctx: typer.Context, model: MODEL) -> None:
             f"{', '.join(using)} use {model}: remove {'that group' if len(using) == 1 else 'those groups'} from "
             "bonsai.toml and `llm-bonsai apply` first"
         )
+    where = on_lab_host(lab)
+    if not yes:
+        typer.confirm(f"Delete {model} from Ollama{where}? `models pull` downloads it again.", abort=True)
+    if ollama.is_loaded(lab.kube, model):
+        lab.ollama.unload(model)  # deleting it alone leaves it in memory until its keep-alive runs out
     lab.ollama.delete(model)
-    report.line(("✓ ", "bold green"), f"deleted {model} from Ollama{on_lab_host(lab)}")
+    report.line(("✓ ", "bold green"), f"deleted {model} from Ollama{where}")
