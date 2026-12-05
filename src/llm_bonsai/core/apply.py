@@ -117,11 +117,19 @@ def plan(
         if want is None and had is None:
             continue
         if force or want != had:
-            changed = differences(json.loads(had), json.loads(want)) if had and want else []
+            changed = differences(decoded(had), decoded(want)) if had and want else []
             found.append(
                 Change(step, had is not None, want is None, forced=force and want == had, differences=tuple(changed))
             )
     return found
+
+
+def decoded(record: str) -> object:
+    """A step's record; one that isn't JSON, edited by hand, shows whole rather than stopping `apply`."""
+    try:
+        return json.loads(record)
+    except ValueError:
+        return record
 
 
 # Inputs recorded by checksum: a change says so, never what they hold.
@@ -153,7 +161,7 @@ def differences(before: object, after: object, where: str = "") -> list[str]:
         and FILE_HASH.fullmatch(after)
     ):
         return [f"{where}: changed in this llm-bonsai"]
-    return [f"{where}: {shown(before)} → {shown(after)}"]
+    return [f"{where or 'the record'}: {shown(before)} → {shown(after)}"]
 
 
 MISSING = object()

@@ -4,7 +4,7 @@ Find the symptom, check the cause, apply the fix. `llm-bonsai host check` catche
 
 When a piece isn't ready, `llm-bonsai status` says why: how its container last ended (`OOMKilled`, or `Error` with an exit code) and the latest warnings Kubernetes recorded about its pods. `llm-bonsai logs <piece>` prints what it logs, and `--previous` what it printed before it last exited; `status --models` asks each Ollama model group, through the gateway, whether it answers.
 
-To report a bug, `llm-bonsai debug bundle llm-bonsai-debug.tgz` gathers the platform's workloads, events, logs (the last 2,000 lines of each container, and of its previous run), Helm releases, what `apply` recorded and the versions, in one file only you can read. It leaves out Secrets and ConfigMaps and redacts environment values; read the logs before you attach it to an issue.
+To report a bug, `llm-bonsai debug bundle llm-bonsai-debug.tgz` gathers the platform's workloads, events, logs (the last 2,000 lines of each container, and of its previous run), Helm releases, what `apply` recorded and the versions, in one file only you can read. It leaves out Secrets and every ConfigMap but llm-bonsai's own records, which include your `bonsai.toml`, and redacts environment values; read the logs before you attach it to an issue.
 
 The `kubectl` commands below assume the lab host. From a workstation, add `--kubeconfig ~/.config/llm-bonsai/kubeconfig --context llm-bonsai` (the lab home's kubeconfig and the platform's context), as the hints the CLI prints already do.
 

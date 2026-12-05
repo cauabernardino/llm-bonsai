@@ -2,6 +2,7 @@
 
 import json
 import stat
+import sys
 import tarfile
 from pathlib import Path
 from typing import Any
@@ -19,7 +20,12 @@ LITELLM_POD = {
     "metadata": {
         "name": "litellm-1",
         "namespace": "gateway",
-        "annotations": {debug.LAST_APPLIED: '{"env": [{"value": "sk-master"}]}', "keep": "me"},
+        "annotations": {
+            debug.LAST_APPLIED: '{"env": [{"value": "sk-master"}]}',
+            "checksum/config": "8f3a",
+            "llm-bonsai/provider-keys": "c0ffee",
+            "keep": "me",
+        },
         "managedFields": [{"manager": "helm"}],
     },
     "spec": {
@@ -43,6 +49,7 @@ def test_env_values_and_kubectls_copy_of_the_object_are_left_out() -> None:
     assert "sk-master" not in found and debug.REDACTED in found
     assert "litellm-db" in found  # a Secret's name says where from, not what
     assert '"keep": "me"' in found and "managedFields" not in found
+    assert "checksum/config" not in found and "c0ffee" not in found
 
 
 def test_each_container_with_its_restarts_init_ones_first() -> None:
@@ -64,6 +71,8 @@ class FakeKube(Kube):
         if namespace == "gateway" and args[:2] == ("get", debug.KINDS):
             return json.dumps({"items": [LITELLM_POD]})
         if namespace == "gateway" and args[0] == "logs":
+            if args[3] == "migrate":
+                raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")  # not every log is UTF-8
             return f"{args[3]} log{' (previous)' if '--previous' in args else ''}\n"
         raise LabError(f"`kubectl {' '.join(args)}` exited with 1:\nno answer")
 
@@ -79,7 +88,10 @@ def test_a_bundle_holds_what_it_could_read_and_lists_the_rest(tmp_path: Path) ->
     assert "gateway/logs/litellm-1/migrate.previous.log" not in found.files  # it never restarted
     assert "sk-master" not in found.files["gateway/objects.json"].decode()
     assert any(error.startswith("helm.json: helm: cluster unreachable") for error in found.errors)
-    assert not any("secret" in " ".join(call) or "configmaps" in " ".join(call) for call in kube.calls)
+    assert any(error.startswith("gateway/logs/litellm-1/migrate.log: 'utf-8' codec") for error in found.errors)
+    assert not any("secret" in call or "secrets" in call for call in kube.calls)
+    configmaps = {call[2] for call in kube.calls if "configmap" in call}
+    assert configmaps <= {"llm-bonsai-applied", "llm-bonsai-lab-config", "llm-bonsai-host"}  # its own only
 
     path = tmp_path / "bundle.tgz"
     debug.write(found, path)
@@ -88,8 +100,10 @@ def test_a_bundle_holds_what_it_could_read_and_lists_the_rest(tmp_path: Path) ->
         names = tar.getnames()
         assert all(name.startswith("bundle/") for name in names)
         assert "bundle/errors.txt" in names and "bundle/README.txt" in names
-    with pytest.raises(FileExistsError):
+    with pytest.raises(LabError, match="can't write"):
         debug.write(found, path)  # never over a file already there
+    with pytest.raises(LabError, match="can't write"):
+        debug.write(found, tmp_path / "missing" / "bundle.tgz")
 
 
 def test_an_unexpected_error_ends_with_the_traceback_and_how_to_report_it(
@@ -98,10 +112,17 @@ def test_an_unexpected_error_ends_with_the_traceback_and_how_to_report_it(
     def broken(*args: Any, **kwargs: Any) -> None:
         raise KeyError("oops")
 
+    printed: list[str] = []
+
+    def excepthook(kind: type[BaseException], error: BaseException, traceback: object) -> None:
+        printed.append(f"traceback of {kind.__name__}")
+        print(printed[-1], file=sys.stderr)
+
     monkeypatch.setattr(cli, "app", broken)
+    monkeypatch.setattr(sys, "excepthook", excepthook)  # typer installs its own only when its app runs
     with pytest.raises(SystemExit) as exited:
         cli.main()
-    assert exited.value.code == 1
+    assert exited.value.code == 1 and printed == ["traceback of KeyError"]
     err = capsys.readouterr().err
-    assert "KeyError" in err and err.index("KeyError") < err.index("debug bundle")
+    assert err.index("traceback of KeyError") < err.index("debug bundle")
     assert cli.ISSUES in err.replace("\n", "")

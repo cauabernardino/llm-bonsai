@@ -21,12 +21,13 @@ from llm_bonsai.catalog import COMPONENTS, INGRESS_NAMESPACE
 from llm_bonsai.clients.kube import Kube
 from llm_bonsai.config.host_config import FACTS_CONFIGMAP
 from llm_bonsai.core.install import applied
+from llm_bonsai.core.install.infra import PROVIDER_KEYS_CHECKSUM
 from llm_bonsai.core.status import document, snapshot
 from llm_bonsai.errors import LabError
 from llm_bonsai.models.kube import Pod
 
 NAMESPACES = sorted({component.namespace for component in COMPONENTS} | {INGRESS_NAMESPACE})
-# Secrets and ConfigMaps stay out: they're where credentials live.
+# Secrets and ConfigMaps stay out, but for llm-bonsai's own records (applied.json): they're where credentials live.
 KINDS = "deployments,statefulsets,daemonsets,jobs,pods,services,persistentvolumeclaims,ingresses"
 LOG_LINES = 2000  # per container
 REDACTED = "<redacted>"
@@ -38,16 +39,16 @@ A debug bundle from llm-bonsai {__version__}.
 
 status.json      what `llm-bonsai status --format json` shows
 versions.json    llm-bonsai, kubectl and helm, and the version that applied the platform
-applied.json     what each `apply` step last applied (credentials by checksum), the shared lab config, and what
-                 the lab host publishes
+applied.json     what each `apply` step last applied (credentials by checksum), the shared lab config (bonsai.toml,
+                 comments and all) and what the lab host publishes: llm-bonsai's own ConfigMaps
 helm.json        the Helm releases
 nodes.json       the node
 <namespace>/     objects.json (the workloads, env values redacted), events.txt, and logs/<pod>/<container>.log
                  (.previous.log: before the container last restarted), the last {LOG_LINES} lines of each
 errors.txt       what couldn't be read
 
-No Secrets or ConfigMaps are in it, and environment values are replaced with {REDACTED}. The logs are the
-components' own output: read them before you share the bundle.
+No Secrets are in it, nor ConfigMaps but llm-bonsai's own; environment values are replaced with {REDACTED}, and
+checksum annotations left out. The logs are the components' own output: read them before you share the bundle.
 """
 
 
@@ -65,10 +66,16 @@ def redact(value: object) -> object:
         if key == "env" and isinstance(item, list):
             found[key] = [hidden(var) for var in cast(list[object], item)]
         elif key == "annotations" and isinstance(item, dict):
-            found[key] = {name: note for name, note in cast(dict[str, object], item).items() if name != LAST_APPLIED}
+            found[key] = {name: note for name, note in cast(dict[str, object], item).items() if not fingerprint(name)}
         else:
             found[key] = redact(item)
     return found
+
+
+def fingerprint(annotation: str) -> bool:
+    """kubectl apply's copy of the object, which repeats its env values, and the checksums charts and the litellm step
+    put on pods: one-way, but enough to confirm a guessed key."""
+    return annotation in (LAST_APPLIED, PROVIDER_KEYS_CHECKSUM) or annotation.startswith("checksum/")
 
 
 def hidden(var: object) -> object:
@@ -100,8 +107,8 @@ class Bundle:
     def add(self, path: str, read: Callable[[], object]) -> None:
         try:
             content = read()
-        except LabError as error:
-            self.errors.append(f"{path}: {' '.join(str(error).split())}")
+        except Exception as error:  # a broken platform is when a bundle is wanted: one bad read mustn't end it
+            self.errors.append(f"{path}: {' '.join(str(error).split()) or type(error).__name__}")
             return
         text = content if isinstance(content, str) else json.dumps(content, indent=2, default=str)
         self.files[path] = text.encode()
@@ -118,7 +125,7 @@ def gather(kube: Kube, on_namespace: Callable[[str], None] = ignore) -> Bundle:
     bundle.add("status.json", lambda: {"context": kube.location.kube_context, **document(snapshot(kube), None)})
     bundle.add("versions.json", lambda: versions(kube))
     bundle.add("applied.json", lambda: {
-        "steps": applied.recorded(kube),
+        "steps": {step: json.loads(record) for step, record in applied.recorded(kube).items()},
         "applied_by": applied.applied_by(kube),
         "lab_config": kube.configmap_data(applied.NAMESPACE, applied.CONFIG_CONFIGMAP),
         "lab_host": kube.configmap_data(applied.NAMESPACE, FACTS_CONFIGMAP),
@@ -167,10 +174,17 @@ def write(bundle: Bundle, path: Path) -> None:
     if bundle.errors:
         files["errors.txt"] = ("\n".join(bundle.errors) + "\n").encode()
     folder = path.name.removesuffix(".gz").removesuffix(".tgz").removesuffix(".tar") or "llm-bonsai-debug"
-    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)  # never over a file already there
-    with os.fdopen(descriptor, "wb") as out, tarfile.open(fileobj=out, mode="w:gz") as tar:
-        now = time.time()
-        for name, content in sorted(files.items()):
-            entry = tarfile.TarInfo(f"{folder}/{name}")
-            entry.size, entry.mtime, entry.mode = len(content), int(now), 0o600
-            tar.addfile(entry, io.BytesIO(content))
+    try:
+        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)  # never over a file already there
+    except OSError as error:
+        raise LabError(f"can't write {path}: {error.strerror}") from error
+    try:
+        with os.fdopen(descriptor, "wb") as out, tarfile.open(fileobj=out, mode="w:gz") as tar:
+            now = time.time()
+            for name, content in sorted(files.items()):
+                entry = tarfile.TarInfo(f"{folder}/{name}")
+                entry.size, entry.mtime, entry.mode = len(content), int(now), 0o600
+                tar.addfile(entry, io.BytesIO(content))
+    except OSError as error:
+        path.unlink(missing_ok=True)  # half a bundle would only block the next try
+        raise LabError(f"can't write {path}: {error.strerror or error}") from error

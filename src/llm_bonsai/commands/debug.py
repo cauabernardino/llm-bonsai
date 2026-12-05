@@ -6,7 +6,7 @@ from typing import Annotated
 import typer
 
 from llm_bonsai import report
-from llm_bonsai.commands.context import lab_of
+from llm_bonsai.commands.context import lab_of, on_lab_host
 from llm_bonsai.core import debug
 from llm_bonsai.errors import LabError
 
@@ -21,12 +21,16 @@ def bundle(
     ],
 ) -> None:
     """Gather the platform's workloads, events, logs, Helm releases, what `apply` recorded and the versions into
-    one tarball, readable by you only. No Secrets or ConfigMaps go in, and environment values are redacted; the logs
-    are the components' own output, so read them before you share it."""
+    one tarball, readable by you only. No Secrets go in, nor ConfigMaps but llm-bonsai's own records, and
+    environment values are redacted; the logs are the components' own output, so read them before you share it."""
     if file.exists():
         raise LabError(f"{file} already exists: name another file, or remove it first")
-    kube = lab_of(ctx).kube
+    if not file.parent.is_dir():  # before minutes of gathering, not after
+        raise LabError(f"{file.parent} isn't a folder: name a file in one that exists")
+    lab = lab_of(ctx)
+    kube = lab.kube
     kube.require_context()
+    report.progress(f"gathering the platform{on_lab_host(lab)}…")
     found = debug.gather(kube, on_namespace=lambda namespace: report.progress(f"reading {namespace}…"))
     debug.write(found, file)
     unread = f"; {len(found.errors)} things couldn't be read, listed in errors.txt" if found.errors else ""

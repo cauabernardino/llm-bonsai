@@ -654,3 +654,9 @@ def test_a_dry_run_lists_the_differences_and_warns_of_a_scaled_gateway(
     planned = CliRunner().invoke(app, ["apply", "--dry-run"], terminal_width=200)
     assert planned.exit_code == 2
     assert 'overlay.resources.limits.memory: "2560Mi" → "3Gi"' in planned.output
+
+
+def test_a_record_edited_by_hand_into_something_else_reruns_its_step_rather_than_stopping_apply() -> None:
+    recorded = {**as_recorded(wanted(LabConfig(), LOCAL)), "ollama": "not json {"}
+    [change] = apply.plan(wanted(LabConfig(), LOCAL), recorded)
+    assert change.step == "ollama" and change.differences[0].startswith('the record: "not json {" → {')
