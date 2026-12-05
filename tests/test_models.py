@@ -12,7 +12,6 @@ from typer.testing import CliRunner
 from llm_bonsai.cli import app
 from llm_bonsai.clients import registry
 from llm_bonsai.clients.kube import Kube
-from llm_bonsai.clients.lab import Lab
 from llm_bonsai.clients.ollama import Ollama
 from llm_bonsai.config.lab_config import LabConfig, ModelGroup
 from llm_bonsai.config.location import LabLocation
@@ -177,6 +176,7 @@ def test_rm_asks_first_and_unloads_a_loaded_model_before_deleting_it(
     [
         ("qwen2.5:3b", "https://registry.ollama.ai/v2/library/qwen2.5/manifests/3b"),
         ("all-minilm", "https://registry.ollama.ai/v2/library/all-minilm/manifests/latest"),
+        ("qwen2.5", "https://registry.ollama.ai/v2/library/qwen2.5/manifests/latest"),  # a dot, but no host
         ("someone/tuned:q4", "https://registry.ollama.ai/v2/someone/tuned/manifests/q4"),
         ("hf.co/bartowski/Llama-3.2-1B-GGUF:Q4_K_M", "https://hf.co/v2/bartowski/Llama-3.2-1B-GGUF/manifests/Q4_K_M"),
     ],
@@ -188,31 +188,62 @@ def test_a_tags_manifest_is_where_ollama_pull_finds_it(model: str, url: str) -> 
 QWEN_3B = Manifest.model_validate(
     {
         "layers": [
-            {"mediaType": "application/vnd.ollama.image.model", "size": 1_929_903_008},
-            {"mediaType": "application/vnd.ollama.image.template", "size": 1482},
-            {"mediaType": "application/vnd.ollama.image.license", "size": 7387},
+            {"mediaType": "application/vnd.ollama.image.model", "digest": "sha256:5ee4", "size": 1_929_903_008},
+            {"mediaType": "application/vnd.ollama.image.license", "digest": "sha256:832d", "size": 7387},
+        ]
+    }
+)
+GEMMA_4B = Manifest.model_validate(
+    {
+        "layers": [
+            {"mediaType": "application/vnd.ollama.image.model", "digest": "sha256:aa", "size": 2_500_000_000},
+            {"mediaType": "application/vnd.ollama.image.projector", "digest": "sha256:bb", "size": 850_000_000},
         ]
     }
 )
 GIB = 2**30
+DEFAULTS = LabConfig()
+# The defaults as measured on 2026-12-05: on disk, and loaded.
+DEFAULT_LOCAL = [
+    LocalModel(name="qwen2.5:1.5b", size=986_062_089),
+    LocalModel(name="nomic-embed-text:latest", size=274_302_450),
+]
+DEFAULT_LOADED = [
+    LoadedModel(name="qwen2.5:1.5b", size=1_366_179_184),
+    LoadedModel(name="nomic-embed-text:latest", size=389_053_152),
+]
 
 
-def test_a_model_fits_by_its_download_on_the_volume_and_its_estimated_memory_next_to_whats_loaded() -> None:
-    loaded = [
-        LoadedModel(name="qwen2.5:1.5b", size=int(1.3 * GIB)),
-        LoadedModel(name="nomic-embed-text", size=371 * 2**20),
-    ]
-    found = ollama.fit(QWEN_3B, "qwen2.5:3b", ON_DISK, loaded, 5 * GIB, "2560Mi", cluster_memory=14 * GIB)
-    assert found.download == 1_929_903_008 + 1482 + 7387 and found.weights == 1_929_903_008
-    assert found.fits_volume and not found.on_disk and not found.too_big
-    assert found.limit_needed == "4608Mi"  # 1.66 GiB loaded + ~2.5 GiB, rounded up to half a GiB
+def test_a_model_fits_by_what_it_still_downloads_and_its_memory_next_to_the_lab_configs_models() -> None:
+    disk = ollama.Disk(free=400 * GIB, blobs=frozenset({"sha256:832d"}))  # the license, shared with qwen2.5:1.5b
+    found = ollama.fit(QWEN_3B, "qwen2.5:3b", DEFAULTS, DEFAULT_LOCAL, DEFAULT_LOADED, disk, cluster_memory=14 * GIB)
+    assert found.download == 1_929_903_008 and found.fits_disk and not found.declared and not found.too_big
+    assert found.limit_needed == "4608Mi"  # 1.6 GiB of defaults + ~2.5 GiB, rounded up to half a GiB
 
-    full = ollama.fit(QWEN_3B, "qwen2.5:3b", ON_DISK, [], 2 * GIB, "8Gi")
-    assert full.fits_volume is False and full.limit_needed is None
-    assert ollama.fit(QWEN_3B, "qwen2.5:3b", ON_DISK, [], None, "8Gi").fits_volume is None  # unknown volume
-    have = ollama.fit(QWEN_3B, "qwen2.5:1.5b", ON_DISK, loaded, 0.0, "2560Mi")
-    assert have.on_disk and have.fits_volume and have.loaded_now == 371 * 2**20  # not counting itself
-    assert ollama.fit(QWEN_3B, "qwen2.5:3b", [], [], GIB * 9, "2560Mi", cluster_memory=2 * GIB).too_big
+    # The defaults counted once loaded or not: unloaded, as estimated from their size on disk.
+    unloaded = ollama.fit(QWEN_3B, "qwen2.5:3b", DEFAULTS, DEFAULT_LOCAL, [], disk)
+    assert unloaded.limit_needed == "4608Mi"
+    assert ollama.fit(QWEN_3B, "qwen2.5:3b", DEFAULTS, [], [], ollama.Disk(GIB, frozenset())).fits_disk is False
+    assert ollama.fit(QWEN_3B, "qwen2.5:3b", DEFAULTS, [], [], None).fits_disk is None
+
+
+def test_a_declared_model_counts_once_and_a_vision_models_projector_counts_as_memory() -> None:
+    have = ollama.Disk(free=0.0, blobs=frozenset({"sha256:5ee4", "sha256:832d"}))
+    chat = LabConfig(models=(*DEFAULTS.models[1:], ModelGroup(name="chat", ollama="qwen2.5:3b", kind="chat")))
+    found = ollama.fit(QWEN_3B, "qwen2.5:3b", chat, [], [], have)
+    assert found.download == 0 and found.fits_disk and found.declared
+    assert GEMMA_4B.weights == 3_350_000_000
+    assert ollama.fit(GEMMA_4B, "gemma3:4b", DEFAULTS, [], [], None, cluster_memory=4 * GIB).too_big
+
+
+def test_ollamas_disk_is_what_its_pod_sees_with_whole_blobs_only() -> None:
+    class Pod(FakeKube):
+        def kubectl(self, *args: str, namespace: str | None = None, stdin: str | None = None) -> str:
+            assert args[:2] == ("exec", "deploy/ollama") and namespace == "models"
+            return "449940201472\nsha256-0a10\nsha256-65ec\nsha256-a8b0-partial\n"
+
+    found = ollama.disk(Pod(lambda: ""))
+    assert found.free == 449940201472 and found.blobs == {"sha256:0a10", "sha256:65ec"}
 
 
 def test_a_tag_the_registry_doesnt_know_points_at_the_library(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -220,36 +251,56 @@ def test_a_tag_the_registry_doesnt_know_points_at_the_library(monkeypatch: pytes
         return httpx.Response(404, text="not found", request=httpx.Request("GET", url))
 
     monkeypatch.setattr(httpx, "get", get)
-    with pytest.raises(LabError, match=r"no model qwen2.5:nope in Ollama's registry: .*ollama.com/library"):
+    with pytest.raises(
+        registry.NotInRegistry, match=r"no model qwen2.5:nope in Ollama's registry: .*ollama.com/library"
+    ):
         registry.manifest("qwen2.5:nope")
 
 
-def test_pull_refuses_a_download_the_volume_has_no_room_for(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def cli_pull(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, manifest: Callable[[str], Manifest], free: float
+) -> tuple[Any, list[str]]:
     monkeypatch.setenv("LLM_BONSAI_HOME", str(tmp_path))
     pulled: list[str] = []
 
-    def manifest(model: str) -> Manifest:
-        return QWEN_3B
-
-    def on_disk(kube: Kube, timeout_s: int = 10) -> list[LocalModel]:
-        return ON_DISK
-
-    def none_loaded(kube: Kube) -> list[LoadedModel]:
-        return []
-
-    def volume(kube: Kube) -> float:
-        return 2.0 * GIB
+    def disk(kube: Kube) -> ollama.Disk:
+        return ollama.Disk(free, frozenset())
 
     def pull(self: Ollama, model: str) -> Iterator[PullProgress]:
         pulled.append(model)
         return iter(())
 
+    def on_this_machine(self: Kube) -> None:
+        return None
+
     monkeypatch.setattr(registry, "manifest", manifest)
-    monkeypatch.setattr(ollama, "local_models", on_disk)
-    monkeypatch.setattr(ollama, "loaded_models", none_loaded)
-    monkeypatch.setattr(ollama, "volume_bytes", volume)
-    monkeypatch.setattr(Lab, "host_facts", None)
+    monkeypatch.setattr(ollama, "disk", disk)
     monkeypatch.setattr(Ollama, "pull", pull)
-    refused = CliRunner().invoke(app, ["models", "pull", "qwen2.5:3b"])
-    assert isinstance(refused.exception, LabError) and "1.8 GiB download" in str(refused.exception)
+    monkeypatch.setattr(Kube, "remote_host", on_this_machine)
+    return CliRunner().invoke(app, ["models", "pull", "qwen2.5:3b"]), pulled
+
+
+def test_pull_refuses_a_download_the_disk_has_no_room_for(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    def manifest(model: str) -> Manifest:
+        return QWEN_3B
+
+    refused, pulled = cli_pull(monkeypatch, tmp_path, manifest, free=1.0 * GIB)
+    assert isinstance(refused.exception, LabError) and "needs 1.8 GiB more on disk" in str(refused.exception)
     assert pulled == []
+
+
+def test_a_registry_this_machine_cant_reach_only_warns_and_ollama_pulls_anyway(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    def unreachable(model: str) -> Manifest:
+        raise LabError("couldn't reach registry.ollama.ai to look qwen2.5:3b up: [Errno 8] nodename nor servname")
+
+    pulled_anyway, pulled = cli_pull(monkeypatch, tmp_path, unreachable, free=0.0)
+    assert pulled_anyway.exit_code == 0, pulled_anyway.output
+    assert pulled == ["qwen2.5:3b"] and "pulling without checking the free disk first" in pulled_anyway.output
+
+    def unknown(model: str) -> Manifest:
+        raise registry.NotInRegistry("no model qwen2.5:3b in Ollama's registry")
+
+    refused, pulled = cli_pull(monkeypatch, tmp_path, unknown, free=0.0)
+    assert isinstance(refused.exception, registry.NotInRegistry) and pulled == []

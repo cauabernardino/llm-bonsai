@@ -63,24 +63,25 @@ Then ask whether it fits, before downloading anything:
 $ llm-bonsai models show qwen2.5:3b
 qwen2.5:3b · no model group uses it
 
-download   1.8 GiB  fits: 3.8 GiB free on Ollama's volume
-loaded    ~2.5 GiB  886 MiB left of Ollama's 2.5 GiB: to keep it loaded next to
-                    the models loaded now, [ollama] memory_limit = "4608Mi"
+download   1.8 GiB  left to download; 419.0 GiB free on the lab host's disk
+loaded    ~2.5 GiB  4.2 GiB with the lab config's models, more than Ollama's
+                    2.5 GiB: [ollama] memory_limit = "4608Mi" holds them all
 ```
 
-It reads the tag's manifest from Ollama's registry, the one `ollama pull` downloads first, from this machine: only the model's name goes out. The download is exact; the memory is an estimate (the table's limits below come from it too), the weights × 1.4 measured for the default models, and `models ps` shows the real figure once it's loaded. `models pull` checks the volume the same way and refuses a download that wouldn't fit.
+It reads the tag's manifest from Ollama's registry, the one `ollama pull` downloads first, from this machine: only the model's name goes out. The download counts only the layers Ollama doesn't have yet, against the free space Ollama's pod sees: minikube doesn't hold a volume to its claimed size, so that's the lab host's disk, shared with the rest of the cluster. The memory is an estimate, the weights × 1.4 measured for the default models, set next to the lab config's own models loaded together; `models ps` shows the real figure once it's loaded. `models pull` checks the disk the same way and refuses a download that wouldn't fit.
 
-To serve it, add a model group that names it to `bonsai.toml` and run `apply`, which pulls it if `models pull` hasn't. Some small models, with their sizes from the registry on 2026-12-05, against the defaults: 2.5 GiB for Ollama, of which `chat-small` and `embed` take 1.7 GiB loaded, and a 5 GiB volume.
+To serve it, add a model group that names it to `bonsai.toml` and run `apply`, which pulls it if `models pull` hasn't. Some small models, with their sizes from the registry on 2026-12-05, against the defaults: 2.5 GiB for Ollama, of which `chat-small` and `embed` take 1.6 GiB loaded. The limits come from `models show`'s estimate.
 
 | Model | Kind | Download | With the defaults |
 |---|---|---|---|
 | `all-minilm` | embed | 44 MiB | fits as it is |
 | `qwen2.5:0.5b` | chat | 379 MiB | fits as it is |
-| `mxbai-embed-large` | embed | 639 MiB | fits on disk; `memory_limit = "3072Mi"` keeps it loaded too |
-| `gemma3:1b` | chat | 769 MiB | fits on disk; `memory_limit = "3072Mi"` |
-| `llama3.2:1b`, `qwen3:1.7b` | chat | 1.2–1.3 GiB | fits on disk; `memory_limit = "3584Mi"` |
-| `qwen2.5:3b`, `llama3.2:3b` | chat | 1.8–1.9 GiB | fits on disk; `memory_limit = "4608Mi"` |
-| `phi4-mini`, `gemma3:4b` | chat | 2.3–3.2 GiB | fits on disk, but a second one wouldn't; `memory_limit = "5120Mi"` |
+| `mxbai-embed-large` | embed | 639 MiB | `memory_limit = "3072Mi"` keeps it loaded too |
+| `gemma3:1b` | chat | 769 MiB | `memory_limit = "3072Mi"` |
+| `llama3.2:1b`, `qwen3:1.7b` | chat | 1.2–1.3 GiB | `memory_limit = "3584Mi"` |
+| `qwen2.5:3b`, `llama3.2:3b` | chat | 1.8 GiB | `memory_limit = "4608Mi"` |
+| `phi4-mini` | chat | 2.3 GiB | `memory_limit = "5120Mi"` |
+| `gemma3:4b` | chat, vision | 3.1 GiB | `memory_limit = "6656Mi"`, its vision projector included |
 
 Small models rarely drive tool calls well; for an agent through `connect`, a provider's model group is the better fit ([Connect your own tools](connect.md)).
 

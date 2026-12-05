@@ -24,6 +24,11 @@ def manifest_url(model: str) -> str:
     return f"https://{host}/v2/{name}/manifests/{tag}"
 
 
+class NotInRegistry(LabError):
+    """The registry answered, and has no such tag: unlike a registry this machine can't reach, Ollama can't pull it
+    either."""
+
+
 def manifest(model: str) -> Manifest:
     url = manifest_url(model)
     try:
@@ -31,7 +36,7 @@ def manifest(model: str) -> Manifest:
     except httpx.TransportError as error:
         raise LabError(f"couldn't reach {httpx.URL(url).host} to look {model} up: {error}") from error
     if response.status_code == 404:
-        raise LabError(
+        raise NotInRegistry(
             f"no model {model} in Ollama's registry: check the name and its tag on https://ollama.com/library"
         )
     if response.is_error:

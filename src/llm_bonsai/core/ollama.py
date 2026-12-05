@@ -69,20 +69,62 @@ def undeclared_downloads(kube: Kube, config: LabConfig) -> list[str]:
 # qwen2.5:1.5b, 940 MiB on disk, took 1.3 GiB loaded; nomic-embed-text, 262 MiB, took 371 MiB.
 LOADED_PER_WEIGHT = 1.4
 HALF_GIB = 2**29
+MODELS_DIR = "/root/.ollama"  # where the chart mounts Ollama's volume
+
+
+@dataclass(frozen=True)
+class Disk:
+    """What Ollama's pod sees of its disk. minikube's volumes don't hold to their claimed size, so the free space is
+    the node's, shared with everything else on it."""
+
+    free: float
+    blobs: frozenset[str]  # the digests of the layers it has whole, as sha256:<hex>
+
+
+def disk(kube: Kube) -> Disk:
+    listed = kube.kubectl(
+        "exec", "deploy/ollama", "--", "sh", "-c",
+        f"df -B1 --output=avail {MODELS_DIR} | tail -n 1; ls {MODELS_DIR}/models/blobs",
+        namespace=MODELS_NAMESPACE,
+    ).split()  # fmt: skip
+    if not listed or not listed[0].isdigit():
+        raise LabError(f"couldn't read the free space on Ollama's disk from {' '.join(listed[:3])!r}")
+    whole = {name.replace("sha256-", "sha256:", 1) for name in listed[1:] if not name.endswith("-partial")}
+    return Disk(float(listed[0]), frozenset(whole))
+
+
+def memory_of(config: LabConfig, local: Sequence[LocalModel], loaded: Sequence[LoadedModel]) -> float:
+    """What the lab config's models take loaded together: as measured when one is loaded, else estimated."""
+    on_disk = {same_model(model.name): model.size for model in local}
+    in_memory = {same_model(model.name): model.size for model in loaded}
+    declared = dict.fromkeys(same_model(group.ollama) for group in config.models if group.ollama)
+    return float(sum(in_memory.get(m) or on_disk.get(m, 0) * LOADED_PER_WEIGHT for m in declared))
 
 
 @dataclass(frozen=True)
 class Fit:
-    """Whether a model would fit Ollama as it is: its download on the volume, and its estimated memory loaded
-    next to the models loaded now."""
+    """Whether a model would fit Ollama: what it still has to download against the free disk, and its estimated
+    memory loaded next to the lab config's models, against Ollama's limit."""
 
-    download: int
+    download: int  # the layers not on disk yet
     weights: int
-    on_disk: bool  # Ollama has it already
-    volume_free: float | None  # None when the volume's size can't be read
+    disk_free: float | None  # None when Ollama's pod can't say
     memory_limit: float
-    loaded_now: float
+    declared_memory: float  # the lab config's models, loaded together
+    declared: bool  # the lab config's models include it already
     cluster_memory: float | None = None  # what `host up` gave the cluster; None when not recorded
+
+    @property
+    def loaded_estimate(self) -> float:
+        return self.weights * LOADED_PER_WEIGHT
+
+    @property
+    def fits_disk(self) -> bool | None:
+        return None if self.disk_free is None else self.download <= self.disk_free
+
+    @property
+    def memory_needed(self) -> float:
+        return self.declared_memory + (0 if self.declared else self.loaded_estimate)
 
     @property
     def too_big(self) -> bool:
@@ -90,49 +132,30 @@ class Fit:
         return self.cluster_memory is not None and self.loaded_estimate > self.cluster_memory
 
     @property
-    def loaded_estimate(self) -> float:
-        return self.weights * LOADED_PER_WEIGHT
-
-    @property
-    def fits_volume(self) -> bool | None:
-        if self.on_disk:
-            return True
-        return None if self.volume_free is None else self.download <= self.volume_free
-
-    @property
-    def memory_left(self) -> float:
-        return self.memory_limit - self.loaded_now
-
-    @property
     def limit_needed(self) -> str | None:
-        """The memory_limit that would hold it next to what's loaded now, in half GiBs; None when it already does."""
-        needed = self.loaded_now + self.loaded_estimate
-        if needed <= self.memory_limit:
+        """The memory_limit that would hold it next to the lab config's models, in half GiBs; None when it does."""
+        if self.memory_needed <= self.memory_limit:
             return None
-        halves = -(-needed // HALF_GIB)  # rounded up
+        halves = -(-self.memory_needed // HALF_GIB)  # rounded up
         return f"{int(halves * 512)}Mi"
 
 
-def fit(manifest: Manifest, model: str, local: Sequence[LocalModel], loaded: Sequence[LoadedModel],
-        volume: float | None, memory_limit: str, cluster_memory: float | None = None) -> Fit:  # fmt: skip
-    have = {same_model(m.name) for m in local}
-    limit = quantity(memory_limit) or 0.0
+def fit(
+    manifest: Manifest,
+    model: str,
+    config: LabConfig,
+    local: Sequence[LocalModel],
+    loaded: Sequence[LoadedModel],
+    found: Disk | None,
+    cluster_memory: float | None = None,
+) -> Fit:
+    have = found.blobs if found else frozenset[str]()
     return Fit(
-        download=manifest.download,
+        download=sum(layer.size for layer in manifest.layers if layer.digest not in have),
         weights=manifest.weights,
-        on_disk=same_model(model) in have,
-        volume_free=None if volume is None else volume - sum(m.size for m in local),
-        memory_limit=limit,
-        loaded_now=float(sum(m.size for m in loaded if same_model(m.name) != same_model(model))),
+        disk_free=found.free if found else None,
+        memory_limit=quantity(config.ollama.memory_limit) or 0.0,
+        declared_memory=memory_of(config, local, loaded),
+        declared=bool(users(config, model)),
         cluster_memory=cluster_memory,
     )
-
-
-def volume_bytes(kube: Kube) -> float | None:
-    """The size of Ollama's volume, where the models are kept; None when it can't be read."""
-    try:
-        claims = kube.kubectl_json("get", "pvc", namespace=MODELS_NAMESPACE)["items"]
-    except LabError:
-        return None
-    sizes = [quantity(claim.get("status", {}).get("capacity", {}).get("storage")) for claim in claims]
-    return sizes[0] if len(sizes) == 1 else None

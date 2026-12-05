@@ -43,6 +43,7 @@ class PullProgress(ApiRecord):
 
 class Layer(ApiRecord):
     media_type: str = ""
+    digest: str = ""
     size: int = 0
 
 
@@ -57,4 +58,5 @@ class Manifest(ApiRecord):
 
     @property
     def weights(self) -> int:
-        return sum(layer.size for layer in self.layers if layer.media_type.endswith(".model"))
+        """What Ollama loads into memory: the model, and a vision model's projector."""
+        return sum(layer.size for layer in self.layers if layer.media_type.endswith((".model", ".projector")))
