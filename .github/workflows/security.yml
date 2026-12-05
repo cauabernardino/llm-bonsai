@@ -35,7 +35,7 @@ jobs:
           enable-cache: false
       - name: pip-audit the lock, every group included
         run: |
-          uv export --locked --no-emit-project --format requirements-txt -o "$RUNNER_TEMP/requirements.txt"
+          uv export --locked --all-groups --no-emit-project --format requirements-txt -o "$RUNNER_TEMP/requirements.txt"
           uvx "pip-audit@$PIP_AUDIT_VERSION" --strict --disable-pip -r "$RUNNER_TEMP/requirements.txt"
 
   workflows:

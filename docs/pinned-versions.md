@@ -1,6 +1,6 @@
 # Pinned versions
 
-Everything the platform installs is pinned; nothing floats. The images of the platform's own manifests (Postgres, Valkey, Prometheus) are pinned by digest too; charts pin theirs by tag. Renovate proposes the bumps; to bump one by hand, see [where things live](../CONTRIBUTING.md#where-things-live). The last column is where each comes from, and what Renovate looks for.
+Everything the platform installs is pinned; nothing floats. The images of the platform's own manifests (Postgres, Valkey, Prometheus) are pinned by digest too; charts pin theirs by tag. Renovate proposes the bumps; to bump one by hand, see [where things live](../CONTRIBUTING.md#where-things-live). The last column is where each comes from; for the charts, images and Kubernetes, it's also what Renovate looks for.
 
 | Component | Version | From |
 |---|---|---|

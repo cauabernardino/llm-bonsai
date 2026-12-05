@@ -83,7 +83,8 @@ def pinned_table() -> dict[str, tuple[str, str]]:
 
 
 def chart_row(chart: Chart) -> tuple[str, str]:
-    return chart.version, f"`{chart.chart}` from {chart.repo}" if chart.repo else f"`{chart.chart}`"
+    source = f"`{chart.chart}` from {chart.repo}" if chart.repo else f"`{chart.chart}`"
+    return chart.version, source
 
 
 def image_row(manifest: str) -> tuple[str, str]:

@@ -26,6 +26,7 @@ from llm_bonsai.models.lab import Chart
 ACCESS = Access(publish=Publish(domain="192-0-2-1.sslip.io"))  # a documentation address (RFC 5737)
 # The Langfuse chart refuses to render unless the cluster serves the ClickHouse operator's CRDs.
 CLICKHOUSE_CRDS = ("clickhouse.com/v1alpha1/ClickHouseCluster", "clickhouse.com/v1alpha1/KeeperCluster")
+# Its main branch: a pinned commit would lack the schemas of the CRD versions the next chart bump brings.
 CRD_CATALOG = "https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json"
 MANIFESTS = (*infra.NAMESPACES, infra.POSTGRES, infra.VALKEY, infra.PROMETHEUS)
 
@@ -55,7 +56,11 @@ def render(out: Path) -> None:
     for chart, overlay, api_versions in releases:
         (out / f"{chart.release}.yaml").write_text(template(chart, overlay, api_versions))
         print(f"rendered {chart.chart} {chart.version}")
-    built = [*ingress.ca_objects(ACCESS), ingress.pages_certificate(ACCESS), *ingress.ingress_objects(ACCESS, "-")]
+    built = [
+        *ingress.ca_objects(ACCESS),
+        ingress.pages_certificate(ACCESS),
+        *ingress.ingress_objects(ACCESS, prometheus_password="unused"),  # noqa: S106 (rendered, never applied)
+    ]
     (out / "ingress.yaml").write_text("".join(f"---\n{json.dumps(item)}\n" for item in built))
 
 
