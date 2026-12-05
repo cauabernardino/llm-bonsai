@@ -54,14 +54,17 @@ The lab host publishes two ports to your network: HTTPS for every page, through 
 
 Use it only on a network you trust: on Linux, Docker opens the ports around ufw and firewalld. [Hardening](hardening.md) narrows who reaches each one.
 
-### 1. Prepare a Linux lab host
+### 1. Prepare the lab host
 
-Skip this on a Mac with Docker Desktop. The steps below were run on Debian 13, on a notebook with 16 GB. Ubuntu Server is the same, apart from the package repositories' names.
+Done once, by hand: each step needs you at the machine, or sudo. `llm-bonsai host add` checks Docker and the tools, and names what's missing. Each step ends with a one-line check. These were run on Debian 13, on a notebook with 16 GB; Ubuntu Server is the same, apart from the package repositories' names. A Mac needs only Docker Desktop, the tools, uv, and Remote Login (System Settings → General → Sharing); since `host add` uses a login `sh`, which reads `~/.profile` and not `~/.zprofile`, put Homebrew's `eval "$(/opt/homebrew/bin/brew shellenv)"` in `~/.profile` too.
 
-- **Install it without a desktop.** On 16 GB, a desktop's RAM is better spent on the platform. In Debian's installer, untick every desktop and tick "SSH server". For a web UI, see [Cockpit](#tip-manage-the-lab-host-from-a-browser).
-- **Give it a fixed address.** Reserve its IP for its MAC address in your router's DHCP settings, so the domain keeps pointing at it.
-- **Log in with a key.** From the workstation: `ssh-copy-id you@<lab host>`.
-- **Keep it awake.** A notebook that sleeps, or powers off when its lid closes, takes the platform with it:
+- **The OS, without a desktop.** On 16 GB, a desktop's RAM is better spent on the platform. In Debian's installer, untick every desktop and tick "SSH server". For a web UI, see [Cockpit](#tip-manage-the-lab-host-from-a-browser). Choose disk encryption here too ([Hardening](hardening.md)).
+  Check: `systemctl get-default` says `multi-user.target`.
+- **A fixed address.** Reserve its IP for its MAC address in your router's DHCP settings, so the domain keeps pointing at it.
+  Check: `hostname -I` shows the same address after a reboot.
+- **SSH with a key,** from the workstation: `ssh-copy-id you@<lab host>`.
+  Check, from the workstation: `ssh -o BatchMode=yes you@<lab host> true` logs in without asking.
+- **Kept awake.** A notebook that sleeps, or powers off when its lid closes, takes the platform with it:
 
   ```bash
   sudo mkdir -p /etc/systemd/logind.conf.d
@@ -72,9 +75,14 @@ Skip this on a Mac with Docker Desktop. The steps below were run on Debian 13, o
   ```
 
   A short press of the power button then does nothing, and a long one powers off cleanly.
-- **Install [Docker Engine](https://docs.docker.com/engine/install/debian/)** from Docker's repository, then let your user run it: `sudo usermod -aG docker $USER`, and log in again. The docker group is root-equivalent, like on any Docker host. To keep Docker's data on a second disk, set `{ "data-root": "/srv/docker" }` in `/etc/docker/daemon.json` before the first start; preflight measures free disk there.
-- **Harden it** once the platform runs: SSH with a key only, security updates, a firewall that sees Docker's ports, and disk encryption ([Hardening](hardening.md)). Encryption is chosen in the installer.
-- **Install the tools:** [kubectl](https://kubernetes.io/docs/tasks/tools/install-kubectl-linux/) from the Kubernetes repository, and the [helm](https://helm.sh/docs/intro/install/) and [minikube](https://minikube.sigs.k8s.io/docs/start/) release binaries, checked against their published sha256. Then [uv](https://docs.astral.sh/uv/getting-started/installation/), and the CLI: `uv tool install llm-bonsai`.
+  Check: `systemctl is-enabled sleep.target` says `masked`.
+- **[Docker Engine](https://docs.docker.com/engine/install/debian/)** from Docker's repository, usable without sudo: `sudo usermod -aG docker $USER`, then log in again. The docker group is root-equivalent, like on any Docker host. To keep Docker's data on a second disk, set `{ "data-root": "/srv/docker" }` in `/etc/docker/daemon.json` before the first start; `host check` measures free disk there.
+  Check: `docker info` works without sudo.
+- **The tools:** [kubectl](https://kubernetes.io/docs/tasks/tools/install-kubectl-linux/) from the Kubernetes repository, and the [helm](https://helm.sh/docs/intro/install/) and [minikube](https://minikube.sigs.k8s.io/docs/start/) release binaries, checked against their published sha256.
+  Check: `kubectl version --client`, `helm version --short` and `minikube version --short` show at least 1.36, 4.0 and 1.39.
+- **[uv](https://docs.astral.sh/uv/getting-started/installation/),** which `host add` installs the CLI with. `host add` runs everything through a login shell, which reads `~/.profile`, not `~/.bashrc`: uv's installer adds `~/.local/bin` there.
+  Check, from the workstation: `ssh you@<lab host> sh -lc 'command -v uv'` prints its path.
+- **Hardening,** once the platform runs: SSH with a key only, security updates, and a firewall that sees Docker's ports ([Hardening](hardening.md)).
 
 ### 2. Pick a domain
 
@@ -86,37 +94,40 @@ Every machine that uses the platform must resolve the domain, and every name und
 
 `localhost` and IP addresses are refused: the pages are served on names under the domain.
 
-### 3. On the lab host: the host config
+### 3. From the workstation: add the lab host
+
+Install the CLI, `kubectl` and `helm` on the workstation (on macOS: `brew install kubernetes-cli helm uv`, then `uv tool install llm-bonsai`). Then:
 
 ```bash
-llm-bonsai config init --host    # writes ~/.config/llm-bonsai/host.toml, commented
+llm-bonsai host add you@<lab host>    # --domain bonsai.lan for a name of your own
+llm-bonsai status                     # names the lab host, and shows the cluster
 ```
 
-Uncomment `[publish]` and set the domain:
+`host add` does the rest over SSH, through your own SSH config and agent:
 
-```toml
-[publish]
-domain = "192-168-1-20.sslip.io"
-https = 8443         # every page, over HTTPS
-kubernetes = 16443   # the Kubernetes API, for workstations
-```
+1. It checks Docker, the tools and uv on the lab host, and names any step of [the preparation](#1-prepare-the-lab-host) still missing.
+2. It installs llm-bonsai there, at this workstation's version, from PyPI. uv keeps it pinned there: `host upgrade` moves it.
+3. It writes the lab host's `host.toml`, with `[publish]` on the domain: by default the sslip.io name of the address SSH reached it on. A `host.toml` already there is kept as it is.
+4. It runs `host check` and `host up` there: the cluster, with both ports published, recorded in the cluster for workstations.
+5. It runs `join`, below, unless this workstation already joined that lab host. When this lab home reaches another one, it asks first.
 
-`config show` prints it.
+Running it again changes only what's missing. Afterwards the `host` commands run on the lab host from the workstation: `host check`, `host up`, `host down`, `host config` (opens `host.toml` in its editor there) and `host upgrade` (moves its llm-bonsai to this workstation's version). Both machines must run the same version, or the `host` commands refuse and say which to upgrade. The workstation keeps only the SSH target, in `lab-host` in its lab home; `host.toml` stays on the lab host ([ADR 0005](adr/0005-the-lab-host-over-ssh.md)).
 
-### 4. On the lab host: the cluster
+**Docker publishes the ports only when minikube creates the cluster.** On an existing cluster, `host up` warns about what `host.toml` asks for and the cluster lacks, and records what it really has. To publish, start over: `host down`, then `host up`, then `apply`. The platform's data is lost.
 
-```bash
-llm-bonsai host check        # read-only: says what to fix
-llm-bonsai host up            # creates the cluster, publishes both ports, and records them in the cluster
-```
+**By hand instead,** on the lab host: `llm-bonsai config init --host --domain <domain>`, `host check` and `host up`; then `llm-bonsai join you@<lab host>` on the workstation.
 
-That's all the lab host runs: everything else goes through the Kubernetes API, from the workstation.
+**What `join` does:**
 
-**Docker publishes the ports only when minikube creates the cluster.** On an existing cluster, `host up` warns about what `host.toml` asks for and the cluster lacks, and records what it really has. To publish, start over: `host down`, then `host up`, then `apply` from the workstation. The platform's data is lost.
+- **The private key never leaves the workstation.** `join` makes it here and sends only a certificate signing request, over SSH, to `llm-bonsai workstations add` on the lab host. That has the cluster's CA sign it, through the CertificateSigningRequest API, and binds the certificate's user, `llm-bonsai:workstation:<name>`, to the platform's admin rights.
+- **The name** defaults to this machine's host name; `--name` picks another.
+- **The certificate lasts a year.** `join` again issues a new one, and records the lab host's SSH target for the `host` commands; `llm-bonsai workstations list` shows when each expires. The old one stays valid until it expires, since both name the same user: to cut off a lost machine, use `workstations remove`.
+- **Each workstation needs a name of its own.** A name another machine already holds is refused; `--name` picks another.
+- **`join` brings the lab config too.** When this lab home has no `bonsai.toml`, `join` writes the one last applied, from whichever workstation ([shared](configuration.md#the-lab-config)). Eval suites aren't shared: copy `evals/` yourself.
 
-### 5. On the lab host: start the cluster at boot
+### 4. On the lab host: start the cluster at boot
 
-minikube creates its node container without a restart policy, so after a reboot the platform stays down. A systemd service starts it at boot and stops it cleanly at shutdown. Replace `you` with your user, and check minikube's path with `command -v minikube`. Then save the unit as `/etc/systemd/system/llm-bonsai-cluster.service`:
+minikube creates its node container without a restart policy, so after a reboot the platform stays down. A systemd service starts it at boot and stops it cleanly at shutdown. Set it up once `host add` has created the cluster: before that, `minikube start` would create one without `host.toml`'s ports. Replace `you` with your user, and check minikube's path with `command -v minikube`. Then save the unit as `/etc/systemd/system/llm-bonsai-cluster.service`:
 
 ```ini
 [Unit]
@@ -142,23 +153,7 @@ WantedBy=multi-user.target
 sudo systemctl daemon-reload && sudo systemctl enable --now llm-bonsai-cluster.service
 ```
 
-### 6. On the workstation: join
-
-Install the CLI, `kubectl` and `helm` on the workstation (`brew install kubernetes-cli helm uv` on macOS), and make sure you can SSH to the lab host. Then:
-
-```bash
-llm-bonsai join you@<lab host>    # a certificate of this workstation's own, in ~/.config/llm-bonsai/kubeconfig
-llm-bonsai status                 # names the lab host, and shows the cluster
-```
-
-- **The private key never leaves the workstation.** `join` makes it here and sends only a certificate signing request, over SSH, to `llm-bonsai workstations add` on the lab host. That has the cluster's CA sign it, through the CertificateSigningRequest API, and binds the certificate's user, `llm-bonsai:workstation:<name>`, to the platform's admin rights.
-- **The name** defaults to this machine's host name; `--name` picks another.
-- **The certificate lasts a year.** `join` again issues a new one; `llm-bonsai workstations list` shows when each expires. The old one stays valid until it expires, since both name the same user: to cut off a lost machine, use `workstations remove`.
-- **Each workstation needs a name of its own.** A name another machine already holds is refused; `--name` picks another.
-- **`join` brings the lab config too.** When this lab home has no `bonsai.toml`, `join` writes the one last applied, from whichever workstation ([shared](configuration.md#the-lab-config)). Eval suites aren't shared: copy `evals/` yourself.
-- **On the lab host, `llm-bonsai` must be on the PATH of a login shell.** `uv tool install` puts it in `~/.local/bin`, which Debian's `~/.profile` adds.
-
-### 7. On the workstation: the platform
+### 5. On the workstation: the platform
 
 ```bash
 llm-bonsai apply              # the platform, plus its ingress step: Traefik, the platform's CA, an Ingress per page
@@ -171,7 +166,7 @@ The platform runs on its defaults. To change its model groups, teams or ports, s
 - **The credentials stay in the cluster.** `apply` generates them into a Secret there ([Credentials](configuration.md#credentials)), and saves the platform's CA as `ca.crt` in the workstation's lab home.
 - **The ingress step** installs Traefik in the `ingress` namespace, serving the HTTPS port only. It adds the platform's CA in cert-manager, which signs a certificate for the three pages, and an Ingress per page. Prometheus has no login of its own, so it gets basic auth, with a password generated into the credentials as `PROMETHEUS_PASSWORD`. `teardown` keeps Traefik and the CA, so clients go on trusting the same CA after a rebuild.
 
-### 8. Trust the CA
+### 6. Trust the CA
 
 The pages' certificate is signed by the platform's CA, `ca.crt` in the lab home. The CA may only sign names under your domain, but it's still safer to trust it in one browser profile, or per program, than system-wide:
 
@@ -193,14 +188,14 @@ A browser on macOS that says "Unable to connect" while `curl` works needs the Lo
   - `apply` and the probes say once where they run; the probes add that their timings include the network.
   - `teardown` and `apply --prune` name the lab host in their question.
   - When the lab host doesn't answer, you get one message asking whether it's on, awake and on this network.
-- **Only the lab host drives minikube and Docker:** `host check`, `host up` and `host down` run there. `teardown` works from anywhere, but only on the lab host can it delete what the cluster leaves on its node.
+- **Only the lab host drives minikube and Docker.** From a workstation, the `host` commands run there over SSH. `teardown` works from anywhere, but only on the lab host can it delete what the cluster leaves on its node.
 - **Each workstation has a certificate of its own,** with the platform's admin rights. Every kubectl and helm call goes through its kubeconfig, and so do the probes' port-forwards. If a workstation is lost, `llm-bonsai workstations remove <name>` from any other machine revokes it: its certificate no longer grants anything.
 - **The context keeps its name.** If the lab host sets `LLM_BONSAI_CONTEXT`, set the same on the workstation.
 - **Every machine shares the credentials.** They're in the cluster, so a second workstation needs only to `join`. `credentials show NAME` prints one.
 
 ### Changing the domain
 
-Edit `domain` in the lab host's `host.toml`, and run `host up` there to record it. No new cluster is needed. The workstation's kubeconfig names the old domain, so `join` again from the workstation. Then `apply` from there: the CA, the certificate, Langfuse's login and the gateway's URL all follow the domain. Trust the new `ca.crt`.
+Edit `domain` in the lab host's `host.toml` (`host config` from the workstation), and run `host up` to record it. No new cluster is needed. The workstation's kubeconfig names the old domain, so `join` again from the workstation. Then `apply` from there: the CA, the certificate, Langfuse's login and the gateway's URL all follow the domain. Trust the new `ca.crt`.
 
 ### Back to local
 
@@ -220,6 +215,6 @@ sudo apt install cockpit     # then open https://<lab host>:9090 and log in with
 
 ## Upgrading and uninstalling
 
-- **Upgrading:** `uv tool upgrade llm-bonsai` on each machine, then `llm-bonsai apply`: it reruns the steps whose charts, images or manifests the new version changed. Upgrade every machine that applies: once a newer llm-bonsai has applied the platform, an older one refuses to (`status` shows which version applied it). The [release notes](https://github.com/cauabernardino/llm-bonsai/releases) say when a release needs more; `uv tool install llm-bonsai==0.4.0` pins a release.
+- **Upgrading:** `uv tool upgrade llm-bonsai` on each workstation, and `llm-bonsai host upgrade` from one of them for the lab host. Then `llm-bonsai apply`: it reruns the steps whose charts, images or manifests the new version changed. Upgrade every machine that applies: once a newer llm-bonsai has applied the platform, an older one refuses to (`status` shows which version applied it). The [release notes](https://github.com/cauabernardino/llm-bonsai/releases) say when a release needs more; `uv tool install llm-bonsai==0.4.0` pins a release.
 - **Checking a download:** each release on GitHub carries `SHA256SUMS` and build provenance: `gh attestation verify llm_bonsai-0.4.0-py3-none-any.whl --repo cauabernardino/llm-bonsai`. PyPI shows the same provenance on each file's page.
-- **Uninstalling:** `llm-bonsai host down` on the lab host, `uv tool uninstall llm-bonsai`, then delete the lab home (`~/.config/llm-bonsai/`), which holds your own files. `host down` deletes the credentials with the cluster: `credentials backup` first, to keep them.
+- **Uninstalling:** `llm-bonsai host down`, `uv tool uninstall llm-bonsai` on each machine, then delete the lab home (`~/.config/llm-bonsai/`), which holds your own files. `host down` deletes the credentials with the cluster: `credentials backup` first, to keep them.

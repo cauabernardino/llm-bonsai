@@ -54,13 +54,22 @@ def init(
     host: Annotated[
         bool, typer.Option("--host", help="Write host.toml instead: the lab host's cluster size and published ports.")
     ] = False,
+    domain: Annotated[
+        str | None,
+        typer.Option(
+            "--domain",
+            help="With --host: publish the platform to the network on this domain, e.g. 192-168-1-20.sslip.io.",
+        ),
+    ] = None,
 ) -> None:
     """Write a commented bonsai.toml (the platform) or host.toml (the lab host) with every default, to edit.
 
     Creates the lab home if needed, and never overwrites a file.
     """
+    if domain is not None and not host:
+        raise LabError("--domain goes in host.toml: use it with --host")
     home = lab_of(ctx).location.home
-    path = host_config.write_starter(home) if host else lab_config.write_starter(home, login_name())
+    path = host_config.write_starter(home, domain) if host else lab_config.write_starter(home, login_name())
     report.line(("wrote ", "bold green"), str(path), " — edit it, then `llm-bonsai config show`")
 
 

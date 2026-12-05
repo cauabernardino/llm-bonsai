@@ -19,7 +19,7 @@ from llm_bonsai.clients.shell import run
 from llm_bonsai.commands.context import lab_of, on_lab_host
 from llm_bonsai.config import lab_config
 from llm_bonsai.config.location import KUBECONFIG
-from llm_bonsai.core import apply, workstations
+from llm_bonsai.core import apply, remote, workstations
 from llm_bonsai.core.install import applied
 from llm_bonsai.core.install.ingress import CA_CERTIFICATE, CA_FILE
 from llm_bonsai.errors import LabError
@@ -45,9 +45,14 @@ def join(
 
     Over SSH, the lab host signs a request whose private key never leaves this machine, and binds it to the
     platform's admin rights. This writes the kubeconfig, and the platform's CA if it has one, into the lab home.
-    The certificate lasts a year: joining again issues a new one. `workstations remove` revokes it.
+    The certificate lasts a year: joining again issues a new one. `workstations remove` revokes it. The lab home
+    keeps the SSH target, which the `host` commands run through.
     """
-    lab = lab_of(ctx)
+    join_lab_host(lab_of(ctx), lab_host, name, yes)
+
+
+def join_lab_host(lab: Lab, lab_host: str, name: str | None, yes: bool) -> None:
+    lab_host = remote.checked_target(lab_host)
     name = workstations.checked_name(name or workstations.default_name())
     if lab.location.on_lab_host and runs_the_lab(lab):
         raise LabError("this machine is the lab host: it drives the platform already, without joining")
@@ -64,6 +69,7 @@ def join(
     path.touch(mode=0o600)
     path.chmod(0o600)  # it holds this workstation's private key
     path.write_text(json.dumps(workstations.kubeconfig(issued, key, lab.location.kube_context), indent=2))
+    remote.remember(lab.location, lab_host)
     report.line(
         ("✓ joined ", "bold green"),
         f"as {name}, through {issued.server}; the certificate expires {issued.expires[:10]}",

@@ -86,24 +86,21 @@ all smoke checks passed
 A lab host, such as a 16 GB Linux notebook without a desktop, runs the cluster and publishes it to your network. Your laptop, the workstation, drives it over the Kubernetes API and opens its pages over HTTPS:
 
 ```bash
-# on the lab host: Docker, kubectl, helm, minikube and the CLI installed
-llm-bonsai config init --host     # host.toml: uncomment [publish]; domain = "192-168-1-20.sslip.io" needs no DNS
-llm-bonsai host check
-llm-bonsai host up                # publishes HTTPS and the Kubernetes API to your network
-
+# the lab host, prepared once by hand: SSH with your key, Docker, kubectl, helm, minikube and uv
 # on your laptop: kubectl, helm and the CLI installed
-llm-bonsai join you@<lab host>    # this laptop's own certificate, over SSH
-llm-bonsai apply                  # the platform, plus an ingress with TLS from the platform's own CA
+llm-bonsai host add you@<lab host>    # over SSH: installs the CLI there, writes its host.toml on
+                                      # <its ip>.sslip.io, creates the cluster, and joins this laptop
+llm-bonsai apply                      # the platform, plus an ingress with TLS from the platform's own CA
 llm-bonsai probe smoke
-llm-bonsai ui                     # lists the pages' URLs
-# then trust ~/.config/llm-bonsai/ca.crt in your browser (Installing, step 8)
+llm-bonsai ui                         # lists the pages' URLs
+# then trust ~/.config/llm-bonsai/ca.crt in your browser (Installing, step 6)
 ```
 
 [Installing](docs/install.md#a-lab-host-and-a-workstation) walks through each step, from preparing the lab host and picking a domain to trusting the CA. [Hardening](docs/hardening.md) then narrows who on your network reaches it.
 
 ### Notes
 
-- **On Linux:** tested end to end on Debian 13 on a 16 GB notebook without a desktop (Docker Engine 29.10, kubectl 1.37, helm 4.3, minikube 1.39). [Installing](docs/install.md#1-prepare-a-linux-lab-host) lists what to install.
+- **On Linux:** tested end to end on Debian 13 on a 16 GB notebook without a desktop (Docker Engine 29.10, kubectl 1.37, helm 4.3, minikube 1.39). [Installing](docs/install.md#1-prepare-the-lab-host) lists what to install.
 - **On macOS:** use Homebrew's `kubectl`; the one Docker Desktop ships can be too old. Tested end to end on macOS 26 on Apple Silicon (24 GB, Docker Engine 29.9, kubectl 1.37, helm 4.3, minikube 1.39).
 - **Upgrading and uninstalling:** see [Installing](docs/install.md#upgrading-and-uninstalling).
 - **Your other clusters are safe:** the platform has its own kube context, and every command names it. See [Configuration](docs/configuration.md) for that, for where the credentials live, and for changing the models, teams or ports.

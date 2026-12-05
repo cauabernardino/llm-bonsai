@@ -13,6 +13,8 @@ from llm_bonsai.errors import LabError
 DEFAULT_CONTEXT = "llm-bonsai"
 # In a workstation's lab home, written by `join`: how this machine reaches a platform running on another one.
 KUBECONFIG = "kubeconfig"
+# Also there, written by `join` or `host add`: the lab host's SSH target, which the `host` commands run through.
+LAB_HOST = "lab-host"
 PACKAGE = Path(__file__).resolve().parents[1]
 # Helm values and manifests ship inside the package. kubectl and helm need real files,
 # which pip and uv always provide: they install wheels unzipped.
@@ -56,12 +58,22 @@ class LabLocation:
         """Whether the platform's cluster runs on this machine, where minikube and Docker can reach it."""
         return self.kubeconfig is None
 
+    @property
+    def ssh_target(self) -> str | None:
+        """How to reach the lab host over SSH, such as you@192.168.1.20; None on the lab host, or before `join`
+        or `host add` recorded it."""
+        try:
+            return (self.home / LAB_HOST).read_text().strip() or None
+        except FileNotFoundError:
+            return None
+
     def require_lab_host(self, what: str) -> None:
         """Refuse `what` when this lab home drives a platform on another machine: minikube and Docker are there."""
         if not self.on_lab_host:
             raise LabError(
                 f"{what} runs on the lab host: this lab home reaches a platform on another machine "
-                f"through {self.kubeconfig}"
+                f"through {self.kubeconfig}, and has no SSH target for it; `llm-bonsai join you@<lab host>` "
+                "records one"
             )
 
 

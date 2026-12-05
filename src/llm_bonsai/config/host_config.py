@@ -202,11 +202,26 @@ disk_gb = 40
 """
 
 
-def write_starter(home: Path) -> Path:
-    """A commented host.toml with every default, for the user to edit; never over an existing one."""
+def write_starter(home: Path, domain: str | None = None) -> Path:
+    """A commented host.toml with every default, for the user to edit; never over an existing one. A `domain`
+    turns on network exposure with it."""
     path = home / FILE_NAME
     if path.exists():
         raise LabError(f"{path} already exists; edit it, or delete it to start over")
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    path.write_text(STARTER)
+    path.write_text(STARTER if domain is None else published_starter(domain))
     return path
+
+
+def checked_domain(domain: str) -> str:
+    try:
+        return network_name(domain)
+    except ValueError as error:
+        raise LabError(f"the domain {error}") from None
+
+
+def published_starter(domain: str) -> str:
+    checked_domain(domain)
+    published = STARTER.replace("# [publish]\n", "[publish]\n")
+    published = re.sub(r'^# domain = ".*"$', f'domain = "{domain}"', published, flags=re.MULTILINE)
+    return published.replace("# https = ", "https = ").replace("# kubernetes = ", "kubernetes = ")

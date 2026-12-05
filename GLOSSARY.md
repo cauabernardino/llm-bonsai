@@ -9,7 +9,7 @@ One running installation of llm-bonsai in its own cluster context: the gateway, 
 _Avoid_: lab (on its own), environment, deployment, stack
 
 **Lab host**:
-The machine that runs a platform's cluster. With network exposure, other machines use and manage the platform through it.
+The machine that runs a platform's cluster. With network exposure, other machines use and manage the platform through it. A workstation reaches it over SSH for the `host` commands, through the SSH target that `host add` or `join` recorded.
 _Avoid_: server, node (that is Kubernetes')
 
 **Workstation**:
@@ -17,11 +17,11 @@ The machine you work from: it holds the lab config and drives the platform over 
 _Avoid_: controller (that's Kubernetes'), client, remote
 
 **Host config**:
-The lab host's `host.toml`: how big its cluster is, and what it publishes to the network on which domain. Only `host up` on the lab host applies it, and records what it ran in the cluster for workstations.
+The lab host's `host.toml`: how big its cluster is, and what it publishes to the network on which domain. It stays on the lab host, where `host up` applies it and records what it ran in the cluster for workstations.
 _Avoid_: machine config, cluster config
 
 **Lab home**:
-The directory holding a machine's files for a platform: its lab config, eval suites, host config on the lab host, and kubeconfig on a workstation.
+The directory holding a machine's files for a platform: its lab config, eval suites, host config on the lab host, and kubeconfig and the lab host's SSH target (`lab-host`) on a workstation.
 _Avoid_: config dir, workspace
 
 **Shared lab config**:
