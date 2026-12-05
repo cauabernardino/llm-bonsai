@@ -69,7 +69,7 @@ required-version = ">=0.13.7,<0.14"
 
 [tool.uv.build-backend]
 # The source archive also carries what's needed to run the tests and set up a lab from it.
-source-include = ["tests/**", "docs/**", "Makefile", "CONTRIBUTING.md"]
+source-include = ["tests/**", "docs/**", "scripts/**", "Makefile", "CONTRIBUTING.md"]
 
 [build-system]
 requires = ["uv_build>=0.13.7,<0.14"]
@@ -112,7 +112,7 @@ ignore = [
 
 [tool.mypy]
 strict = true
-files = ["src", "tests"]
+files = ["src", "tests", "scripts"]
 plugins = ["pydantic.mypy"]
 
 [tool.pydantic-mypy]

@@ -1,7 +1,7 @@
 # Shortcuts for the common flows. The CLI is the real interface: `uv run llm-bonsai --help`.
 CLI := uv run llm-bonsai
 
-.PHONY: help preflight cluster up down nuke smoke ui check
+.PHONY: help preflight cluster up down nuke smoke ui check infra
 
 help: ## List these shortcuts (a new lab: make preflight cluster up smoke)
 	@grep -E '^[a-z]+:.*## ' $(MAKEFILE_LIST) | sed -E 's/:.*## /\t/' | expand -t 12
@@ -33,3 +33,6 @@ check: ## ruff, mypy and pyright (strict), pytest: no cluster needed
 	uv run mypy
 	uv run pyright
 	uv run pytest
+
+infra: ## render the charts and manifests and validate them with kubeconform: needs helm and kubeconform
+	uv run python scripts/check_infra.py
