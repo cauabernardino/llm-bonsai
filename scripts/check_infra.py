@@ -69,6 +69,8 @@ def main() -> int:
             "kubeconform", "-strict", "-summary",
             "-kubernetes-version", infra.KUBERNETES_VERSION.removeprefix("v"),
             "-schema-location", "default", "-schema-location", CRD_CATALOG,
+            # The strict schemas have none for a CRD, and these are the charts' own; what they define is checked.
+            "-skip", "CustomResourceDefinition",
             rendered, *(str(infra_file(manifest)) for manifest in MANIFESTS),
         ]  # fmt: skip
         return subprocess.run(kubeconform, check=False).returncode  # its report goes straight to the terminal
