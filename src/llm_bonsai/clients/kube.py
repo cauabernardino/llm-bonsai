@@ -78,6 +78,11 @@ class Kube:
         except LabError as error:
             raise self.lab_host_unreachable(str(error)) or revoked(str(error)) or error from error
 
+    def kubectl_to_terminal(self, *args: str, namespace: str | None = None) -> None:
+        """kubectl with its output straight on the terminal, for what's long or never ends (`logs --follow`)."""
+        self.require_context()
+        run(*self.kubectl_argv(namespace), *args, capture=False)
+
     def api_server(self) -> str:
         """The Kubernetes API the platform's context points at, read from the kubeconfig: no request is made."""
         self.require_context()

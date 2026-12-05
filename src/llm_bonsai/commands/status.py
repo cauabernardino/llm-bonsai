@@ -1,20 +1,46 @@
-"""`llm-bonsai status`: the node and each piece of the platform, with the memory each uses against its limit."""
+"""`llm-bonsai status`: the node and each piece of the platform, with the memory each uses against its limit, why
+one isn't ready, and on request whether each model group answers."""
 
+import json
+import time
 from collections.abc import Sequence
+from datetime import UTC, datetime
+from enum import StrEnum
+from typing import Annotated
 
 import typer
 from rich.text import Text
 
 from llm_bonsai import __version__, report
 from llm_bonsai.clients.kube import Kube
+from llm_bonsai.clients.lab import Lab
 from llm_bonsai.commands.context import lab_of
 from llm_bonsai.config.host_config import read_facts
 from llm_bonsai.core.install import applied
 from llm_bonsai.core.remote import describe_lab_host
-from llm_bonsai.core.status import GIB, ComponentStatus, capacity_note, gib, quantity, snapshot
-from llm_bonsai.models.kube import Node, NodeMetrics
+from llm_bonsai.core.status import (
+    GIB,
+    ComponentStatus,
+    ModelHealth,
+    Snapshot,
+    capacity_note,
+    check_models,
+    document,
+    gib,
+    model_problems,
+    quantity,
+    snapshot,
+)
+from llm_bonsai.errors import LabError
+from llm_bonsai.models.kube import Node, NodeMetrics, Reason
 
 NEAR_LIMIT = 0.9  # memory use worth a second look
+WATCH_EVERY_S = 5
+
+
+class StatusFormat(StrEnum):
+    table = "table"
+    json = "json"
 
 
 def memory_cells(status: ComponentStatus) -> tuple[str, Text]:
@@ -62,9 +88,43 @@ def node_line(node: Node, metrics: NodeMetrics | None) -> list[str | tuple[str, 
     return [("node ", "bold"), f"{node.metadata.name} ", state, f" · {use}"]
 
 
-def show(kube: Kube) -> bool:
-    """Print the status; whether every node and required component is ready."""
-    found = snapshot(kube)
+def ago(when: datetime | None, now: datetime) -> str:
+    if when is None:
+        return "at an unknown time"
+    seconds = max(0, int((now - when).total_seconds()))
+    if seconds < 120:
+        return f"{seconds} s ago"
+    if seconds < 7200:
+        return f"{seconds // 60} min ago"
+    return f"{seconds // 3600} h ago" if seconds < 172800 else f"{seconds // 86400} days ago"
+
+
+def exit_line(ended: Reason, now: datetime) -> str:
+    code = f", exit code {ended.exit_code}" if ended.exit_code is not None else ""
+    return f"last exit: {ended.reason or 'terminated'}{code}, {ago(ended.finished_at, now)}"
+
+
+def why(status: ComponentStatus, now: datetime) -> None:
+    """What Kubernetes says about a component that isn't ready: how its container last ended, the latest
+    warnings about its pods, and where its logs are."""
+    report.line((f"{status.component.name}: ", "bold red"), f"{status.ready}/{len(status.pods)} ready, "
+                f"{status.why_not_ready()}")  # fmt: skip
+    if status.last_exit is not None:
+        report.line("  ", exit_line(status.last_exit, now))
+    for event in status.warnings:
+        times = f" ×{event.times}" if event.times and event.times > 1 else ""
+        report.line("  ", (f"{event.reason}{times}", "yellow"), f", {ago(event.seen, now)}: {event.message}")
+    command = f"llm-bonsai logs {status.component.slug}"
+    if status.restarts:
+        report.line(
+            "  ", f"`{command}` shows what it prints; `{command} --previous`, what it printed before it last exited"
+        )
+    else:
+        report.line("  ", f"`{command}` shows what it prints")
+
+
+def show(kube: Kube, found: Snapshot, models: Sequence[ModelHealth] | None) -> bool:
+    """Print the status; whether every node and required component is ready, and every model group asked answered."""
     facts = read_facts(kube.configmap_data)
     report.line(("context ", "bold"), kube.location.kube_context)
     report.line(("lab host ", "bold"), describe_lab_host(kube))
@@ -112,19 +172,96 @@ def show(kube: Kube) -> bool:
                 f"{status.component.name} has a {pod.status.reason or 'Failed'} pod left over, which no longer runs: "
                 f"`{kube.command_line('delete', 'pod', pod.name, namespace=pod.metadata.namespace)}` clears it."
             )
-    problems = found.problems()
+    if models is not None:
+        show_models(models)
+    now = datetime.now(UTC)
+    for status in statuses:
+        if status.pods and not status.healthy:
+            why(status, now)
+    problems = found.problems() + model_problems(models or ())
     if not problems:
-        report.line(("✓ ", "bold green"), "the node and every installed component are ready")
+        asked = " and every model group asked answers" if models else ""
+        report.line(("✓ ", "bold green"), f"the node and every installed component are ready{asked}")
         return True
     report.line(("✗ not ready: ", "bold red"), ", ".join(problems))
     return False
 
 
-def command(ctx: typer.Context) -> None:
-    """Show the node and each piece of the platform: pods ready, restarts, memory used. Read-only, kubectl only.
+def show_models(models: Sequence[ModelHealth]) -> None:
+    table = report.table(report.fixed("model group"), report.prose("answers"))
+    for model in models:
+        if not model.asked:
+            table.add_row(model.group, Text("not asked: a provider's group, and asking spends money", style="dim"))
+        elif model.healthy:
+            table.add_row(model.group, Text("yes", style="green"))
+        else:
+            table.add_row(model.group, Text(f"no: {model.errors[0]}", style="bold red"))
+    report.show(table)
+    report.note("Each answer is a real request through the gateway, traced in Langfuse with the tag "
+                "litellm-internal-health-check.")  # fmt: skip
 
-    Exits with 1 when the node or a required piece isn't ready. Whether the gateway answers requests is
-    `probe smoke`'s job.
+
+def gather(lab: Lab, models: bool) -> tuple[Snapshot, list[ModelHealth] | None]:
+    found = snapshot(lab.kube)
+    return found, check_models(lab.gateway, lab.config) if models else None
+
+
+def watch(lab: Lab) -> None:
+    """Show the status every few seconds until Ctrl-C. An error, such as the lab host rebooting, is shown and
+    the next round tries again."""
+    try:
+        while True:
+            try:
+                found: Snapshot | LabError = snapshot(lab.kube)
+            except LabError as error:
+                found = error
+            report.console.clear()  # after the slow part, so the screen isn't blank while kubectl answers
+            report.line(("every ", "dim"), (f"{WATCH_EVERY_S} s, Ctrl-C stops · {datetime.now():%H:%M:%S}", "dim"))
+            if isinstance(found, LabError):
+                report.error(str(found))
+            else:
+                show(lab.kube, found, None)
+            time.sleep(WATCH_EVERY_S)
+    except KeyboardInterrupt:
+        return
+
+
+def command(
+    ctx: typer.Context,
+    models: Annotated[
+        bool,
+        typer.Option(
+            "--models",
+            help="Also ask each Ollama model group, through the gateway, whether it answers: a real request each, "
+            "traced in Langfuse. A provider's group isn't asked, since that spends money.",
+        ),
+    ] = False,
+    fmt: Annotated[
+        StatusFormat, typer.Option("--format", help="table, or json: the same facts, for a script.")
+    ] = StatusFormat.table,
+    watch_: Annotated[
+        bool, typer.Option("--watch", help=f"Show it again every {WATCH_EVERY_S} s until Ctrl-C.")
+    ] = False,
+) -> None:
+    """Show the node and each piece of the platform: pods ready, restarts, memory used, and for one that isn't
+    ready, how its container last ended and the latest warnings about it. Read-only, kubectl only.
+
+    Exits with 1 when the node or a required piece isn't ready, or with --models a model group doesn't answer.
+    Whether the gateway answers requests end to end is `probe smoke`'s job.
     """
-    if not show(lab_of(ctx).kube):
+    lab = lab_of(ctx)
+    if watch_:
+        if models or fmt is StatusFormat.json:
+            raise typer.BadParameter("--watch shows the table only, without --models: each round would ask the models")
+        watch(lab)
+        return
+    found, health = gather(lab, models)
+    if fmt is StatusFormat.json:
+        context = {"context": lab.kube.location.kube_context, "applied_by": applied.applied_by(lab.kube)}
+        doc = context | document(found, health)
+        print(json.dumps(doc, indent=2))
+        ready = bool(doc["ready"])
+    else:
+        ready = show(lab.kube, found, health)
+    if not ready:
         raise typer.Exit(code=1)

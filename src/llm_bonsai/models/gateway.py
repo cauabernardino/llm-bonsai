@@ -30,3 +30,14 @@ class KeyInfo(ApiRecord):
     key_alias: str | None = None
     spend: Annotated[float, null_as(0.0)] = 0.0
     blocked: Annotated[bool, null_as(False)] = False
+
+
+class Endpoint(ApiRecord):
+    error: str | None = None
+
+
+class HealthReport(ApiRecord):
+    """What /health?model=… found when it sent the group's deployments a request each."""
+
+    healthy_count: Annotated[int, null_as(0)] = 0
+    unhealthy_endpoints: Annotated[tuple[Endpoint, ...], null_as(())] = ()

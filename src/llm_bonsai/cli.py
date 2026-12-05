@@ -1,9 +1,9 @@
 """The `llm-bonsai` command: the root app, which registers every command and turns failures into messages.
 
 `host` makes the cluster on the lab host, `apply` installs the platform and keeps it up to date with its lab config,
-`status` shows its pods, `usage` its traffic, `probe` pokes it, `eval` scores your own suites, `connect` points your
-own tools at it, `ui` serves its web pages, `config` shows how it's configured, `credentials` its passwords and keys,
-`join` drives it from another machine, `teardown` removes it.
+`status` shows its pods, `logs` what they print, `usage` its traffic, `probe` pokes it, `eval` scores your own suites,
+`connect` points your own tools at it, `ui` serves its web pages, `config` shows how it's configured, `credentials` its
+passwords and keys, `join` drives it from another machine, `teardown` removes it.
 """
 
 import signal
@@ -26,6 +26,7 @@ from llm_bonsai.commands import (
     credentials,
     evals,
     host,
+    logs,
     probe,
     setup,
     status,
@@ -64,6 +65,7 @@ app.add_typer(workstations.app, name="workstations", rich_help_panel=BUILD)
 app.command("teardown", rich_help_panel=BUILD)(teardown.command)
 app.command("status", rich_help_panel=LOOK)(status.command)
 app.command("usage", rich_help_panel=LOOK)(usage.command)
+app.command("logs", rich_help_panel=LOOK)(logs.command)
 app.command("ui", rich_help_panel=LOOK)(ui.command)
 app.add_typer(probe.app, name="probe", rich_help_panel=TRY)
 app.add_typer(evals.app, name="eval", rich_help_panel=TRY)

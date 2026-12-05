@@ -20,6 +20,8 @@ StrMap = Annotated[dict[str, str], NullAsEmptyDict]
 
 class Reason(ApiRecord):
     reason: str | None = None  # CrashLoopBackOff, ImagePullBackOff, OOMKilled, Error, …
+    exit_code: int | None = None  # a terminated container's
+    finished_at: datetime | None = None  # a terminated container's
 
 
 class ContainerState(ApiRecord):
@@ -28,6 +30,7 @@ class ContainerState(ApiRecord):
 
 
 class ContainerStatus(ApiRecord):
+    name: str = ""
     restart_count: int = 0
     state: ContainerState = ContainerState()
     last_state: ContainerState = ContainerState()
@@ -58,6 +61,7 @@ class Container(ApiRecord):
 
 
 class PodSpec(ApiRecord):
+    init_containers: tuple[Container, ...] = ()
     containers: tuple[Container, ...] = ()
 
 
@@ -65,6 +69,7 @@ class ObjectMetadata(ApiRecord):
     name: str
     namespace: str = ""
     labels: StrMap = Field(default_factory=dict[str, str])
+    creation_timestamp: datetime | None = None
     deletion_timestamp: datetime | None = None
 
 
@@ -121,3 +126,40 @@ class PodMetrics(ApiRecord):
 class NodeMetrics(ApiRecord):
     metadata: ObjectMetadata
     usage: StrMap = Field(default_factory=dict[str, str])
+
+
+class InvolvedObject(ApiRecord):
+    kind: str = ""
+    name: str = ""
+    namespace: str = ""
+
+
+class EventSeries(ApiRecord):
+    count: int | None = None
+    last_observed_time: datetime | None = None
+
+
+class Event(ApiRecord):
+    """A core/v1 event, as `kubectl get events -o json` lists it."""
+
+    type: str = ""  # Normal or Warning
+    reason: str = ""  # BackOff, FailedScheduling, Unhealthy, …
+    message: str = ""
+    count: int | None = None
+    involved_object: InvolvedObject = InvolvedObject()
+    last_timestamp: datetime | None = None
+    # Events written through events.k8s.io/v1, such as the scheduler's, leave lastTimestamp and count empty: they
+    # have when it first happened, and the repeats in series.
+    event_time: datetime | None = None
+    series: EventSeries | None = None
+    metadata: ObjectMetadata
+
+    @property
+    def seen(self) -> datetime | None:
+        """When it last happened."""
+        repeated = self.series.last_observed_time if self.series else None
+        return repeated or self.last_timestamp or self.event_time or self.metadata.creation_timestamp
+
+    @property
+    def times(self) -> int | None:
+        return (self.series.count if self.series else None) or self.count

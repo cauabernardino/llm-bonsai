@@ -1,20 +1,25 @@
-"""The cluster and each piece of the platform, as Kubernetes sees them.
+"""The cluster and each piece of the platform, as Kubernetes sees them; on request, whether each model group answers.
 
-Read-only and kubectl only: no port-forwards, so it works while the gateway or Langfuse is down.
-Whether they answer requests is `probe smoke`'s job. A rollout counts as not ready while its new
-pod starts, so `status` right after `apply` can fail for a minute.
+The pods are read-only and kubectl only: no port-forwards, so it works while the gateway or Langfuse is down. A
+rollout counts as not ready while its new pod starts, so `status` right after `apply` can fail for a minute. Asking
+the model groups (`check_models`) goes through the gateway and sends each a real request.
 """
 
 import json
 import re
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime
+
+import httpx
 
 from llm_bonsai.catalog import COMPONENTS
+from llm_bonsai.clients.gateway import Gateway
 from llm_bonsai.clients.kube import Kube
 from llm_bonsai.config.host_config import Cluster
+from llm_bonsai.config.lab_config import LabConfig
 from llm_bonsai.errors import LabError
-from llm_bonsai.models.kube import Node, NodeMetrics, Pod, PodMetrics
+from llm_bonsai.models.kube import Event, Node, NodeMetrics, Pod, PodMetrics, Reason
 from llm_bonsai.models.lab import Component
 
 QUANTITY = re.compile(r"\+?(\d+\.?\d*|\.\d+)(?:([eE][+-]?\d+)|([a-zA-Z]*))")
@@ -25,6 +30,8 @@ SUFFIXES = {
     "Ki": 2**10, "Mi": 2**20, "Gi": 2**30, "Ti": 2**40, "Pi": 2**50, "Ei": 2**60,
 }  # fmt: skip
 GIB = 2**30
+WARNINGS_SHOWN = 3  # per component that isn't ready
+LONG_AGO = datetime.min.replace(tzinfo=UTC)
 
 
 def quantity(text: str | None) -> float | None:
@@ -45,6 +52,7 @@ class ComponentStatus:
     pods: tuple[Pod, ...]  # the ones meant to be running
     failed: tuple[Pod, ...]  # Failed ones Kubernetes keeps around, such as evicted pods
     memory_used: float | None  # bytes; None without metrics for every pod
+    warnings: tuple[Event, ...] = ()  # the latest about its pods, newest first; only fetched while it isn't ready
 
     @property
     def ready(self) -> int:
@@ -73,6 +81,13 @@ class ComponentStatus:
         """The sum of its containers' limits; None if one has none."""
         limits = [quantity(c.resources.limits.get("memory")) for pod in self.pods for c in pod.spec.containers]
         return sum(limit for limit in limits if limit is not None) if limits and None not in limits else None
+
+    @property
+    def last_exit(self) -> Reason | None:
+        """How the most recent of its containers to stop ended, before Kubernetes restarted it: OOMKilled, or Error
+        with an exit code. It stays until the next restart, however long ago that was."""
+        exits = [c.last_state.terminated for pod in self.pods for c in pod.status.containers if c.last_state.terminated]
+        return max(exits, key=lambda ended: ended.finished_at or LONG_AGO, default=None)
 
     def why_not_ready(self) -> str:
         """Kubernetes' reason for the first pod that isn't ready, such as CrashLoopBackOff."""
@@ -114,6 +129,22 @@ def assess(pods: Sequence[Pod], metrics: Sequence[PodMetrics] | None) -> list[Co
         memory = sum(u for u in used if u is not None) if running and None not in used else None
         found.append(ComponentStatus(component, running, failed, memory))
     return found
+
+
+def pod_warnings(events: Sequence[Event], pods: Sequence[Pod]) -> tuple[Event, ...]:
+    """The latest Warning events about these pods, newest first, each reason and message once."""
+    names = {(pod.metadata.namespace, pod.name) for pod in pods}
+    about = [
+        event
+        for event in events
+        if event.type == "Warning"
+        and event.involved_object.kind == "Pod"
+        and (event.involved_object.namespace, event.involved_object.name) in names
+    ]
+    latest: dict[tuple[str, str], Event] = {}
+    for event in sorted(about, key=lambda event: event.seen or LONG_AGO, reverse=True):
+        latest.setdefault((event.reason, event.message), event)
+    return tuple(latest.values())[:WARNINGS_SHOWN]
 
 
 def unhealthy(statuses: Sequence[ComponentStatus]) -> list[ComponentStatus]:
@@ -198,4 +229,98 @@ def snapshot(kube: Kube) -> Snapshot:
         ) from error
     pods = [Pod.model_validate(p) for p in kube.kubectl_json("get", "pods", "--all-namespaces")["items"]]
     usage = pod_metrics(kube)
-    return Snapshot(nodes, node_metrics(kube), assess(pods, usage), usage is not None)
+    statuses = assess(pods, usage)
+    if any(status.pods for status in unhealthy(statuses)):
+        listed = kube.kubectl_json("get", "events", "--all-namespaces", "--field-selector", "type=Warning")["items"]
+        events = [Event.model_validate(event) for event in listed]
+        statuses = [
+            replace(status, warnings=pod_warnings(events, status.pods)) if not status.healthy else status
+            for status in statuses
+        ]
+    return Snapshot(nodes, node_metrics(kube), statuses, usage is not None)
+
+
+@dataclass(frozen=True)
+class ModelHealth:
+    group: str
+    asked: bool  # a provider's group isn't
+    errors: tuple[str, ...] = ()  # why it didn't answer; empty when it did
+
+    @property
+    def healthy(self) -> bool:
+        return self.asked and not self.errors
+
+
+def check_models(gateway: Gateway, config: LabConfig) -> list[ModelHealth]:
+    """Whether each model group answers, through the gateway: a real request to each of Ollama's. A provider's group
+    isn't asked, since that would spend money. A gateway that doesn't answer is every asked group's error, so the
+    rest of `status` still shows."""
+    local = [group.name for group in config.models if group.ollama]
+    try:
+        with gateway.admin() as admin:
+            errors = {name: tuple(admin.model_health(name)) for name in local}
+    except (LabError, httpx.HTTPError) as error:
+        down = (f"the gateway didn't answer: {str(error) or type(error).__name__}",)
+        errors = dict.fromkeys(local, down)
+    return [
+        ModelHealth(group.name, asked=group.name in errors, errors=errors.get(group.name, ()))
+        for group in config.models
+    ]
+
+
+def model_problems(models: Sequence[ModelHealth]) -> list[str]:
+    return [f"model group {model.group} ({model.errors[0]})" for model in models if model.errors]
+
+
+def node_entry(node: Node, metrics: NodeMetrics | None) -> dict[str, object]:
+    usage = metrics.usage if metrics else {}
+    return {
+        "name": node.metadata.name,
+        "ready": node.ready,
+        "cpu_cores": quantity(usage.get("cpu")),
+        "memory_bytes": quantity(usage.get("memory")),
+    }
+
+
+def document(found: Snapshot, models: Sequence[ModelHealth] | None) -> dict[str, object]:
+    """The status as JSON for scripts: the same facts as the table, in bytes and cores."""
+
+    def ended(reason: Reason | None) -> dict[str, object] | None:
+        if reason is None:
+            return None
+        finished = reason.finished_at.isoformat() if reason.finished_at else None
+        return {"reason": reason.reason, "exit_code": reason.exit_code, "finished_at": finished}
+
+    return {
+        "ready": not found.problems() and not model_problems(models or ()),
+        "problems": found.problems() + model_problems(models or ()),
+        "nodes": [node_entry(node, found.node_metrics.get(node.metadata.name)) for node in found.nodes],
+        "components": [
+            {
+                "name": status.component.name,
+                "logs_name": status.component.slug,
+                "namespace": status.component.namespace,
+                "required": status.component.required,
+                "pods": len(status.pods),
+                "ready": status.ready,
+                "restarts": status.restarts,
+                "not_ready_because": status.why_not_ready() or None,
+                "last_exit": ended(status.last_exit),
+                "memory_used_bytes": status.memory_used,
+                "memory_limit_bytes": status.memory_limit,
+                "warnings": [
+                    {
+                        "reason": event.reason,
+                        "message": event.message,
+                        "count": event.times,
+                        "seen": event.seen.isoformat() if event.seen else None,
+                    }
+                    for event in status.warnings
+                ],
+            }
+            for status in found.statuses
+        ],
+        "models": None
+        if models is None
+        else [{"group": model.group, "asked": model.asked, "errors": list(model.errors)} for model in models],
+    }
