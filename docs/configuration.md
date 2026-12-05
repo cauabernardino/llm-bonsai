@@ -90,13 +90,16 @@ kind = "embed"
 
 [ollama]
 memory_limit = "2560Mi"           # room for the loaded models plus a KV cache per parallel request
+# max_loaded_models = 3           # these three follow Ollama's defaults unless set: see the memory budget
+# context_length = 4096
+# kv_cache_type = "q8_0"          # f16 (Ollama's default), q8_0 or q4_0
 ```
 
 - **The first chat group and the first embed group that Ollama serves are the defaults.** The probes, `chat` and the eval judge use them, and so do the probe teams' keys, so the list needs at least one of each.
 - **`chat-broken` is always there.** The probes add it: it points at a host that doesn't exist and falls back to the default chat group. It's not a name you can use.
 - **Prices are made up on purpose.** Local models cost nothing, and without a price per token no budget could ever run out. `probe limits` needs one on the default chat group, and sizes its budget from it.
-- **A bigger model needs more memory.** Raise `memory_limit` with it, and keep the cluster's 14 GiB in mind ([memory budget](memory.md)).
-- **After a change,** run `apply`: it pulls new models, updates the gateway's list, and the probe teams' keys when the defaults moved. A model you remove stays on Ollama's disk until `teardown`; `config show` lists those.
+- **A bigger model needs more memory.** Raise `memory_limit` with it, and keep the cluster's 14 GiB in mind. `max_loaded_models`, `context_length` and `kv_cache_type` decide what each loaded model costs ([memory budget](memory.md#ollamas-memory)).
+- **After a change,** run `apply`: it pulls new models, updates the gateway's list, and the probe teams' keys when the defaults moved. A model you remove stays on Ollama's disk: `llm-bonsai models ls` marks the ones no group uses, and `models rm` deletes one.
 - **Pulling takes Ollama offline.** The chart replaces the pod and pulls every model before the new one turns Ready, so no model group answers until the download finishes. The ollama step gives up after Kubernetes' 10-minute progress deadline; a big model on a slow link may need a second run, which picks up where the download stopped.
 
 #### A provider's models, with your key

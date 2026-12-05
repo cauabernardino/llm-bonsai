@@ -112,11 +112,11 @@ def show(
     for key, value, set_in_file in lab_config.settings(config):
         table.add_row(key, value, "file" if set_in_file else Text("default", style="dim"), lab_config.applied_by(key))
     report.show(table)
-    undeclared = undeclared_downloads(lab)
+    undeclared = undeclared_downloads(lab.kube, config)
     if undeclared:
         report.note(
             f"Ollama also has {', '.join(undeclared)} on disk, from model groups no longer declared. "
-            "They stay until `llm-bonsai teardown`."
+            "`llm-bonsai models rm` deletes one."
         )
     if facts is not None:
         access = Access(config.ports, facts.publish)

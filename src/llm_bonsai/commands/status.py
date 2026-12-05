@@ -33,6 +33,7 @@ from llm_bonsai.core.status import (
 )
 from llm_bonsai.errors import LabError
 from llm_bonsai.models.kube import Node, NodeMetrics, Reason
+from llm_bonsai.models.ollama import LoadedModel
 
 NEAR_LIMIT = 0.9  # memory use worth a second look
 WATCH_EVERY_S = 5
@@ -161,6 +162,8 @@ def show(kube: Kube, found: Snapshot, models: Sequence[ModelHealth] | None) -> b
             restarts.append(", last OOMKilled", style="bold yellow")
         table.add_row(name, ready, restarts, *memory_cells(status))
     report.show(table)
+    if found.loaded is not None:
+        report.note(loaded_line(found.loaded))
     report.note(
         memory_total(statuses)
         if found.measured
@@ -185,6 +188,17 @@ def show(kube: Kube, found: Snapshot, models: Sequence[ModelHealth] | None) -> b
         return True
     report.line(("✗ not ready: ", "bold red"), ", ".join(problems))
     return False
+
+
+def loaded_line(loaded: Sequence[LoadedModel]) -> str:
+    if not loaded:
+        return "Ollama has no model loaded: the next request to one loads it first."
+    each = [
+        f"{model.name} ({model.size / GIB:.1f} GiB"
+        + (f", {model.context_length:,}-token context)" if model.context_length else ")")
+        for model in loaded
+    ]
+    return f"Ollama has loaded {', '.join(each)}."
 
 
 def show_models(models: Sequence[ModelHealth]) -> None:

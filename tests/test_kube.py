@@ -354,10 +354,27 @@ def test_ollama_pulls_each_declared_model_once_within_the_configured_memory() ->
         ),
         ollama=Ollama(memory_limit="6Gi"),
     )
-    assert infra.ollama_values(config) == {
-        "ollama": {"models": {"pull": ["qwen2.5:7b", "nomic-embed-text"]}},
-        "resources": {"limits": {"memory": "6Gi"}},
+    values = infra.ollama_values(config)
+    assert values["ollama"] == {"models": {"pull": ["qwen2.5:7b", "nomic-embed-text"]}}
+    assert values["resources"] == {"limits": {"memory": "6Gi"}}
+    # Unset, the [ollama] settings leave Ollama's defaults: only the fixed environment.
+    assert values["extraEnv"] == [
+        {"name": "OLLAMA_NUM_PARALLEL", "value": "2"},
+        {"name": "OLLAMA_KEEP_ALIVE", "value": "24h"},
+    ]
+
+
+def test_ollamas_settings_become_its_environment_and_a_quantized_cache_turns_on_flash_attention() -> None:
+    tuned = Ollama(max_loaded_models=1, context_length=8192, kv_cache_type="q8_0")
+    assert infra.ollama_env(tuned) == {
+        "OLLAMA_NUM_PARALLEL": "2",
+        "OLLAMA_KEEP_ALIVE": "24h",
+        "OLLAMA_MAX_LOADED_MODELS": "1",
+        "OLLAMA_CONTEXT_LENGTH": "8192",
+        "OLLAMA_KV_CACHE_TYPE": "q8_0",
+        "OLLAMA_FLASH_ATTENTION": "1",
     }
+    assert "OLLAMA_FLASH_ATTENTION" not in infra.ollama_env(Ollama(kv_cache_type="f16"))
 
 
 def test_the_gateway_gets_every_model_group_plus_chat_broken_falling_back_to_the_default() -> None:

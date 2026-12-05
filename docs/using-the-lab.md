@@ -1,6 +1,6 @@
 # Using the platform yourself
 
-The probes show one thing each. This page is for poking at the platform directly: chatting with the model, calling the gateway, reading its usage, writing your own eval suites, and querying its metrics. The URLs are the defaults with local exposure, where `llm-bonsai ui` forwards the pages to `localhost`; [the lab config](configuration.md#the-lab-config) moves their ports. With network exposure, use the URLs `ui` lists instead, `https://gateway.<domain>:<port>` and so on, and trust `ca.crt` from the lab home ([Installing, step 8](install.md#6-trust-the-ca)).
+The probes show one thing each. This page is for poking at the platform directly: chatting with the model, managing Ollama's models, calling the gateway, reading its usage, writing your own eval suites, and querying its metrics. The URLs are the defaults with local exposure, where `llm-bonsai ui` forwards the pages to `localhost`; [the lab config](configuration.md#the-lab-config) moves their ports. With network exposure, use the URLs `ui` lists instead, `https://gateway.<domain>:<port>` and so on, and trust `ca.crt` from the lab home ([Installing, step 8](install.md#6-trust-the-ca)).
 
 ## Chat with the model
 
@@ -33,6 +33,57 @@ You type at a `›` prompt; what you send moves to the right, and each reply com
 - Anything starting with `/` is a command and never reaches the model.
 - Keys you press while a reply streams aren't echoed into it; they show up at the next prompt.
 - Each turn is a normal request with your own key: the lab config's first member, `lab/<you>` from `config init`. It counts against that team's limits and budget. `--as` picks another [team or member](configuration.md#teams), or a probe team such as `support-bot`, which is also the default when the lab config has no members. Langfuse and the gateway see that team or member as the user, and the whole conversation as one **Langfuse session** (`metadata.session_id`). `--model` picks another model group; the default is the first chat group the key may use, an Ollama one when it may use any.
+
+## Ollama's models
+
+`models ls` lists what Ollama has on disk, against the model groups that use it; `models ps`, what's loaded now; `models show`, whether a model would fit before you pull it.
+
+```
+$ llm-bonsai models ls
+ model                     on disk   model groups
+ nomic-embed-text:latest   262 MiB   embed
+ qwen2.5:1.5b              940 MiB   chat-small
+
+1.2 GiB on disk, of the volume's 5.0 GiB.
+$ llm-bonsai models ps
+ model                      memory   context   unloads
+ qwen2.5:1.5b              1.3 GiB     4,096   in 20 h
+ nomic-embed-text:latest   371 MiB     2,048   in 20 h
+```
+
+`models rm` deletes one no group uses, and unloads it first if it's in memory. What each loaded model costs, and the `[ollama]` settings that change it, are in [the memory budget](memory.md#ollamas-memory).
+
+### Finding a model
+
+Ollama has no search a command can ask, so browse [ollama.com/library](https://ollama.com/library): filter by what you need (an embedding model, tool use, vision), then open the model's **Tags** page. A tag names a size and a quantization, such as `qwen2.5:3b` or `qwen2.5:3b-instruct-q8_0`; the plain size tag is the `q4_K_M` quantization, the usual pick on a CPU.
+
+Then ask whether it fits, before downloading anything:
+
+```
+$ llm-bonsai models show qwen2.5:3b
+qwen2.5:3b · no model group uses it
+
+download   1.8 GiB  left to download; 419.0 GiB free on the lab host's disk
+loaded    ~2.5 GiB  4.2 GiB with the lab config's models, more than Ollama's
+                    2.5 GiB: [ollama] memory_limit = "4608Mi" holds them all
+```
+
+It reads the tag's manifest from Ollama's registry, the one `ollama pull` downloads first, from this machine: only the model's name goes out. The download counts only the layers Ollama doesn't have yet, against the free space Ollama's pod sees: minikube doesn't hold a volume to its claimed size, so that's the lab host's disk, shared with the rest of the cluster. The memory is an estimate, the weights × 1.4 measured for the default models, set next to the lab config's own models loaded together; `models ps` shows the real figure once it's loaded. `models pull` checks the disk the same way and refuses a download that wouldn't fit.
+
+To serve it, add a model group that names it to `bonsai.toml` and run `apply`, which pulls it if `models pull` hasn't. Some small models, with their sizes from the registry on 2026-12-05, against the defaults: 2.5 GiB for Ollama, of which `chat-small` and `embed` take 1.6 GiB loaded. The limits come from `models show`'s estimate.
+
+| Model | Kind | Download | With the defaults |
+|---|---|---|---|
+| `all-minilm` | embed | 44 MiB | fits as it is |
+| `qwen2.5:0.5b` | chat | 379 MiB | fits as it is |
+| `mxbai-embed-large` | embed | 639 MiB | `memory_limit = "3072Mi"` keeps it loaded too |
+| `gemma3:1b` | chat | 769 MiB | `memory_limit = "3072Mi"` |
+| `llama3.2:1b`, `qwen3:1.7b` | chat | 1.2–1.3 GiB | `memory_limit = "3584Mi"` |
+| `qwen2.5:3b`, `llama3.2:3b` | chat | 1.8 GiB | `memory_limit = "4608Mi"` |
+| `phi4-mini` | chat | 2.3 GiB | `memory_limit = "5120Mi"` |
+| `gemma3:4b` | chat, vision | 3.1 GiB | `memory_limit = "6656Mi"`, its vision projector included |
+
+Small models rarely drive tool calls well; for an agent through `connect`, a provider's model group is the better fit ([Connect your own tools](connect.md)).
 
 ## Talk to the gateway
 

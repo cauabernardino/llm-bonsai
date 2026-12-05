@@ -127,6 +127,10 @@ class Ollama(Table):
     memory_limit: Annotated[
         str, matching(MEMORY, "a memory quantity such as 2560Mi or 4Gi"), AfterValidator(at_least_request)
     ] = "2560Mi"
+    # Unset, Ollama's own defaults apply (docs/memory.md): 3 models at once, a 4096-token context on a CPU, f16.
+    max_loaded_models: Annotated[int, Field(ge=1)] | None = None  # OLLAMA_MAX_LOADED_MODELS
+    context_length: Annotated[int, Field(ge=512)] | None = None  # OLLAMA_CONTEXT_LENGTH
+    kv_cache_type: Literal["f16", "q8_0", "q4_0"] | None = None  # OLLAMA_KV_CACHE_TYPE
 
 
 class Prometheus(Table):
@@ -478,6 +482,10 @@ kind = "embed"
 # Enough for every model the platform keeps loaded, plus a KV cache per parallel request. Raise it with a
 # bigger model, and keep the cluster's 14 GiB in mind: see docs/memory.md.
 memory_limit = "2560Mi"
+# Unset, these follow Ollama's defaults; docs/memory.md says what each costs.
+# max_loaded_models = 3             # models held in memory at once
+# context_length = 4096             # tokens per request, unless a request asks for another
+# kv_cache_type = "q8_0"            # f16 (Ollama's), q8_0 (about half the KV cache) or q4_0
 
 # Teams of your own, next to the probe teams (payments-ai and support-bot), which always exist. Each
 # team gets a team key, saved to the platform's credentials as LITELLM_KEY_<ALIAS>, and each member a key of their own,

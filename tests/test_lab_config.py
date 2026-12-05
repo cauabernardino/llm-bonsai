@@ -274,6 +274,21 @@ def test_the_memory_floor_is_ollamas_request() -> None:
     assert re.search(r"^  requests:\n    cpu: \S+\n    memory: 1Gi$", values, re.MULTILINE)
 
 
+def test_ollamas_settings_are_optional_and_checked(tmp_path: Path) -> None:
+    tuned = load(
+        tmp_path, 'version = 1\n[ollama]\nmax_loaded_models = 1\ncontext_length = 8192\nkv_cache_type = "q8_0"\n'
+    )
+    assert (tuned.ollama.max_loaded_models, tuned.ollama.context_length, tuned.ollama.kv_cache_type) == (
+        1,
+        8192,
+        "q8_0",
+    )
+    assert "ollama.kv_cache_type" not in dict((key, value) for key, value, _ in lab_config.settings(LabConfig()))
+    for wrong in ('kv_cache_type = "q2_K"', "context_length = 100", "max_loaded_models = 0", 'context_length = "8k"'):
+        with pytest.raises(LabError):
+            load(tmp_path, f"version = 1\n[ollama]\n{wrong}\n")
+
+
 def test_every_setting_needs_a_setup_step() -> None:
     with pytest.raises(LookupError, match="add it to APPLIED_BY"):
         lab_config.applied_by("tunnels.timeout")

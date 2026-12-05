@@ -33,7 +33,7 @@ from llm_bonsai.clients.lab import Lab
 from llm_bonsai.clients.shell import run
 from llm_bonsai.config.access import Access
 from llm_bonsai.config.host_config import HostSettings, Publish, facts_configmap
-from llm_bonsai.config.lab_config import PAGES, LabConfig
+from llm_bonsai.config.lab_config import PAGES, LabConfig, Ollama
 from llm_bonsai.config.location import infra_file
 from llm_bonsai.core.install import applied, ingress
 from llm_bonsai.core.install import credentials as generated
@@ -204,10 +204,36 @@ def foreign_namespaces(namespaces: Iterable[dict[str, Any]]) -> list[str]:
     ]
 
 
+# Always set, whatever the lab config says. Requests served at once per model, the rest queue: the load test relies
+# on it. And kept loaded for a day instead of Ollama's 5 minutes, so the demos don't measure cold starts.
+OLLAMA_ENV = {"OLLAMA_NUM_PARALLEL": "2", "OLLAMA_KEEP_ALIVE": "24h"}
+
+
+def ollama_env(settings: Ollama) -> dict[str, str]:
+    """Ollama's environment: the fixed part, then the lab config's [ollama] settings it sets."""
+    env = dict(OLLAMA_ENV)
+    if settings.max_loaded_models is not None:
+        env["OLLAMA_MAX_LOADED_MODELS"] = str(settings.max_loaded_models)
+    if settings.context_length is not None:
+        env["OLLAMA_CONTEXT_LENGTH"] = str(settings.context_length)
+    if settings.kv_cache_type is not None:
+        env["OLLAMA_KV_CACHE_TYPE"] = settings.kv_cache_type
+        if settings.kv_cache_type != "f16":
+            # llama.cpp quantizes the V cache only with flash attention, which Ollama leaves on auto unless told.
+            env["OLLAMA_FLASH_ATTENTION"] = "1"
+    return env
+
+
 def ollama_values(config: LabConfig) -> dict[str, Any]:
-    """What the lab config sets in the Ollama chart: the models to pull, and the memory to hold them."""
+    """What the lab config sets in the Ollama chart: the models to pull, the memory to hold them, and Ollama's
+    environment. A list in an overlay replaces the chart's, so the whole of extraEnv is here."""
     tags = list(dict.fromkeys(group.ollama for group in config.models if group.ollama))  # in order, each once
-    return {"ollama": {"models": {"pull": tags}}, "resources": {"limits": {"memory": config.ollama.memory_limit}}}
+    env = [{"name": name, "value": value} for name, value in ollama_env(config.ollama).items()]
+    return {
+        "ollama": {"models": {"pull": tags}},
+        "resources": {"limits": {"memory": config.ollama.memory_limit}},
+        "extraEnv": env,
+    }
 
 
 PROVIDER_KEYS_CHECKSUM = "llm-bonsai/provider-keys"

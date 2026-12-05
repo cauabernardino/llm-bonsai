@@ -7,6 +7,7 @@ from llm_bonsai.clients.credentials import Credentials
 from llm_bonsai.clients.gateway import Gateway
 from llm_bonsai.clients.kube import Kube
 from llm_bonsai.clients.langfuse import Langfuse
+from llm_bonsai.clients.ollama import Ollama
 from llm_bonsai.clients.tunnels import Tunnels
 from llm_bonsai.config import host_config as host_file
 from llm_bonsai.config import lab_config
@@ -23,6 +24,7 @@ class Lab:
         self.credentials = Credentials(self.kube)
         self.tunnels = Tunnels(self.kube)
         self.gateway = Gateway(self.tunnels, self.kube, self.credentials)
+        self.ollama = Ollama(self.tunnels)
 
     @cached_property
     def config(self) -> lab_config.LabConfig:
