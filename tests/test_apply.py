@@ -136,6 +136,7 @@ class FakeCluster:
     def __init__(self, gateway_running: bool = True) -> None:
         self.maps: dict[str, dict[str, str]] = {}
         self.gateway_running = gateway_running
+        self.gateway_replicas = "1"
         self.calls: list[tuple[str, ...]] = []
 
     @property
@@ -170,6 +171,8 @@ class FakeCluster:
             return "secret/litellm-ui\n"
         if "pods" in cmd:
             return "pod/litellm-0\n" if self.gateway_running else ""
+        if "deployment" in cmd:  # the gateway's replicas
+            return self.gateway_replicas
         if "get" in cmd:
             return '{"items": []}'
         return ""
@@ -308,7 +311,7 @@ def test_apply_plans_and_stops_on_a_dry_run(monkeypatch: pytest.MonkeyPatch, tmp
 
     (tmp_path / "bonsai.toml").write_text(f"version = 1\n{TEAM}")
     planned = CliRunner().invoke(app, ["apply", "--dry-run"], terminal_width=200)
-    assert planned.exit_code == 0, planned.output
+    assert planned.exit_code == 2, planned.output  # something would change
     assert "• teams (the teams and members, their models and limits)" in planned.output
     assert not any("helm" in call for call in cluster.calls)
     shown = CliRunner().invoke(app, ["config", "show"], terminal_width=200)
@@ -451,7 +454,7 @@ def test_apply_yes_and_dry_run_never_ask(monkeypatch: pytest.MonkeyPatch, tmp_pa
     shared_by_the_mac(cluster)
     cli_lab(monkeypatch, tmp_path, cluster)  # the defaults here: teams differ from the Mac's, so a step would run
     dry = CliRunner().invoke(app, ["apply", "--dry-run"], terminal_width=200)
-    assert dry.exit_code == 0 and "Apply this machine's" not in dry.output
+    assert dry.exit_code == 2 and "Apply this machine's" not in dry.output
     no_installs(monkeypatch)
     monkeypatch.setattr("llm_bonsai.commands.apply.teams.ensure_teams", matches)
     monkeypatch.setattr("llm_bonsai.clients.gateway.Gateway.admin", no_admin)
@@ -605,3 +608,49 @@ def test_turning_prometheus_off_removes_it(monkeypatch: pytest.MonkeyPatch, tmp_
     run_steps(monkeypatch, events)
     assert CliRunner().invoke(app, ["apply"]).exit_code == 0
     assert events == ["prometheus removed"]
+
+
+def test_a_plan_says_what_changed_in_each_step_down_to_the_lab_configs_values() -> None:
+    before = LabConfig()
+    after = lab_config.parse(
+        'version = 1\n[ollama]\nmemory_limit = "6Gi"\n'
+        '[[models]]\nname = "chat-small"\nollama = "qwen2.5:3b"\nkind = "chat"\n'
+        '[[models]]\nname = "embed"\nollama = "nomic-embed-text"\nkind = "embed"\n',
+        Path("bonsai.toml"),
+    )
+    found = {c.step: c.differences for c in apply.plan(wanted(after, LOCAL), as_recorded(wanted(before, LOCAL)))}
+    assert 'overlay.resources.limits.memory: "2560Mi" → "6Gi"' in found["ollama"]
+    # List entries by their name, so one changed group is one line, not every index after it.
+    gateway = found["litellm"]
+    assert any(line.startswith("overlay.gateway.config.proxy_config.model_list[chat-small].") for line in gateway)
+    assert any("model_info: " in line for line in gateway)  # the new model has no price: gone, shown as JSON
+
+
+def test_differences_name_entries_and_never_show_a_checksum_or_hash() -> None:
+    before = {"credentials": "a1", "values": "0123456789abcdef", "teams": [{"alias": "a", "rpm": 1}]}
+    after = {"credentials": "b2", "values": "fedcba9876543210", "teams": [{"alias": "a", "rpm": 2}, {"alias": "b"}]}
+    assert apply.differences(before, after) == [
+        "credentials: changed",
+        "values: changed in this llm-bonsai",
+        "teams[a].rpm: 1 → 2",
+        'teams[b]: (none) → {"alias": "b"}',
+    ]
+    unnamed = apply.differences({"pull": ["x"]}, {"pull": ["x", "y"]})
+    assert unnamed == ['pull: ["x"] → ["x", "y"]']
+
+
+def test_a_dry_run_lists_the_differences_and_warns_of_a_scaled_gateway(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    cluster = FakeCluster()
+    cluster.record = as_recorded(wanted(LabConfig(), LOCAL))
+    cluster.gateway_replicas = "2"
+    cli_lab(monkeypatch, tmp_path, cluster)
+    up_to_date = CliRunner().invoke(app, ["apply", "--dry-run"], terminal_width=200)
+    assert up_to_date.exit_code == 0  # nothing would run
+    assert "the gateway runs 2 replicas" in up_to_date.output and "apply --only litellm --force" in up_to_date.output
+
+    (tmp_path / "bonsai.toml").write_text('version = 1\n[ollama]\nmemory_limit = "3Gi"\n')
+    planned = CliRunner().invoke(app, ["apply", "--dry-run"], terminal_width=200)
+    assert planned.exit_code == 2
+    assert 'overlay.resources.limits.memory: "2560Mi" → "3Gi"' in planned.output

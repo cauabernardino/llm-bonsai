@@ -7,6 +7,7 @@ from typing import Annotated
 import typer
 
 from llm_bonsai import report
+from llm_bonsai.catalog import GATEWAY
 from llm_bonsai.clients.lab import Lab
 from llm_bonsai.commands.context import confirm_lab_config, installer_of, lab_of, on_lab_host
 from llm_bonsai.config.access import Access
@@ -18,7 +19,13 @@ from llm_bonsai.errors import LabError
 
 def command(
     ctx: typer.Context,
-    dry_run: Annotated[bool, typer.Option("--dry-run", help="Say which steps would run, and run none.")] = False,
+    dry_run: Annotated[
+        bool,
+        typer.Option(
+            "--dry-run",
+            help="Say which steps would run and what changed for each, and run none. Exits with 2 if a step would run.",
+        ),
+    ] = False,
     only: Annotated[
         list[str] | None,
         typer.Option(
@@ -91,6 +98,7 @@ def run(
         report.line(
             ("✓ up to date: ", "bold green"), f"the platform{on_lab_host(lab)} runs its lab config as it is{picked}"
         )
+        warn_if_scaled(lab, gateway_reruns=False)
         shared = applied.shared_config(lab.kube)
         if not dry_run and not only and (shared is None or shared.by == apply.this_machine(lab.kube)):
             apply.share(lab.kube, config)
@@ -100,8 +108,14 @@ def run(
     report.line(("Steps to run", "bold"), f"{on_lab_host(lab)}:")
     for change in changes:
         report.line(("  • ", "bold"), change.describe())
+        shown = change.differences[:DIFFERENCES_SHOWN]
+        for difference in shown:
+            report.line("      ", (difference, "dim"))
+        if len(change.differences) > len(shown):
+            report.line("      ", (f"and {len(change.differences) - len(shown)} more", "dim"))
+    warn_if_scaled(lab, gateway_reruns="litellm" in {change.step for change in changes})
     if dry_run:
-        return
+        raise typer.Exit(code=2)  # like `terraform plan -detailed-exitcode`: something would change
 
     installer = installer_of(ctx)
     gateway_replaced = False
@@ -160,6 +174,26 @@ def run(
         apply.share(lab.kube, config)
     report.console.print()
     report.line(("✓ applied. ", "bold green"), "Next: `llm-bonsai probe smoke`.")
+
+
+DIFFERENCES_SHOWN = 8  # per step
+
+
+def warn_if_scaled(lab: Lab, gateway_reruns: bool) -> None:
+    """A gateway at more than one replica: a probe left it so, or someone scaled it by hand. Only the litellm step
+    puts it back to the lab config's one."""
+    replicas = lab.kube.kubectl(
+        "get", "deployment", GATEWAY.name, "--ignore-not-found", "-o", "jsonpath={.spec.replicas}",
+        namespace=GATEWAY.namespace,
+    )  # fmt: skip
+    if replicas.strip() in ("", "1"):
+        return
+    fix = (
+        "the litellm step puts it back" if gateway_reruns else "`llm-bonsai apply --only litellm --force` puts it back"
+    )
+    report.warning(
+        f"the gateway runs {replicas.strip()} replicas, not one: a probe left it so, or it was scaled by hand; {fix}"
+    )
 
 
 def recorded_access(lab: Lab) -> Access:

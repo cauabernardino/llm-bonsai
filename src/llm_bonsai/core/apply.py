@@ -7,10 +7,13 @@ records, so `apply` installs everything; an upgraded llm-bonsai reruns the steps
 charts changed. What a step builds in Python (the ingress's objects, the components' Secrets) isn't hashed.
 """
 
+import json
+import re
 import socket
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import cast
 
 from llm_bonsai.clients.credentials import Credentials
 from llm_bonsai.clients.kube import Kube
@@ -88,6 +91,7 @@ class Change:
     recorded: bool  # whether the step has run on this platform before
     removes: bool = False  # the lab config turned the step off: it takes away what it installed
     forced: bool = False  # rerun on request (--force), changed or not
+    differences: tuple[str, ...] = ()  # what changed since it last ran, one `where: old → new` each
 
     def describe(self) -> str:
         if self.removes:
@@ -113,8 +117,73 @@ def plan(
         if want is None and had is None:
             continue
         if force or want != had:
-            found.append(Change(step, had is not None, removes=want is None, forced=force and want == had))
+            changed = differences(json.loads(had), json.loads(want)) if had and want else []
+            found.append(
+                Change(step, had is not None, want is None, forced=force and want == had, differences=tuple(changed))
+            )
     return found
+
+
+# Inputs recorded by checksum: a change says so, never what they hold.
+BY_CHECKSUM = frozenset({"credentials", "provider_keys"})
+FILE_HASH = re.compile(r"[0-9a-f]{16}")  # content_hash: a file under infra/ this llm-bonsai ships
+
+
+def differences(before: object, after: object, where: str = "") -> list[str]:
+    """What differs between two records of one step, as `where: old → new`: down to the values the lab config sets,
+    such as `overlay.ollama.models.pull`, with list entries named by their name or alias when they have one."""
+    old, new = as_fields(before), as_fields(after)
+    if old is not None and new is not None:
+        found: list[str] = []
+        for key in [*old, *(key for key in new if key not in old)]:
+            inner = f"{where}{key}" if key.startswith("[") or not where else f"{where}.{key}"
+            found += differences(old.get(key, MISSING), new.get(key, MISSING), inner)
+        return found
+    named_before, named_after = by_name(before), by_name(after)
+    if named_before is not None and named_after is not None:
+        return differences(named_before, named_after, where)
+    if before == after:
+        return []
+    if where.rsplit(".", 1)[-1] in BY_CHECKSUM:
+        return [f"{where}: changed"]
+    if (
+        isinstance(before, str)
+        and isinstance(after, str)
+        and FILE_HASH.fullmatch(before)
+        and FILE_HASH.fullmatch(after)
+    ):
+        return [f"{where}: changed in this llm-bonsai"]
+    return [f"{where}: {shown(before)} → {shown(after)}"]
+
+
+MISSING = object()
+
+
+def as_fields(value: object) -> dict[str, object] | None:
+    return cast(dict[str, object], value) if isinstance(value, dict) else None
+
+
+def by_name(value: object) -> dict[str, object] | None:
+    """A list of records keyed by what names each, such as a model group's model_name; None for anything else, or
+    when one has no name or two share one, so the list compares whole."""
+    entries = cast(list[object], value) if isinstance(value, list) else None
+    if entries is None:
+        return None
+    names: list[str] = []
+    for entry in entries:
+        fields = as_fields(entry) or {}
+        name = next((fields[key] for key in ("model_name", "alias", "name") if key in fields), None)
+        if not isinstance(name, str):
+            return None
+        names.append(f"[{name}]")
+    return dict(zip(names, entries, strict=True)) if len(set(names)) == len(names) else None
+
+
+def shown(value: object) -> str:
+    if value is MISSING:
+        return "(none)"
+    text = json.dumps(value)
+    return text if len(text) <= 80 else text[:77] + "…"
 
 
 def changes(
