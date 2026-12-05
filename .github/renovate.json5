@@ -9,6 +9,9 @@
   enabledManagers: ["custom.regex", "kubernetes"],
   schedule: ["* 0-5 1 * *"],
   minimumReleaseAge: "7 days",
+  // Replace the first copy of a version in each match only: LiteLLM's row reads "1.111.0 / v1.111.0", and the
+  // image beside the chart is bumped by hand. Every match holds the version it tracks once.
+  autoReplaceGlobalMatch: false,
   kubernetes: {
     managerFilePatterns: ["/^src/llm_bonsai/infra/(postgres|valkey|prometheus)/[^/]+\\.yaml$/"],
   },
@@ -27,7 +30,6 @@
         "\\| (?<currentValue>v?\\d[\\w.+-]*\\w)(?: / [^|]+)? \\| `(?<depName>[^`/]+)` from (?<registryUrl>https://[^ |]+) \\|",
       ],
       datasourceTemplate: "helm",
-      autoReplaceGlobalMatch: false, // the chart's version only, not an app version that happens to equal it
     },
     {
       description: "Charts from an OCI registry",
@@ -43,7 +45,6 @@
         "\\| (?<currentValue>v?\\d[\\w.+-]*\\w)(?: / [^|]+)? \\| `oci://(?<depName>[^`]+)` \\|",
       ],
       datasourceTemplate: "docker",
-      autoReplaceGlobalMatch: false, // LiteLLM's row reads "1.111.0 / v1.111.0": the image is a hand's
     },
     {
       description: "The Kubernetes version minikube runs",
