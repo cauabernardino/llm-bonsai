@@ -17,7 +17,6 @@ from llm_bonsai.clients.lab import Lab
 from llm_bonsai.commands.context import lab_of
 from llm_bonsai.config.host_config import read_facts
 from llm_bonsai.core.install import applied
-from llm_bonsai.core.logs import slug
 from llm_bonsai.core.remote import describe_lab_host
 from llm_bonsai.core.status import (
     GIB,
@@ -113,9 +112,9 @@ def why(status: ComponentStatus, now: datetime) -> None:
     if status.last_exit is not None:
         report.line("  ", exit_line(status.last_exit, now))
     for event in status.warnings:
-        times = f" ×{event.count}" if event.count and event.count > 1 else ""
+        times = f" ×{event.times}" if event.times and event.times > 1 else ""
         report.line("  ", (f"{event.reason}{times}", "yellow"), f", {ago(event.seen, now)}: {event.message}")
-    command = f"llm-bonsai logs {slug(status.component)}"
+    command = f"llm-bonsai logs {status.component.slug}"
     if status.restarts:
         report.line(
             "  ", f"`{command}` shows what it prints; `{command} --previous`, what it printed before it last exited"
@@ -191,7 +190,7 @@ def show(kube: Kube, found: Snapshot, models: Sequence[ModelHealth] | None) -> b
 def show_models(models: Sequence[ModelHealth]) -> None:
     table = report.table(report.fixed("model group"), report.prose("answers"))
     for model in models:
-        if model.errors is None:
+        if not model.asked:
             table.add_row(model.group, Text("not asked: a provider's group, and asking spends money", style="dim"))
         elif model.healthy:
             table.add_row(model.group, Text("yes", style="green"))
@@ -204,10 +203,7 @@ def show_models(models: Sequence[ModelHealth]) -> None:
 
 def gather(lab: Lab, models: bool) -> tuple[Snapshot, list[ModelHealth] | None]:
     found = snapshot(lab.kube)
-    if not models:
-        return found, None
-    with lab.gateway.admin() as admin:
-        return found, check_models(admin, lab.config)
+    return found, check_models(lab.gateway, lab.config) if models else None
 
 
 def watch(lab: Lab) -> None:
@@ -215,12 +211,16 @@ def watch(lab: Lab) -> None:
     the next round tries again."""
     try:
         while True:
-            report.console.clear()
-            report.line(("every ", "dim"), (f"{WATCH_EVERY_S} s, Ctrl-C stops · {datetime.now():%H:%M:%S}", "dim"))
             try:
-                show(lab.kube, snapshot(lab.kube), None)
+                found: Snapshot | LabError = snapshot(lab.kube)
             except LabError as error:
-                report.error(str(error))
+                found = error
+            report.console.clear()  # after the slow part, so the screen isn't blank while kubectl answers
+            report.line(("every ", "dim"), (f"{WATCH_EVERY_S} s, Ctrl-C stops · {datetime.now():%H:%M:%S}", "dim"))
+            if isinstance(found, LabError):
+                report.error(str(found))
+            else:
+                show(lab.kube, found, None)
             time.sleep(WATCH_EVERY_S)
     except KeyboardInterrupt:
         return

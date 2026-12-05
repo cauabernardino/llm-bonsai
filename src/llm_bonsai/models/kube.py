@@ -61,6 +61,7 @@ class Container(ApiRecord):
 
 
 class PodSpec(ApiRecord):
+    init_containers: tuple[Container, ...] = ()
     containers: tuple[Container, ...] = ()
 
 
@@ -133,6 +134,11 @@ class InvolvedObject(ApiRecord):
     namespace: str = ""
 
 
+class EventSeries(ApiRecord):
+    count: int | None = None
+    last_observed_time: datetime | None = None
+
+
 class Event(ApiRecord):
     """A core/v1 event, as `kubectl get events -o json` lists it."""
 
@@ -142,9 +148,18 @@ class Event(ApiRecord):
     count: int | None = None
     involved_object: InvolvedObject = InvolvedObject()
     last_timestamp: datetime | None = None
-    event_time: datetime | None = None  # newer clients set this instead of lastTimestamp
+    # Events written through events.k8s.io/v1, such as the scheduler's, leave lastTimestamp and count empty: they
+    # have when it first happened, and the repeats in series.
+    event_time: datetime | None = None
+    series: EventSeries | None = None
     metadata: ObjectMetadata
 
     @property
     def seen(self) -> datetime | None:
-        return self.last_timestamp or self.event_time or self.metadata.creation_timestamp
+        """When it last happened."""
+        repeated = self.series.last_observed_time if self.series else None
+        return repeated or self.last_timestamp or self.event_time or self.metadata.creation_timestamp
+
+    @property
+    def times(self) -> int | None:
+        return (self.series.count if self.series else None) or self.count

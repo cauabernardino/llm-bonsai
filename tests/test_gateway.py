@@ -1,14 +1,17 @@
 """The gateway's management API and the teams setup, against a fake LiteLLM."""
 
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 from fakes import FakeLiteLLM
 from fakes import credentials as held
 from pydantic import ValidationError
 
 from llm_bonsai.catalog import SCRAPE_KEY_ENV, probe_teams
+from llm_bonsai.clients.gateway import GatewayAdmin
 from llm_bonsai.config.lab_config import LabConfig
 from llm_bonsai.core.install.prometheus import SCRAPE_KEY_ALIAS, SCRAPE_LIMITS, ensure_scrape_key
 from llm_bonsai.core.teams import ensure_teams, planned
@@ -291,3 +294,29 @@ def test_a_member_made_team_admin_in_the_ui_is_still_a_member(tmp_path: Path) ->
     fake.calls.clear()
     ensure_teams(fake.admin(), env, planned(SEARCH))
     assert "/team/member_add" not in fake.paths()
+
+
+def health(status: int, body: Mapping[str, object]) -> list[str]:
+    def answer(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/health" and request.url.params["model"] == "embed"
+        return httpx.Response(status, json=body)
+
+    with httpx.Client(base_url="http://gateway", transport=httpx.MockTransport(answer)) as http:
+        return GatewayAdmin(http).model_health("embed")
+
+
+def test_a_model_group_answers_when_one_of_its_deployments_did() -> None:
+    assert (
+        health(
+            200, {"healthy_count": 1, "unhealthy_count": 0, "healthy_endpoints": [{"model": "ollama/nomic-embed-text"}]}
+        )
+        == []
+    )
+
+
+def test_a_model_group_that_doesnt_answer_says_why_on_one_line() -> None:
+    body = {"healthy_count": 0, "unhealthy_endpoints": [{"error": "litellm.BadRequestError:\n  does not support"}]}
+    assert health(503, body) == ["litellm.BadRequestError: does not support"]
+    assert health(200, {"healthy_count": 0, "unhealthy_endpoints": []}) == ["the gateway has no deployment for it"]
+    with pytest.raises(httpx.HTTPStatusError):
+        health(401, {"error": "no key"})

@@ -1,6 +1,5 @@
 """What `logs` reads: a component's pods, as `status` lists them, and the containers in them that restarted."""
 
-import re
 from collections.abc import Sequence
 
 from llm_bonsai.catalog import COMPONENTS
@@ -11,16 +10,11 @@ from llm_bonsai.models.kube import ContainerStatus, Pod
 from llm_bonsai.models.lab import Component
 
 
-def slug(component: Component) -> str:
-    """How `logs` names a component: Langfuse web → langfuse-web, SeaweedFS (S3) → seaweedfs-s3."""
-    return re.sub(r"[^a-z0-9]+", "-", component.name.lower()).strip("-")
-
-
 def find(name: str) -> Component:
     for component in COMPONENTS:
-        if slug(component) == name.lower():
+        if component.slug == name.lower():
             return component
-    raise LabError(f"no component {name!r}; one of {', '.join(slug(component) for component in COMPONENTS)}")
+    raise LabError(f"no component {name!r}; one of {', '.join(component.slug for component in COMPONENTS)}")
 
 
 def pods_of(kube: Kube, component: Component) -> list[Pod]:
@@ -33,9 +27,10 @@ def pods_of(kube: Kube, component: Component) -> list[Pod]:
 
 def current_args(component: Component, pods: Sequence[Pod], follow: bool, tail: int) -> list[str]:
     """`kubectl logs` for what every container of the component's pods prints, each line prefixed with its pod and
-    container when there's more than one. By selector, as one stream, so --follow sees them all."""
-    containers = sum(len(pod.status.containers) for pod in pods)
-    args = ["logs", "-l", component.selector, "--all-containers", f"--tail={tail}"]
+    container when there's more than one. By selector, as one stream, so --follow sees them all. A pod with nothing
+    to read, an evicted one or one still pulling its image, gets an error line instead of ending the rest."""
+    containers = sum(len(pod.spec.init_containers) + len(pod.spec.containers) for pod in pods)  # what kubectl reads
+    args = ["logs", "-l", component.selector, "--all-containers", "--ignore-errors", f"--tail={tail}"]
     args.append(f"--max-log-requests={max(containers, 5)}")  # kubectl's limit on streams it follows at once
     if containers > 1:
         args.append("--prefix")

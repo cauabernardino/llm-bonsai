@@ -9,9 +9,11 @@ from rich.text import Text
 
 from llm_bonsai import __version__
 from llm_bonsai.catalog import COMPONENTS
+from llm_bonsai.clients.gateway import Gateway
 from llm_bonsai.clients.kube import Kube
 from llm_bonsai.commands.status import applied_by_line, memory_cells, memory_total, show
 from llm_bonsai.config.host_config import Cluster
+from llm_bonsai.config.lab_config import LabConfig, ModelGroup
 from llm_bonsai.config.location import LabLocation
 from llm_bonsai.core.status import (
     GIB,
@@ -19,6 +21,7 @@ from llm_bonsai.core.status import (
     ModelHealth,
     assess,
     capacity_note,
+    check_models,
     document,
     pod_warnings,
     quantity,
@@ -325,6 +328,38 @@ def test_warnings_are_the_latest_few_about_the_components_own_pods() -> None:
     assert pod_warnings(events, []) == ()
 
 
+def test_an_event_written_through_events_v1_counts_its_repeats_from_its_series() -> None:
+    scheduled = Event.model_validate(
+        {
+            "type": "Warning",
+            "reason": "FailedScheduling",
+            "eventTime": "2026-12-05T09:00:00.000000Z",
+            "series": {"count": 7, "lastObservedTime": "2026-12-05T10:00:00.000000Z"},
+            "involvedObject": {"kind": "Pod", "name": "valkey-1", "namespace": "gateway"},
+            "metadata": {"name": "e"},
+        }
+    )
+    assert scheduled.times == 7
+    assert scheduled.seen is not None and scheduled.seen.hour == 10  # the latest, not the first
+
+
+def test_a_gateway_that_doesnt_answer_is_each_asked_groups_error_and_status_still_shows() -> None:
+    class Down:
+        def admin(self) -> Any:
+            raise LabError("the gateway didn't answer within 10s (ConnectError)")
+
+    config = LabConfig(
+        models=(
+            ModelGroup(name="cloud", provider="zai", model="glm-5.3-flash", key="ZAI_API_KEY", kind="chat"),
+            *LabConfig().models,
+        )
+    )
+    found = check_models(cast(Gateway, Down()), config)
+    assert [(m.group, m.asked) for m in found] == [("cloud", False), ("chat-small", True), ("embed", True)]
+    assert found[1].errors == ("the gateway didn't answer: the gateway didn't answer within 10s (ConnectError)",)
+    assert not status_of(FakeKube(everything_running()), found)
+
+
 def test_the_last_exit_is_the_most_recent_container_to_end() -> None:
     older = {"terminated": {"reason": "Error", "exitCode": 1, "finishedAt": "2026-12-05T09:00:00Z"}}
     newer = {"terminated": {"reason": "OOMKilled", "exitCode": 137, "finishedAt": "2026-12-05T10:00:00Z"}}
@@ -343,10 +378,10 @@ def test_a_model_group_that_doesnt_answer_fails_status_and_a_providers_isnt_aske
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     kube = FakeKube(everything_running())
-    asked = [ModelHealth("chat-small", ()), ModelHealth("cloud", None)]
+    asked = [ModelHealth("chat-small", asked=True), ModelHealth("cloud", asked=False)]
     assert status_of(kube, asked)
     assert "not asked: a provider's group" in capsys.readouterr().out
-    down = [ModelHealth("chat-small", ()), ModelHealth("embed", ("OllamaException - model not found",))]
+    down = [ModelHealth("chat-small", asked=True), ModelHealth("embed", True, ("OllamaException - model not found",))]
     assert not status_of(kube, down)
     assert "model group embed (OllamaException - model not found)" in capsys.readouterr().out
 
@@ -354,12 +389,13 @@ def test_a_model_group_that_doesnt_answer_fails_status_and_a_providers_isnt_aske
 def test_the_json_document_holds_the_same_facts_and_whether_it_is_ready() -> None:
     pods = [p for p in everything_running() if p.metadata.labels != VALKEY] + [crashing_valkey()]
     kube = FakeKube(pods, events=EVENTS)
-    doc = document(snapshot(kube), [ModelHealth("embed", ("down",)), ModelHealth("cloud", None)])
+    doc = document(snapshot(kube), [ModelHealth("embed", True, ("down",)), ModelHealth("cloud", asked=False)])
     json.dumps(doc)  # serialisable as it is
     assert doc["ready"] is False
     assert doc["problems"] == ["Valkey (0/1 ready: CrashLoopBackOff)", "model group embed (down)"]
     components = {c["name"]: c for c in cast(list[dict[str, Any]], doc["components"])}
     valkey = components["Valkey"]
+    assert valkey["logs_name"] == "valkey" and components["SeaweedFS (S3)"]["logs_name"] == "seaweedfs-s3"
     assert valkey["last_exit"] == {"reason": "OOMKilled", "exit_code": 137, "finished_at": "2026-12-05T10:00:00+00:00"}
     assert [w["reason"] for w in valkey["warnings"]] == ["BackOff", "Unhealthy"]
     assert components["Postgres"]["warnings"] == []  # only fetched for what isn't ready

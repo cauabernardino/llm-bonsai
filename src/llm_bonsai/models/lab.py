@@ -1,5 +1,6 @@
 """What the platform is made of: Services, Helm releases, the components `status` reports on, and teams."""
 
+import re
 from typing import Any
 
 from llm_bonsai.models.base import Record
@@ -47,6 +48,11 @@ class Component(Record):
     selector: str  # equality only, such as app=web,tier=front
     step: str  # the `apply` step that installs it, or "cluster": `host up`
     required: bool = True
+
+    @property
+    def slug(self) -> str:
+        """How `logs` names it: Langfuse web → langfuse-web, SeaweedFS (S3) → seaweedfs-s3."""
+        return re.sub(r"[^a-z0-9]+", "-", self.name.lower()).strip("-")
 
 
 class Team(Record):

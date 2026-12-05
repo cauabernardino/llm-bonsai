@@ -13,7 +13,7 @@ from llm_bonsai.commands.status import exit_line
 from llm_bonsai.core import logs
 from llm_bonsai.errors import LabError
 
-NAMES = [logs.slug(component) for component in COMPONENTS]
+NAMES = [component.slug for component in COMPONENTS]
 
 
 def command(

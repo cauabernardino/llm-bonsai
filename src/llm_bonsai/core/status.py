@@ -11,8 +11,10 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 
+import httpx
+
 from llm_bonsai.catalog import COMPONENTS
-from llm_bonsai.clients.gateway import GatewayAdmin
+from llm_bonsai.clients.gateway import Gateway
 from llm_bonsai.clients.kube import Kube
 from llm_bonsai.config.host_config import Cluster
 from llm_bonsai.config.lab_config import LabConfig
@@ -241,18 +243,27 @@ def snapshot(kube: Kube) -> Snapshot:
 @dataclass(frozen=True)
 class ModelHealth:
     group: str
-    errors: tuple[str, ...] | None  # None: not asked
+    asked: bool  # a provider's group isn't
+    errors: tuple[str, ...] = ()  # why it didn't answer; empty when it did
 
     @property
     def healthy(self) -> bool:
-        return self.errors == ()
+        return self.asked and not self.errors
 
 
-def check_models(admin: GatewayAdmin, config: LabConfig) -> list[ModelHealth]:
+def check_models(gateway: Gateway, config: LabConfig) -> list[ModelHealth]:
     """Whether each model group answers, through the gateway: a real request to each of Ollama's. A provider's group
-    isn't asked, since that would spend money."""
+    isn't asked, since that would spend money. A gateway that doesn't answer is every asked group's error, so the
+    rest of `status` still shows."""
+    local = [group.name for group in config.models if group.ollama]
+    try:
+        with gateway.admin() as admin:
+            errors = {name: tuple(admin.model_health(name)) for name in local}
+    except (LabError, httpx.HTTPError) as error:
+        down = (f"the gateway didn't answer: {str(error) or type(error).__name__}",)
+        errors = dict.fromkeys(local, down)
     return [
-        ModelHealth(group.name, tuple(admin.model_health(group.name)) if group.ollama else None)
+        ModelHealth(group.name, asked=group.name in errors, errors=errors.get(group.name, ()))
         for group in config.models
     ]
 
@@ -287,6 +298,7 @@ def document(found: Snapshot, models: Sequence[ModelHealth] | None) -> dict[str,
         "components": [
             {
                 "name": status.component.name,
+                "logs_name": status.component.slug,
                 "namespace": status.component.namespace,
                 "required": status.component.required,
                 "pods": len(status.pods),
@@ -300,7 +312,7 @@ def document(found: Snapshot, models: Sequence[ModelHealth] | None) -> dict[str,
                     {
                         "reason": event.reason,
                         "message": event.message,
-                        "count": event.count,
+                        "count": event.times,
                         "seen": event.seen.isoformat() if event.seen else None,
                     }
                     for event in status.warnings
@@ -310,8 +322,5 @@ def document(found: Snapshot, models: Sequence[ModelHealth] | None) -> dict[str,
         ],
         "models": None
         if models is None
-        else [
-            {"group": model.group, "asked": model.errors is not None, "errors": list(model.errors or ())}
-            for model in models
-        ],
+        else [{"group": model.group, "asked": model.asked, "errors": list(model.errors)} for model in models],
     }
