@@ -108,7 +108,7 @@ For maintainers. Releases are cut by hand, whenever there's something worth ship
    git push origin "v$(uv version --short)"   # the release workflow checks, builds and publishes
    ```
 
-The workflow checks and builds the package, installs the wheel on its own to run it, publishes it to PyPI, then creates the GitHub Release with `SHA256SUMS` and build provenance. PyPI takes it through Trusted Publishing, so no token is stored anywhere. That needs, once: the repository's `pypi` environment (Settings → Environments), and on PyPI a trusted publisher for the project `llm-bonsai`, repository `cauabernardino/llm-bonsai`, workflow `release.yml`, environment `pypi`.
+The workflow checks and builds the package, installs the wheel on its own to run it, publishes it to PyPI, then creates the GitHub Release with `SHA256SUMS` and build provenance. PyPI takes it through Trusted Publishing, so no token is stored anywhere. That needs, once: the repository's `pypi` environment (Settings → Environments), whose deployment rule allows the tags `v*` (ref type **Tag**: a branch rule never matches a tag, and the publish is refused before it starts), and on PyPI a trusted publisher for the project `llm-bonsai`, repository `cauabernardino/llm-bonsai`, workflow `release.yml`, environment `pypi`.
 
 The workflow refuses a tag that isn't on `main` or doesn't match the version in `pyproject.toml`. If it fails before PyPI, fix the cause through a pull request, then move the tag to the new commit: `git push origin :refs/tags/vX.Y.Z`, tag again and push. Once PyPI has the package, it never takes that version again: rerun the failed jobs (the upload skips what PyPI already has), or release the fix as the next patch version.
 
