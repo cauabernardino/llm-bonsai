@@ -1,4 +1,5 @@
 # Monthly bumps of the pinned actions (their commit SHAs, and the version comment next to each) and the Python dependencies, skipping releases younger than a week.
+# What the platform installs (charts, images, Kubernetes) and the tools CI downloads are Renovate's: .github/renovate.json5.
 # Python: in-cap updates only touch uv.lock; a major (outside the cap) gets its own PR that widens it.
 version: 2
 updates:

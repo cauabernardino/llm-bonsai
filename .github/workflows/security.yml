@@ -1,0 +1,54 @@
+# Known vulnerabilities in the locked dependencies, and the workflows' own security. On every change, and weekly:
+# advisories appear without one.
+name: security
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "23 6 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # renovate: datasource=pypi depName=pip-audit
+  PIP_AUDIT_VERSION: 2.10.1
+  # renovate: datasource=pypi depName=zizmor
+  ZIZMOR_VERSION: 1.33.1
+
+jobs:
+  dependencies:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: false
+      - name: pip-audit the lock, every group included
+        run: |
+          uv export --locked --no-emit-project --format requirements-txt -o "$RUNNER_TEMP/requirements.txt"
+          uvx "pip-audit@$PIP_AUDIT_VERSION" --strict --disable-pip -r "$RUNNER_TEMP/requirements.txt"
+
+  workflows:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: false
+      - name: zizmor the workflows and the Dependabot config
+        run: uvx "zizmor@$ZIZMOR_VERSION" --format=github .
+        env:
+          GH_TOKEN: ${{ github.token }} # the online audits: impostor commits, actions with known advisories

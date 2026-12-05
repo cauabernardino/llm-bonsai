@@ -1,4 +1,4 @@
-# Chart traefik/traefik 42.4.3 (Traefik v3.7.20), from https://traefik.github.io/charts.
+# Chart traefik 42.4.3 from https://traefik.github.io/charts (Traefik v3.7.20).
 # Installed only with network exposure (the ingress step of `llm-bonsai apply`). Its websecure entrypoint's
 # NodePort is set by the CLI, which also publishes it on the lab host when it creates the cluster.
 

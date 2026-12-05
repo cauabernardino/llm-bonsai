@@ -11,6 +11,8 @@ make check                   # ruff, mypy and pyright (strict), pytest: what CI 
                              # pytest runs the tests in a random order (pytest-randomly); its header prints
                              # the seed, and `uv run pytest --randomly-seed=N` replays that order
 uv run llm-bonsai --help     # the CLI from your checkout; it uses the lab home (below)
+make infra                   # renders what `apply` installs and validates it with kubeconform: needs helm,
+                             # kubeconform and the network, and CI runs it too
 ```
 
 `make check` needs no cluster: the tests cover the pure logic (parsers, takeaways, preflight rules, argv building) against fakes. Anything that talks to the platform is checked by running it: `uv run llm-bonsai probe smoke` is the end-to-end test. Say in the PR which probes you ran, and on what machine.
@@ -37,14 +39,17 @@ A PR that breaks one of these needs to say why.
 - **Tool floors and host requirements:** `src/llm_bonsai/core/install/preflight.py`. The kubectl floor follows the Kubernetes version.
 - **Python dependencies:** `pyproject.toml` sets the ranges, `uv.lock` pins them. Run `uv lock` after changing them; CI fails on a stale lock. Each range stops below the next breaking release, because `uv tool install` ignores the lock and the caps are all an installed CLI gets. Dependabot widens them monthly.
 
-When you bump a version, update the [Pinned versions](docs/pinned-versions.md) table (`tests/test_docs.py` checks its charts, Kubernetes and the manifests' images against the code), the version comment at the top of the values file, and, for Kubernetes or a tool floor, the requirements in the README's quick start and in [Installing](docs/install.md#what-each-machine-needs).
+Renovate proposes the bumps monthly (`.github/renovate.json5`): the charts, the images, Kubernetes patches and the tools CI downloads. Each version lives in the code, the first line of its values file and its row in [Pinned versions](docs/pinned-versions.md), and one PR changes all three. `tests/test_docs.py` checks that they agree and keeps them in the form Renovate matches. Two things it can't do: the app version a chart ships (beside the chart's, in the values file and the table) needs a hand, and a Kubernetes minor needs a newer minikube, so it's yours to do. CI renders every chart with its values (`make infra`), which catches a values key a chart no longer has only if the schema rejects it: on a live platform, `apply` and `probe smoke` remain the test.
+
+When you bump a version by hand, change the same three places, and, for Kubernetes or a tool floor, the requirements in the README's quick start and in [Installing](docs/install.md#what-each-machine-needs).
 
 The default model groups and the lab config's schema are in `src/llm_bonsai/config/lab_config.py`; the gateway's model list and Ollama's pull list are generated from them (`core/install/infra.py`). The probe teams, their limits and `chat-broken` are in `src/llm_bonsai/catalog.py`; `core/teams.py` turns them and the lab config's teams into what the gateway should have.
 
 ## Repository layout
 
 ```
-Makefile                  shortcuts for the CLI, plus `make check`
+Makefile                  shortcuts for the CLI, plus `make check` and `make infra`
+scripts/check_infra.py    renders the charts and manifests for kubeconform, without a cluster
 src/llm_bonsai/           the package behind the `llm-bonsai` command
   infra/                  what the CLI installs (Helm values, plain manifests); ships in the wheel
   cli.py                  the root app: registers every command, turns failures into messages

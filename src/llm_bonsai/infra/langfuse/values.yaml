@@ -1,4 +1,4 @@
-# Chart langfuse/langfuse 2.3.0 (Langfuse 4.83.0), from https://langfuse.github.io/langfuse-k8s.
+# Chart langfuse 2.3.0 from https://langfuse.github.io/langfuse-k8s (Langfuse 4.83.0).
 # Every credential comes from the single `langfuse` Secret that `llm-bonsai apply` (its secrets step) builds from
 # the lab's credentials, following the chart's examples/minimal-installation. Chart-generated passwords would not
 # survive a reinstall against retained volumes.

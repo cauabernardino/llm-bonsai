@@ -8,6 +8,8 @@ Use the vocabulary in [GLOSSARY.md](GLOSSARY.md) in code, output and docs. In co
 
 `make check` is the gate: ruff (lint and format), mypy and pyright (both strict), and pytest. It needs no cluster, and a change is done when it passes. CI also runs it with `UV_LOCKED=1`, so run `uv lock` after changing dependencies. `uv run ruff format` fixes formatting. Markdown is excluded from ruff, so wrap prose by hand.
 
+`make infra` renders every chart with its values and the CLI's overlays, plus the plain manifests, and validates them with kubeconform against the pinned Kubernetes version. It needs helm, kubeconform and the network; CI runs it on every change. Run it after touching `src/llm_bonsai/infra/`, a chart pin or an overlay function. Renovate bumps versions in the code, the values files' first lines and `docs/pinned-versions.md` together, by their text: `tests/test_docs.py` keeps those in the form its patterns match.
+
 ## Rules behind the layout
 
 [CONTRIBUTING.md](CONTRIBUTING.md) has the ground rules, where versions are pinned, and the recipe for adding a probe. Its [repository layout](CONTRIBUTING.md#repository-layout) maps the modules.
@@ -40,7 +42,7 @@ When a cluster is up (`kubectl --context "${LLM_BONSAI_CONTEXT:-llm-bonsai}" get
 | You changed | Run |
 |---|---|
 | anything on the request path | `uv run llm-bonsai probe smoke` (~20 s): chat, streaming, embeddings, model access, both traces |
-| a values file or manifest under `src/llm_bonsai/infra/` | `apply` (its hash changed, so it reruns that step), then `status` and `probe smoke`; a new or relabelled workload also needs its entry in `catalog.COMPONENTS` |
+| a values file or manifest under `src/llm_bonsai/infra/` | `make infra`, then `apply` (its hash changed, so it reruns that step), then `status` and `probe smoke`; a new or relabelled workload also needs its entry in `catalog.COMPONENTS` |
 | a probe | that probe, end to end, and read its summary against its own numbers |
 | `host add` or the `host` commands over SSH | `host add` against the prepared lab host twice (the second changes nothing), then `host check` and `host up` from the workstation; after a version bump, `host upgrade` |
 | `[ports]`, `host.toml`, the ingress, `join` or `workstations` | with `[publish]` in the lab host's `host.toml` (a new cluster: `host down`, `host up`, `apply`): `curl --cacert ca.crt` each page through the domain, and `status` and `probe smoke` from a workstation that ran `join` |

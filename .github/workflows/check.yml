@@ -35,3 +35,59 @@ jobs:
       - name: uv build (the wheel is pure Python, so one cell is enough)
         if: matrix.os == 'ubuntu-latest' && matrix.python == '3.12'
         run: uv build
+
+  # Users never get the lock: test the dependency ranges at both ends, the oldest each range allows and the newest.
+  ranges:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - resolution: lowest-direct
+            python: "3.12"
+          - resolution: highest
+            python: "3.15"
+    name: ranges (${{ matrix.resolution }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      RESOLUTION: ${{ matrix.resolution }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          python-version: ${{ matrix.python }}
+          enable-cache: false # this job resolves without the lock, so there's no stable key to cache on
+      - run: uv sync --upgrade --resolution "$RESOLUTION"
+      - run: uv run --no-sync pytest
+
+  # What `apply` installs, rendered and validated against Kubernetes' schemas: `make infra`, without a cluster.
+  infra:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      UV_LOCKED: "1"
+      # renovate: datasource=github-releases depName=helm/helm
+      HELM_VERSION: v4.3.2
+      # renovate: datasource=github-releases depName=yannh/kubeconform
+      KUBECONFORM_VERSION: v0.8.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - name: Install helm and kubeconform, checked against their published checksums
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin" && cd "$RUNNER_TEMP"
+          helm="helm-$HELM_VERSION-linux-amd64.tar.gz"
+          curl -fsSLO "https://get.helm.sh/$helm" -O "https://get.helm.sh/$helm.sha256sum"
+          sha256sum -c "$helm.sha256sum"
+          tar -xzf "$helm" -C bin --strip-components=1 linux-amd64/helm
+          kubeconform="kubeconform-linux-amd64.tar.gz"
+          release="https://github.com/yannh/kubeconform/releases/download/$KUBECONFORM_VERSION"
+          curl -fsSLO "$release/$kubeconform" -O "$release/CHECKSUMS"
+          grep " $kubeconform\$" CHECKSUMS | sha256sum -c
+          tar -xzf "$kubeconform" -C bin kubeconform
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - run: make infra

@@ -1,0 +1,109 @@
+// Monthly bumps of what the platform installs: the charts, the Kubernetes version, the images pinned by digest, and
+// the tools CI downloads. Dependabot keeps the actions and the Python dependencies (dependabot.yml), so Renovate
+// runs only the managers below. Each version lives in a few places (the code, the values file's first line, the
+// docs/pinned-versions.md row) and every place is matched, so one bump lands in one PR; tests/test_docs.py keeps
+// those places in the form the patterns expect.
+{
+  $schema: "https://docs.renovatebot.com/renovate-schema.json",
+  extends: ["config:recommended"],
+  enabledManagers: ["custom.regex", "kubernetes"],
+  schedule: ["* 0-5 1 * *"],
+  minimumReleaseAge: "7 days",
+  kubernetes: {
+    managerFilePatterns: ["/^src/llm_bonsai/infra/(postgres|valkey|prometheus)/[^/]+\\.yaml$/"],
+  },
+  customManagers: [
+    {
+      description: "Charts from a Helm repository",
+      customType: "regex",
+      managerFilePatterns: [
+        "/^src/llm_bonsai/core/install/[^/]+\\.py$/",
+        "/^src/llm_bonsai/infra/[^/]+/values\\.yaml$/",
+        "/^docs/pinned-versions\\.md$/",
+      ],
+      matchStrings: [
+        'chart="(?<depName>[^"/]+)",\\s*repo="(?<registryUrl>[^"]+)",\\s*version="(?<currentValue>[^"]+)"',
+        "# Chart (?<depName>[^\\s/]+) (?<currentValue>v?\\d[\\w.+-]*\\w) from (?<registryUrl>https://\\S+)",
+        "\\| (?<currentValue>v?\\d[\\w.+-]*\\w)(?: / [^|]+)? \\| `(?<depName>[^`/]+)` from (?<registryUrl>https://[^ |]+) \\|",
+      ],
+      datasourceTemplate: "helm",
+    },
+    {
+      description: "Charts from an OCI registry",
+      customType: "regex",
+      managerFilePatterns: [
+        "/^src/llm_bonsai/core/install/[^/]+\\.py$/",
+        "/^src/llm_bonsai/infra/[^/]+/values\\.yaml$/",
+        "/^docs/pinned-versions\\.md$/",
+      ],
+      matchStrings: [
+        'chart="oci://(?<depName>[^"]+)",\\s*version="(?<currentValue>[^"]+)"',
+        "# Chart oci://(?<depName>\\S+) (?<currentValue>v?\\d[\\w.+-]*\\w)",
+        "\\| (?<currentValue>v?\\d[\\w.+-]*\\w)(?: / [^|]+)? \\| `oci://(?<depName>[^`]+)` \\|",
+      ],
+      datasourceTemplate: "docker",
+    },
+    {
+      description: "The Kubernetes version minikube runs",
+      customType: "regex",
+      managerFilePatterns: ["/^src/llm_bonsai/core/install/infra\\.py$/", "/^docs/pinned-versions\\.md$/"],
+      matchStrings: [
+        'KUBERNETES_VERSION = "v(?<currentValue>[^"]+)"',
+        "\\| Kubernetes \\(minikube [^)]+\\) \\| (?<currentValue>[^ |]+) \\|",
+      ],
+      depNameTemplate: "kubernetes/kubernetes",
+      datasourceTemplate: "github-releases",
+      extractVersionTemplate: "^v(?<version>.+)$",
+    },
+    {
+      description: "Images pinned by digest in the code, and the images' rows",
+      customType: "regex",
+      managerFilePatterns: ["/^src/llm_bonsai/core/probes/[^/]+\\.py$/", "/^docs/pinned-versions\\.md$/"],
+      matchStrings: [
+        '"(?<depName>[a-z0-9./-]+):(?<currentValue>[^@"]+)@(?<currentDigest>sha256:[a-f0-9]+)"',
+        "\\| (?<currentValue>v?\\d[\\w.+-]*\\w) \\| image `(?<depName>[^`]+)` \\|",
+      ],
+      datasourceTemplate: "docker",
+      versioningTemplate: "docker",
+    },
+    {
+      description: "Langfuse's Postgres, the one image tag a values file pins",
+      customType: "regex",
+      managerFilePatterns: ["/^src/llm_bonsai/infra/langfuse/values\\.yaml$/"],
+      matchStrings: ['\\npostgresql:\\n(?:  .*\\n)*?  image:\\n    tag: "(?<currentValue>[^"]+)"'],
+      depNameTemplate: "postgres",
+      datasourceTemplate: "docker",
+      versioningTemplate: "docker",
+    },
+    {
+      description: "Tools the workflows download, each under a `# renovate:` comment",
+      customType: "regex",
+      managerFilePatterns: ["/^\\.github/workflows/[^/]+\\.ya?ml$/"],
+      matchStrings: [
+        "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\n\\s+\\w+: (?<currentValue>\\S+)",
+      ],
+    },
+  ],
+  packageRules: [
+    {
+      description: "A chart's images follow it: the app version beside it needs a hand",
+      matchFileNames: ["src/llm_bonsai/core/install/*.py"],
+      matchDepNames: ["!kubernetes/kubernetes"],
+      prBodyNotes: [
+        "Update the app version this chart ships, in its values file's first line and in docs/pinned-versions.md, then run `make infra` and, on a live platform, `apply` and `probe smoke`.",
+      ],
+    },
+    {
+      description: "A Kubernetes minor needs a newer minikube and kubectl floor (core/install/preflight.py): by hand",
+      matchDepNames: ["kubernetes/kubernetes"],
+      matchUpdateTypes: ["major", "minor"],
+      enabled: false,
+    },
+    {
+      description: "A Postgres major can't read the data directory of the one before: an upgrade is a migration",
+      matchDepNames: ["postgres"],
+      matchUpdateTypes: ["major"],
+      enabled: false,
+    },
+  ],
+}
