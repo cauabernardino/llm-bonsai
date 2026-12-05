@@ -20,6 +20,8 @@ StrMap = Annotated[dict[str, str], NullAsEmptyDict]
 
 class Reason(ApiRecord):
     reason: str | None = None  # CrashLoopBackOff, ImagePullBackOff, OOMKilled, Error, …
+    exit_code: int | None = None  # a terminated container's
+    finished_at: datetime | None = None  # a terminated container's
 
 
 class ContainerState(ApiRecord):
@@ -28,6 +30,7 @@ class ContainerState(ApiRecord):
 
 
 class ContainerStatus(ApiRecord):
+    name: str = ""
     restart_count: int = 0
     state: ContainerState = ContainerState()
     last_state: ContainerState = ContainerState()
@@ -65,6 +68,7 @@ class ObjectMetadata(ApiRecord):
     name: str
     namespace: str = ""
     labels: StrMap = Field(default_factory=dict[str, str])
+    creation_timestamp: datetime | None = None
     deletion_timestamp: datetime | None = None
 
 
@@ -121,3 +125,26 @@ class PodMetrics(ApiRecord):
 class NodeMetrics(ApiRecord):
     metadata: ObjectMetadata
     usage: StrMap = Field(default_factory=dict[str, str])
+
+
+class InvolvedObject(ApiRecord):
+    kind: str = ""
+    name: str = ""
+    namespace: str = ""
+
+
+class Event(ApiRecord):
+    """A core/v1 event, as `kubectl get events -o json` lists it."""
+
+    type: str = ""  # Normal or Warning
+    reason: str = ""  # BackOff, FailedScheduling, Unhealthy, …
+    message: str = ""
+    count: int | None = None
+    involved_object: InvolvedObject = InvolvedObject()
+    last_timestamp: datetime | None = None
+    event_time: datetime | None = None  # newer clients set this instead of lastTimestamp
+    metadata: ObjectMetadata
+
+    @property
+    def seen(self) -> datetime | None:
+        return self.last_timestamp or self.event_time or self.metadata.creation_timestamp

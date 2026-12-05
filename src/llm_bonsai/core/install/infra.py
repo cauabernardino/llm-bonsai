@@ -221,18 +221,17 @@ def litellm_values(config: LabConfig) -> dict[str, Any]:
         if group.ollama is None:
             # The key is read from the gateway's environment (litellm-providers), never written into its config.
             params = {"model": f"{group.provider}/{group.model}", "api_key": f"os.environ/{group.key}"}
-            model_list.append({"model_name": group.name, "litellm_params": params})
-            continue
-        provider = "ollama_chat" if group.kind == "chat" else "ollama"
-        entry: dict[str, Any] = {
-            "model_name": group.name,
-            "litellm_params": {"model": f"{provider}/{group.ollama}", "api_base": OLLAMA_URL},
-        }
+        else:
+            provider = "ollama_chat" if group.kind == "chat" else "ollama"
+            params = {"model": f"{provider}/{group.ollama}", "api_base": OLLAMA_URL}
+        entry: dict[str, Any] = {"model_name": group.name, "litellm_params": params}
+        info: dict[str, Any] = {}
         if group.price:
-            entry["model_info"] = {
-                "input_cost_per_token": group.price.input,
-                "output_cost_per_token": group.price.output,
-            }
+            info |= {"input_cost_per_token": group.price.input, "output_cost_per_token": group.price.output}
+        if group.kind == "embed":
+            info["mode"] = "embedding"  # what its health check sends (`status --models`); a chat request would fail
+        if info:
+            entry["model_info"] = info
         model_list.append(entry)
     default_chat = config.first("chat")
     # Points at nothing on purpose, to demonstrate fallbacks. Fail fast, no retries.

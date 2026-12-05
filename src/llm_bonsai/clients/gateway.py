@@ -19,7 +19,7 @@ from llm_bonsai.clients.credentials import Credentials
 from llm_bonsai.clients.kube import Kube
 from llm_bonsai.clients.tunnels import Tunnels
 from llm_bonsai.errors import LabError
-from llm_bonsai.models.gateway import GatewayTeam, KeyInfo
+from llm_bonsai.models.gateway import GatewayTeam, HealthReport, KeyInfo
 from llm_bonsai.models.kube import Pod
 from llm_bonsai.models.usage import DailyActivity
 
@@ -28,6 +28,8 @@ KEY_LIMIT = 1000
 # A port-forward pinned to a pod that is shutting down accepts connections but never
 # answers; after this long without an answer, reconnect to pick a live pod.
 RECONNECT_AFTER_S = 5
+# LiteLLM gives each health check 60 s (HEALTH_CHECK_TIMEOUT_SECONDS); a model Ollama must load first is slow.
+HEALTH_TIMEOUT_S = 90
 
 
 class GatewayAdmin:
@@ -35,6 +37,20 @@ class GatewayAdmin:
 
     def __init__(self, http: httpx.Client) -> None:
         self._http = http
+
+    def model_health(self, group: str) -> list[str]:
+        """Why the group's deployments failed when the gateway sent each a request just now (LiteLLM's /health);
+        empty when one answered. Each check is a real request, traced in Langfuse like any other."""
+        response = self._http.get("/health", params={"model": group}, timeout=HEALTH_TIMEOUT_S)
+        if response.status_code != 503:  # none answered: the same body, with 503
+            response.raise_for_status()
+        found = HealthReport.model_validate(response.json())
+        if found.healthy_count:
+            return []
+        errors = [
+            " ".join((endpoint.error or "no reason given").split())[:200] for endpoint in found.unhealthy_endpoints
+        ]
+        return errors or ["the gateway has no deployment for it"]
 
     def teams(self) -> list[GatewayTeam]:
         found: list[Any] = self._http.get("/team/list").raise_for_status().json()

@@ -36,6 +36,7 @@ def test_command_tree() -> None:
         "setup",  # hidden: 0.3's commands, gone in 0.5
         "apply",
         "status",
+        "logs",
         "usage",
         "probe",
         "eval",

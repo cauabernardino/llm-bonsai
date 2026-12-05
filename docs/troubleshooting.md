@@ -2,6 +2,8 @@
 
 Find the symptom, check the cause, apply the fix. `llm-bonsai host check` catches most host problems before they show up here.
 
+When a piece isn't ready, `llm-bonsai status` says why: how its container last ended (`OOMKilled`, or `Error` with an exit code) and the latest warnings Kubernetes recorded about its pods. `llm-bonsai logs <piece>` prints what it logs, and `--previous` what it printed before it last exited; `status --models` asks each Ollama model group, through the gateway, whether it answers.
+
 The `kubectl` commands below assume the lab host. From a workstation, add `--kubeconfig ~/.config/llm-bonsai/kubeconfig --context llm-bonsai` (the lab home's kubeconfig and the platform's context), as the hints the CLI prints already do.
 
 | Symptom | Cause | Fix |
@@ -25,7 +27,7 @@ The `kubectl` commands below assume the lab host. From a workstation, add `--kub
 | `no kube context 'llm-bonsai'` | The platform's cluster doesn't exist yet, or it was created by an earlier version in the `minikube` profile. | `llm-bonsai host up`, or `export LLM_BONSAI_CONTEXT=minikube`. |
 | `teardown`: `namespace … wasn't created by llm-bonsai` | `gateway`, `models` or `observability` exists without the platform's label: someone else's, or created by an earlier version. | If it's the platform's, `llm-bonsai apply --only namespaces --force` labels it; otherwise leave it alone. |
 | `apply`: `… lack N generated values, but the cluster already has …` | The platform's credentials are missing or incomplete (the Secret was deleted) while the databases' passwords are still in the cluster. | `llm-bonsai credentials import FILE` from a backup. Without one, `llm-bonsai teardown` (which wipes the data) and then `apply`. |
-| A probe says `the gateway didn't answer` | The gateway pod is restarting or still starting. | `llm-bonsai status`, then the gateway's logs (`kubectl -n gateway logs deploy/litellm`). |
+| A probe says `the gateway didn't answer` | The gateway pod is restarting or still starting. | `llm-bonsai status`, then `llm-bonsai logs litellm`. |
 | 2 gateway replicas left running after killing `probe replicas` | It restores on errors and a single Ctrl-C, not when killed outright. | `llm-bonsai apply`. |
 | `apply`: `deployment "ollama" exceeded its progress deadline` | The new pod pulls every model before it turns Ready, and a big download outlasts Kubernetes' 10 minutes. Rarely, a pull stalls with all its bytes on disk: `ollama list` doesn't show the model, and the `…-partial` file under the volume's `models/blobs/` stops changing. | Run `apply` again; the download resumes. For a stalled one, delete its `sha256-…-partial*` files (`minikube ssh -p llm-bonsai`, under `/tmp/hostpath-provisioner/models/ollama/models/blobs/`), then `kubectl -n models delete pod -l app.kubernetes.io/name=ollama`. |
 | `400`: `Invalid model name passed in model=…` | `[[models]]` changed, but the gateway still has the old list. | `llm-bonsai apply`. |

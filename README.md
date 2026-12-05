@@ -64,7 +64,7 @@ uv tool install llm-bonsai                                         # puts `llm-b
 llm-bonsai host check        # read-only machine check
 llm-bonsai host up           # a minikube profile of its own: 6 CPUs, 14 GiB, 40 GB
 llm-bonsai apply             # Ollama, Postgres, Valkey, Langfuse, LiteLLM, then the teams' keys (in the cluster): 6–15 min the first time, ~6.5 GiB of images and models
-llm-bonsai status            # every piece's pods: ready, restarts, memory
+llm-bonsai status            # every piece's pods: ready, restarts, memory; --models asks each model group
 llm-bonsai probe smoke       # end-to-end check
 llm-bonsai ui                # the web pages, until Ctrl-C (see "Where to look")
 ```
