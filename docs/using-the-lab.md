@@ -36,7 +36,7 @@ You type at a `›` prompt; what you send moves to the right, and each reply com
 
 ## Ollama's models
 
-`models ls` lists what Ollama has on disk, against the model groups that use it; `models ps`, what's loaded now.
+`models ls` lists what Ollama has on disk, against the model groups that use it; `models ps`, what's loaded now; `models show`, whether a model would fit before you pull it.
 
 ```
 $ llm-bonsai models ls
@@ -51,7 +51,38 @@ $ llm-bonsai models ps
  nomic-embed-text:latest   371 MiB     2,048   in 20 h
 ```
 
-To try a model before you add a group for it, `models pull qwen2.5:3b` downloads it with progress; a group that names it serves it after `apply`. `models rm` deletes one no group uses, and unloads it first if it's in memory. What each loaded model costs, and the `[ollama]` settings that change it, are in [the memory budget](memory.md#ollamas-memory).
+`models rm` deletes one no group uses, and unloads it first if it's in memory. What each loaded model costs, and the `[ollama]` settings that change it, are in [the memory budget](memory.md#ollamas-memory).
+
+### Finding a model
+
+Ollama has no search a command can ask, so browse [ollama.com/library](https://ollama.com/library): filter by what you need (an embedding model, tool use, vision), then open the model's **Tags** page. A tag names a size and a quantization, such as `qwen2.5:3b` or `qwen2.5:3b-instruct-q8_0`; the plain size tag is the `q4_K_M` quantization, the usual pick on a CPU.
+
+Then ask whether it fits, before downloading anything:
+
+```
+$ llm-bonsai models show qwen2.5:3b
+qwen2.5:3b · no model group uses it
+
+download   1.8 GiB  fits: 3.8 GiB free on Ollama's volume
+loaded    ~2.5 GiB  886 MiB left of Ollama's 2.5 GiB: to keep it loaded next to
+                    the models loaded now, [ollama] memory_limit = "4608Mi"
+```
+
+It reads the tag's manifest from Ollama's registry, the one `ollama pull` downloads first, from this machine: only the model's name goes out. The download is exact; the memory is an estimate (the table's limits below come from it too), the weights × 1.4 measured for the default models, and `models ps` shows the real figure once it's loaded. `models pull` checks the volume the same way and refuses a download that wouldn't fit.
+
+To serve it, add a model group that names it to `bonsai.toml` and run `apply`, which pulls it if `models pull` hasn't. Some small models, with their sizes from the registry on 2026-12-05, against the defaults: 2.5 GiB for Ollama, of which `chat-small` and `embed` take 1.7 GiB loaded, and a 5 GiB volume.
+
+| Model | Kind | Download | With the defaults |
+|---|---|---|---|
+| `all-minilm` | embed | 44 MiB | fits as it is |
+| `qwen2.5:0.5b` | chat | 379 MiB | fits as it is |
+| `mxbai-embed-large` | embed | 639 MiB | fits on disk; `memory_limit = "3072Mi"` keeps it loaded too |
+| `gemma3:1b` | chat | 769 MiB | fits on disk; `memory_limit = "3072Mi"` |
+| `llama3.2:1b`, `qwen3:1.7b` | chat | 1.2–1.3 GiB | fits on disk; `memory_limit = "3584Mi"` |
+| `qwen2.5:3b`, `llama3.2:3b` | chat | 1.8–1.9 GiB | fits on disk; `memory_limit = "4608Mi"` |
+| `phi4-mini`, `gemma3:4b` | chat | 2.3–3.2 GiB | fits on disk, but a second one wouldn't; `memory_limit = "5120Mi"` |
+
+Small models rarely drive tool calls well; for an agent through `connect`, a provider's model group is the better fit ([Connect your own tools](connect.md)).
 
 ## Talk to the gateway
 

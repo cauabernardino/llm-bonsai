@@ -8,7 +8,7 @@ from llm_bonsai.clients.kube import Kube
 from llm_bonsai.config.lab_config import LabConfig
 from llm_bonsai.core.status import quantity
 from llm_bonsai.errors import LabError
-from llm_bonsai.models.ollama import Listed, Loaded, LoadedModel, LocalModel
+from llm_bonsai.models.ollama import Listed, Loaded, LoadedModel, LocalModel, Manifest
 
 
 def same_model(tag: str) -> str:
@@ -62,6 +62,70 @@ def undeclared_downloads(kube: Kube, config: LabConfig) -> list[str]:
     except LabError:
         return []
     return [download.model.name for download in downloads(config, local) if not download.groups]
+
+
+# What a loaded model takes against its weights on disk: its KV cache (a 4096-token context, times
+# OLLAMA_NUM_PARALLEL for a chat model) and runtime buffers. Measured on this platform's defaults on 2026-12-05:
+# qwen2.5:1.5b, 940 MiB on disk, took 1.3 GiB loaded; nomic-embed-text, 262 MiB, took 371 MiB.
+LOADED_PER_WEIGHT = 1.4
+HALF_GIB = 2**29
+
+
+@dataclass(frozen=True)
+class Fit:
+    """Whether a model would fit Ollama as it is: its download on the volume, and its estimated memory loaded
+    next to the models loaded now."""
+
+    download: int
+    weights: int
+    on_disk: bool  # Ollama has it already
+    volume_free: float | None  # None when the volume's size can't be read
+    memory_limit: float
+    loaded_now: float
+    cluster_memory: float | None = None  # what `host up` gave the cluster; None when not recorded
+
+    @property
+    def too_big(self) -> bool:
+        """Whether it alone would take more than the whole cluster has, before anything else runs."""
+        return self.cluster_memory is not None and self.loaded_estimate > self.cluster_memory
+
+    @property
+    def loaded_estimate(self) -> float:
+        return self.weights * LOADED_PER_WEIGHT
+
+    @property
+    def fits_volume(self) -> bool | None:
+        if self.on_disk:
+            return True
+        return None if self.volume_free is None else self.download <= self.volume_free
+
+    @property
+    def memory_left(self) -> float:
+        return self.memory_limit - self.loaded_now
+
+    @property
+    def limit_needed(self) -> str | None:
+        """The memory_limit that would hold it next to what's loaded now, in half GiBs; None when it already does."""
+        needed = self.loaded_now + self.loaded_estimate
+        if needed <= self.memory_limit:
+            return None
+        halves = -(-needed // HALF_GIB)  # rounded up
+        return f"{int(halves * 512)}Mi"
+
+
+def fit(manifest: Manifest, model: str, local: Sequence[LocalModel], loaded: Sequence[LoadedModel],
+        volume: float | None, memory_limit: str, cluster_memory: float | None = None) -> Fit:  # fmt: skip
+    have = {same_model(m.name) for m in local}
+    limit = quantity(memory_limit) or 0.0
+    return Fit(
+        download=manifest.download,
+        weights=manifest.weights,
+        on_disk=same_model(model) in have,
+        volume_free=None if volume is None else volume - sum(m.size for m in local),
+        memory_limit=limit,
+        loaded_now=float(sum(m.size for m in loaded if same_model(m.name) != same_model(model))),
+        cluster_memory=cluster_memory,
+    )
 
 
 def volume_bytes(kube: Kube) -> float | None:

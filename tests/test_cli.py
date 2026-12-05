@@ -52,7 +52,7 @@ def test_command_tree() -> None:
         "teardown",
     }
     assert subcommands("debug") == {"bundle"}
-    assert subcommands("models") == {"ls", "ps", "pull", "rm"}
+    assert subcommands("models") == {"ls", "ps", "show", "pull", "rm"}
     assert subcommands("credentials") == {"show", "set", "generate", "import", "backup"}
     assert subcommands("host") == {"add", "check", "up", "down", "config", "upgrade"}
     assert subcommands("workstations") == {"add", "list", "remove"}

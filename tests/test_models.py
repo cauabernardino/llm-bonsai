@@ -1,7 +1,7 @@
 """Ollama's models against the lab config's model groups, and Ollama's API, against a fake."""
 
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -10,13 +10,15 @@ import pytest
 from typer.testing import CliRunner
 
 from llm_bonsai.cli import app
+from llm_bonsai.clients import registry
 from llm_bonsai.clients.kube import Kube
+from llm_bonsai.clients.lab import Lab
 from llm_bonsai.clients.ollama import Ollama
 from llm_bonsai.config.lab_config import LabConfig, ModelGroup
 from llm_bonsai.config.location import LabLocation
 from llm_bonsai.core import ollama
 from llm_bonsai.errors import LabError
-from llm_bonsai.models.ollama import LocalModel
+from llm_bonsai.models.ollama import LoadedModel, LocalModel, Manifest, PullProgress
 
 CONFIG = LabConfig(
     models=(
@@ -168,3 +170,86 @@ def test_rm_asks_first_and_unloads_a_loaded_model_before_deleting_it(
     deleted = CliRunner().invoke(app, ["models", "rm", "qwen2.5:0.5b"], input="y\n")
     assert deleted.exit_code == 0, deleted.output
     assert done == ["unload qwen2.5:0.5b", "delete qwen2.5:0.5b"]
+
+
+@pytest.mark.parametrize(
+    ("model", "url"),
+    [
+        ("qwen2.5:3b", "https://registry.ollama.ai/v2/library/qwen2.5/manifests/3b"),
+        ("all-minilm", "https://registry.ollama.ai/v2/library/all-minilm/manifests/latest"),
+        ("someone/tuned:q4", "https://registry.ollama.ai/v2/someone/tuned/manifests/q4"),
+        ("hf.co/bartowski/Llama-3.2-1B-GGUF:Q4_K_M", "https://hf.co/v2/bartowski/Llama-3.2-1B-GGUF/manifests/Q4_K_M"),
+    ],
+)
+def test_a_tags_manifest_is_where_ollama_pull_finds_it(model: str, url: str) -> None:
+    assert registry.manifest_url(model) == url
+
+
+QWEN_3B = Manifest.model_validate(
+    {
+        "layers": [
+            {"mediaType": "application/vnd.ollama.image.model", "size": 1_929_903_008},
+            {"mediaType": "application/vnd.ollama.image.template", "size": 1482},
+            {"mediaType": "application/vnd.ollama.image.license", "size": 7387},
+        ]
+    }
+)
+GIB = 2**30
+
+
+def test_a_model_fits_by_its_download_on_the_volume_and_its_estimated_memory_next_to_whats_loaded() -> None:
+    loaded = [
+        LoadedModel(name="qwen2.5:1.5b", size=int(1.3 * GIB)),
+        LoadedModel(name="nomic-embed-text", size=371 * 2**20),
+    ]
+    found = ollama.fit(QWEN_3B, "qwen2.5:3b", ON_DISK, loaded, 5 * GIB, "2560Mi", cluster_memory=14 * GIB)
+    assert found.download == 1_929_903_008 + 1482 + 7387 and found.weights == 1_929_903_008
+    assert found.fits_volume and not found.on_disk and not found.too_big
+    assert found.limit_needed == "4608Mi"  # 1.66 GiB loaded + ~2.5 GiB, rounded up to half a GiB
+
+    full = ollama.fit(QWEN_3B, "qwen2.5:3b", ON_DISK, [], 2 * GIB, "8Gi")
+    assert full.fits_volume is False and full.limit_needed is None
+    assert ollama.fit(QWEN_3B, "qwen2.5:3b", ON_DISK, [], None, "8Gi").fits_volume is None  # unknown volume
+    have = ollama.fit(QWEN_3B, "qwen2.5:1.5b", ON_DISK, loaded, 0.0, "2560Mi")
+    assert have.on_disk and have.fits_volume and have.loaded_now == 371 * 2**20  # not counting itself
+    assert ollama.fit(QWEN_3B, "qwen2.5:3b", [], [], GIB * 9, "2560Mi", cluster_memory=2 * GIB).too_big
+
+
+def test_a_tag_the_registry_doesnt_know_points_at_the_library(monkeypatch: pytest.MonkeyPatch) -> None:
+    def get(url: str, **kwargs: object) -> httpx.Response:
+        return httpx.Response(404, text="not found", request=httpx.Request("GET", url))
+
+    monkeypatch.setattr(httpx, "get", get)
+    with pytest.raises(LabError, match=r"no model qwen2.5:nope in Ollama's registry: .*ollama.com/library"):
+        registry.manifest("qwen2.5:nope")
+
+
+def test_pull_refuses_a_download_the_volume_has_no_room_for(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("LLM_BONSAI_HOME", str(tmp_path))
+    pulled: list[str] = []
+
+    def manifest(model: str) -> Manifest:
+        return QWEN_3B
+
+    def on_disk(kube: Kube, timeout_s: int = 10) -> list[LocalModel]:
+        return ON_DISK
+
+    def none_loaded(kube: Kube) -> list[LoadedModel]:
+        return []
+
+    def volume(kube: Kube) -> float:
+        return 2.0 * GIB
+
+    def pull(self: Ollama, model: str) -> Iterator[PullProgress]:
+        pulled.append(model)
+        return iter(())
+
+    monkeypatch.setattr(registry, "manifest", manifest)
+    monkeypatch.setattr(ollama, "local_models", on_disk)
+    monkeypatch.setattr(ollama, "loaded_models", none_loaded)
+    monkeypatch.setattr(ollama, "volume_bytes", volume)
+    monkeypatch.setattr(Lab, "host_facts", None)
+    monkeypatch.setattr(Ollama, "pull", pull)
+    refused = CliRunner().invoke(app, ["models", "pull", "qwen2.5:3b"])
+    assert isinstance(refused.exception, LabError) and "1.8 GiB download" in str(refused.exception)
+    assert pulled == []

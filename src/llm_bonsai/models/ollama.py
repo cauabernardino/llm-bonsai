@@ -39,3 +39,22 @@ class PullProgress(ApiRecord):
     total: int | None = None
     completed: int | None = None
     error: str | None = None
+
+
+class Layer(ApiRecord):
+    media_type: str = ""
+    size: int = 0
+
+
+class Manifest(ApiRecord):
+    """A model's manifest in Ollama's registry: the layers `ollama pull` downloads."""
+
+    layers: Annotated[tuple[Layer, ...], null_as(())] = ()
+
+    @property
+    def download(self) -> int:
+        return sum(layer.size for layer in self.layers)
+
+    @property
+    def weights(self) -> int:
+        return sum(layer.size for layer in self.layers if layer.media_type.endswith(".model"))

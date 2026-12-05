@@ -5,9 +5,12 @@ from typing import Annotated
 
 import typer
 from rich.progress import BarColumn, DownloadColumn, Progress, TaskID, TextColumn, TransferSpeedColumn
+from rich.table import Table
 from rich.text import Text
 
 from llm_bonsai import report
+from llm_bonsai.clients import registry
+from llm_bonsai.clients.lab import Lab
 from llm_bonsai.commands.context import lab_of, on_lab_host
 from llm_bonsai.core import ollama
 from llm_bonsai.errors import LabError
@@ -65,11 +68,69 @@ def unloads(when: datetime, now: datetime) -> str:
     return f"in {hours:.0f} h" if hours >= 1 else f"in {max(0, hours * 60):.0f} min"
 
 
+def fit_of(lab: Lab, model: str) -> ollama.Fit:
+    """What a model weighs, from Ollama's registry, against Ollama's volume and memory now."""
+    found = registry.manifest(model)
+    local, loaded = ollama.local_models(lab.kube), ollama.loaded_models(lab.kube)
+    facts = lab.host_facts
+    cluster = facts.cluster.memory_gib * 2**30 if facts else None
+    volume = ollama.volume_bytes(lab.kube)
+    return ollama.fit(found, model, local, loaded, volume, lab.config.ollama.memory_limit, cluster)
+
+
+@app.command("show")
+def show(ctx: typer.Context, model: MODEL) -> None:
+    """Whether a model would fit before you pull it: its download against the room on Ollama's volume, and its memory
+    loaded against Ollama's limit. Looked up in Ollama's registry from this machine; https://ollama.com/library is
+    where to browse for one."""
+    lab = lab_of(ctx)
+    found = fit_of(lab, model)
+    report.line((model, "bold"), f" · {', '.join(ollama.users(lab.config, model)) or 'no model group uses it'}")
+    if found.on_disk:
+        disk = Text("Ollama has it already", style="green")
+    elif found.fits_volume is None:
+        disk = Text("the volume's size couldn't be read")
+    elif found.fits_volume:
+        disk = Text(f"fits: {size(found.volume_free or 0)} free on Ollama's volume", style="green")
+    else:
+        disk = Text(f"doesn't fit: {size(found.volume_free or 0)} free on Ollama's volume", style="bold red")
+    if found.too_big:
+        memory = Text(
+            f"more than the cluster's {size(found.cluster_memory or 0)} altogether: too big for this platform",
+            style="bold red",
+        )
+    elif found.limit_needed is None:
+        memory = Text(f"fits: {size(found.memory_left)} left of Ollama's {size(found.memory_limit)}", style="green")
+    else:
+        memory = Text(
+            f"{size(found.memory_left)} left of Ollama's {size(found.memory_limit)}: to keep it loaded next to "
+            f'the models loaded now, [ollama] memory_limit = "{found.limit_needed}"',
+            style="yellow",
+        )
+    rows = Table.grid(padding=(0, 2))
+    rows.add_column(style="bold", no_wrap=True)
+    rows.add_column(justify="right", no_wrap=True)
+    rows.add_column()
+    rows.add_row("download", size(found.download), disk)
+    rows.add_row("loaded", f"~{size(found.loaded_estimate)}", memory)
+    report.show(rows)
+    report.note(
+        f"Loaded is an estimate: its weights × {ollama.LOADED_PER_WEIGHT}, as measured for this platform's default "
+        "models with a 4096-token context. `models pull` downloads it, and `models ps` then shows what it takes."
+    )
+
+
 @app.command("pull")
 def pull(ctx: typer.Context, model: MODEL) -> None:
-    """Download a model into Ollama. A model group serves it only once the lab config names it: `apply` then pulls
-    what it needs by itself."""
+    """Download a model into Ollama, once Ollama's registry says it fits the volume. A model group serves it only
+    once the lab config names it: `apply` then pulls what it needs by itself."""
     lab = lab_of(ctx)
+    found = fit_of(lab, model)
+    if found.fits_volume is False:
+        raise LabError(
+            f"{model} is a {size(found.download)} download, and Ollama's volume has {size(found.volume_free or 0)} "
+            "free: `llm-bonsai models ls` shows what no model group uses, and `models rm` deletes it"
+        )
     report.progress(f"pulling {model} into Ollama{on_lab_host(lab)}…")
     layers: dict[str, TaskID] = {}
     status = ""
