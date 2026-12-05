@@ -26,11 +26,18 @@ body:
   - type: textarea
     id: preflight
     attributes:
-      label: llm-bonsai setup preflight
+      label: llm-bonsai host check
       description: Its full output, which describes your machine and tool versions. Its disk path may include your username.
       render: text
     validations:
       required: true
+  - type: textarea
+    id: bundle
+    attributes:
+      label: Debug bundle
+      description: >-
+        If the platform misbehaves, `llm-bonsai debug bundle llm-bonsai-debug.tgz` gathers its workloads, events,
+        logs and versions, without Secrets and with environment values redacted. Read its logs, then attach it here.
   - type: input
     id: version
     attributes:

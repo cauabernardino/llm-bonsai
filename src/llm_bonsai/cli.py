@@ -1,15 +1,16 @@
 """The `llm-bonsai` command: the root app, which registers every command and turns failures into messages.
 
 `host` makes the cluster on the lab host, `apply` installs the platform and keeps it up to date with its lab config,
-`status` shows its pods, `logs` what they print, `usage` its traffic, `probe` pokes it, `eval` scores your own suites,
-`connect` points your own tools at it, `ui` serves its web pages, `config` shows how it's configured, `credentials` its
-passwords and keys, `join` drives it from another machine, `teardown` removes it.
+`status` shows its pods, `logs` what they print, `debug bundle` gathers both for a bug report, `usage` its traffic,
+`probe` pokes it, `eval` scores your own suites, `connect` points your own tools at it, `ui` serves its web pages,
+`config` shows how it's configured, `credentials` its passwords and keys, `join` drives it from another machine,
+`teardown` removes it.
 """
 
 import signal
 import sys
 from types import FrameType
-from typing import Annotated, TypeGuard
+from typing import Annotated, NoReturn, TypeGuard
 
 import httpx
 import openai
@@ -24,6 +25,7 @@ from llm_bonsai.commands import (
     config,
     connect,
     credentials,
+    debug,
     evals,
     host,
     logs,
@@ -66,6 +68,7 @@ app.command("teardown", rich_help_panel=BUILD)(teardown.command)
 app.command("status", rich_help_panel=LOOK)(status.command)
 app.command("usage", rich_help_panel=LOOK)(usage.command)
 app.command("logs", rich_help_panel=LOOK)(logs.command)
+app.add_typer(debug.app, name="debug", rich_help_panel=LOOK)
 app.command("ui", rich_help_panel=LOOK)(ui.command)
 app.add_typer(probe.app, name="probe", rich_help_panel=TRY)
 app.add_typer(evals.app, name="eval", rich_help_panel=TRY)
@@ -168,8 +171,23 @@ def main() -> None:
     except openai.APIStatusError as error:
         report.error(refused(error))
         sys.exit(1)
-    except openai.APIResponseValidationError:
-        raise  # a bug: the traceback says where
+    except openai.APIResponseValidationError as error:
+        bug(error)
     except openai.APIError as error:  # e.g. an error event in a streamed reply
         report.error(f"the gateway's reply failed: {error.message}")
         sys.exit(1)
+    except Exception as error:
+        bug(error)
+
+
+ISSUES = "https://github.com/cauabernardino/llm-bonsai/issues"
+
+
+def bug(error: Exception) -> NoReturn:
+    """What isn't an expected failure is a bug in llm-bonsai: the traceback says where, then how to report it."""
+    sys.excepthook(type(error), error, error.__traceback__)
+    report.error(
+        f"that's a bug in llm-bonsai. `llm-bonsai debug bundle llm-bonsai-debug.tgz` gathers the platform's state "
+        f"and logs for an issue: {ISSUES}"
+    )
+    sys.exit(1)
