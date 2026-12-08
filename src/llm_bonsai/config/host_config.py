@@ -1,11 +1,12 @@
 """The host config: `host.toml` in the lab host's lab home, the machine's side of the platform.
 
 The lab config (`bonsai.toml`) describes the platform and is applied over the Kubernetes API from any workstation;
-the host config describes the machine that runs it: how big its cluster is, and which ports it publishes to
-other machines. Only `host up` on the lab host applies it, and only when it creates the cluster. Without
-the file, the defaults apply: a cluster of 6 CPUs and 14 GiB that publishes nothing (local exposure).
+the host config describes the machine that runs it: how big its cluster is, whether it gets the GPU, and which
+ports it publishes to other machines. Only `host up` on the lab host applies it, and only when it creates the
+cluster. Without the file, the defaults apply: a cluster of 6 CPUs and 14 GiB, without a GPU, that publishes
+nothing (local exposure).
 
-`host up` records what it ran in the cluster (`facts_configmap`), so workstations know the cluster's size
+`host up` records what it ran in the cluster (`facts_configmap`), so workstations know the cluster's size, GPU
 and published ports without a copy of this file (see docs/adr/0003).
 """
 
@@ -14,7 +15,7 @@ import re
 import tomllib
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Annotated, Any, Self
+from typing import Annotated, Any, Literal, Self
 
 from pydantic import AfterValidator, BeforeValidator, Field, ValidationError, model_validator
 
@@ -28,12 +29,20 @@ FACTS_NAMESPACE = "kube-system"
 FACTS_CONFIGMAP = "llm-bonsai-host"
 
 
+Gpus = Literal["none", "nvidia"]
+
+
 class Cluster(Table):
     """What `host up` gives minikube. The memory is a cap, not a reservation: the platform peaks ~9.5 GiB."""
 
     cpus: Annotated[int, Field(ge=2)] = 6
     memory_gib: Annotated[int, Field(ge=4)] = 14
     disk_gb: Annotated[int, Field(ge=20)] = 40
+    gpus: Gpus = "none"  # "nvidia": the cluster gets the lab host's NVIDIA GPU, and Ollama runs on one
+
+
+# Settings a cluster's record may lack: recorded only since a later llm-bonsai, so a missing one is its default.
+LATER_CLUSTER_SETTINGS = {"gpus"}
 
 
 # A DNS name: dot-separated labels of letters, digits and inner hyphens.
@@ -93,7 +102,11 @@ class HostSettings(Table):
 
     def describe(self) -> str:
         """For people: 6 CPUs, 14 GiB and 40 GB; publishes HTTPS on 8443 and the Kubernetes API on 16443."""
-        size = f"{self.cluster.cpus} CPUs, {self.cluster.memory_gib} GiB and {self.cluster.disk_gb} GB"
+        cluster = self.cluster
+        parts = [f"{cluster.cpus} CPUs", f"{cluster.memory_gib} GiB", f"{cluster.disk_gb} GB"]
+        if cluster.gpus == "nvidia":
+            parts.append("the NVIDIA GPU")
+        size = f"{', '.join(parts[:-1])} and {parts[-1]}"
         if self.publish is None:
             return f"{size}; publishes nothing (local exposure)"
         return (
@@ -146,7 +159,8 @@ def facts_configmap(host: HostSettings) -> dict[str, Any]:
         "apiVersion": "v1",
         "kind": "ConfigMap",
         "metadata": {"name": FACTS_CONFIGMAP, "namespace": FACTS_NAMESPACE},
-        "data": host.values(),
+        # Without a GPU, the record keeps 0.4.0's keys: workstations that old require exactly those.
+        "data": {key: value for key, value in host.values().items() if (key, value) != ("cluster.gpus", "none")},
     }
 
 
@@ -164,7 +178,8 @@ def facts_from(data: Mapping[str, str] | None) -> HostSettings | None:
         table, _, name = key.partition(".")
         tables.setdefault(table, {})[name] = value
     try:
-        if set(tables.get("cluster", {})) != set(Cluster.model_fields):
+        cluster = set(tables.get("cluster", {}))
+        if not set(Cluster.model_fields) - LATER_CLUSTER_SETTINGS <= cluster <= set(Cluster.model_fields):
             raise ValueError("cluster needs every setting")
         if "publish" in tables and set(tables["publish"]) != set(Publish.model_fields):
             raise ValueError("publish needs a domain and both ports")
@@ -189,6 +204,9 @@ version = {VERSION}
 cpus = 6
 memory_gib = 14
 disk_gb = 40
+# "nvidia" gives the cluster the lab host's NVIDIA GPU, for Ollama. It needs the driver and the NVIDIA
+# Container Toolkit first: see docs/install.md#an-nvidia-gpu.
+gpus = "none"
 
 # Network exposure: uncomment to publish the platform to other machines on your network, through Docker on
 # every interface: every page over HTTPS, and the Kubernetes API for workstations. See

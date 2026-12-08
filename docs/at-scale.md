@@ -7,7 +7,7 @@ llm-bonsai is a complete platform that works at small scale: the real software, 
 | Gateway | one LiteLLM pod, everything in one process | several replicas behind a load balancer, autoscaled, drained before they stop | `probe chaos`, `probe replicas` |
 | Shared state | Valkey without auth, one pod, reached only from its namespace | managed Redis, highly available, with auth and TLS, shared by every replica | `probe replicas` |
 | System of record | one Postgres pod, no backups | managed Postgres with backups, behind a connection pooler | — |
-| Model serving | Ollama on CPU, two requests at a time | vLLM on GPU node pools, scaled on queue depth | `probe load` |
+| Model serving | Ollama on CPU or one small NVIDIA GPU, two requests at a time | vLLM on GPU node pools, scaled on queue depth | `probe load` |
 | Tracing and evals | Langfuse with one ClickHouse and one Keeper | a replicated ClickHouse cluster (or Langfuse Cloud), object storage, evals in CI | `probe eval`, `eval run` |
 | Metrics | one Prometheus pod, a day of data in an `emptyDir` | the Prometheus Operator, recording rules, alerts, dashboards | Prometheus → Targets |
 | Access | port-forwards on loopback, or with network exposure an ingress with TLS from llm-bonsai's own CA, each page behind its own login | a public certificate, and single sign-on in front of every page | [ADR 0002](adr/0002-network-exposure.md) |

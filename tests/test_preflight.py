@@ -68,6 +68,15 @@ def test_preflight_follows_the_cluster_host_toml_asks_for() -> None:
     assert by_name(checks(machine))["Memory for Docker"].status is Status.FAIL  # the default 14 GiB doesn't fit
 
 
+def test_the_gpu_needs_dockers_nvidia_runtime_and_is_only_checked_when_asked_for() -> None:
+    gpu = Cluster(gpus="nvidia")
+    assert "NVIDIA runtime for Docker" not in by_name(checks(LINUX))
+    missing = by_name(checks(LINUX, gpu))["NVIDIA runtime for Docker"]
+    assert missing.status is Status.FAIL and missing.fix is not None and "#an-nvidia-gpu" in missing.fix
+    configured = replace(LINUX, docker=replace(LINUX_DOCKER, runtimes=frozenset({"runc", "nvidia"})))
+    assert by_name(checks(configured, gpu))["NVIDIA runtime for Docker"].status is Status.OK
+
+
 def test_wsl_skips_the_headroom_check_and_points_at_wslconfig() -> None:
     wsl = replace(LINUX, wsl=True, ram_gib=15.0, docker=replace(LINUX_DOCKER, memory_gib=15.0, in_vm=True))
     found = by_name(checks(wsl))
@@ -159,3 +168,7 @@ def test_docker_info_tells_docker_desktop_from_native_engine() -> None:
     assert native is not None and not native.in_vm and round(native.memory_gib, 1) == 16.6
     assert desktop is not None and desktop.in_vm
     assert parse_docker_info({"ServerErrors": ["Cannot connect to the Docker daemon"]}, "Linux") is None
+    toolkit = parse_docker_info(
+        {**info, "Runtimes": {"runc": {}, "nvidia": {"path": "nvidia-container-runtime"}}}, "Linux"
+    )
+    assert toolkit is not None and toolkit.runtimes == {"runc", "nvidia"}

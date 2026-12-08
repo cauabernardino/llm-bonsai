@@ -80,6 +80,7 @@ class Docker:
     version: str
     in_vm: bool  # Docker Desktop: containers share a VM's memory, not the host's
     root_dir: str
+    runtimes: frozenset[str] = frozenset()  # "nvidia" once the NVIDIA Container Toolkit configured Docker
 
 
 @dataclass(frozen=True)
@@ -164,6 +165,7 @@ def parse_docker_info(info: dict[str, Any], system: str) -> Docker | None:
         version=str(info.get("ServerVersion", "?")),
         in_vm=system == "Darwin" or "Docker Desktop" in str(info.get("OperatingSystem", "")),
         root_dir=str(info.get("DockerRootDir", "/")),
+        runtimes=frozenset(cast(dict[str, Any], info.get("Runtimes") or {})),
     )
 
 
@@ -299,6 +301,13 @@ def docker_checks(host: Host, docker: Docker, cluster: Cluster) -> list[Check]:
                         f"≥ {MIN_HOST_HEADROOM_GIB} GiB", headroom >= MIN_HOST_HEADROOM_GIB,
                         "the host will swap while the platform runs; close other apps", soft=True)
         )  # fmt: skip
+    if cluster.gpus == "nvidia":
+        results.append(
+            requirement("NVIDIA runtime for Docker", "configured" if "nvidia" in docker.runtimes else "missing",
+                        'for gpus = "nvidia"', "nvidia" in docker.runtimes,
+                        "install the NVIDIA Container Toolkit, then `sudo nvidia-ctk runtime configure "
+                        "--runtime=docker` and restart Docker: docs/install.md#an-nvidia-gpu")
+        )  # fmt: skip
     return results
 
 
@@ -379,9 +388,10 @@ def render(host: Host, results: list[Check], cluster: Cluster) -> None:
     if host.lab_context_exists:
         first = f"The platform's cluster ({host.lab_context}) exists: install the platform with `llm-bonsai apply`"
     else:
+        gpu = ", the NVIDIA GPU" if cluster.gpus == "nvidia" else ""
         first = (
             f"Create the cluster: `llm-bonsai host up` (minikube profile {host.lab_context} on Docker, "
-            f"{cluster.cpus} CPUs, {cluster.memory_gib} GiB, {cluster.disk_gb} GB of disk, from host.toml)"
+            f"{cluster.cpus} CPUs, {cluster.memory_gib} GiB, {cluster.disk_gb} GB of disk{gpu}, from host.toml)"
         )
     nexts = [
         first,

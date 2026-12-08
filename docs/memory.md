@@ -38,9 +38,11 @@ Three more `[ollama]` settings decide what that costs. Unset, each is Ollama's o
 | Setting | Ollama's default | What it changes |
 |---|---|---|
 | `max_loaded_models` | 3 | How many models stay in memory at once. A request for another one unloads an idle one first, which makes it wait. Set it to the number of model groups you use together, and size `memory_limit` for all of them. |
-| `context_length` | 4096 tokens, on a CPU | The context a request gets unless it asks for another. The KV cache grows with it, and Ollama keeps one per parallel request of a chat model (two here, `OLLAMA_NUM_PARALLEL`; an embedding model gets one). Set, it also stops Ollama from shrinking the context by itself when memory runs short. |
+| `context_length` | 4096 tokens, on a CPU or a GPU under 24 GiB | The context a request gets unless it asks for another. The KV cache grows with it, and Ollama keeps one per parallel request of a chat model (two here, `OLLAMA_NUM_PARALLEL`; an embedding model gets one). Set, it also stops Ollama from shrinking the context by itself when memory runs short. |
 | `kv_cache_type` | `f16` | `q8_0` stores the KV cache in about 53% of the memory of `f16`, and `q4_0` in about 28%, with a little less accuracy. They need flash attention, which the platform turns on with them. |
 
 For `qwen2.5:1.5b` (28 layers, 2 KV heads of 128 dimensions), the KV cache works out to 28 KiB per token in `f16`. The default 4096 tokens times two parallel requests come to 224 MiB, and `q8_0` to about 119 MiB. These are computed, not measured: `models ps` after an `apply` shows what a setting really changed.
+
+With the GPU (`gpus = "nvidia"`), Ollama puts as many of a model's layers in the GPU's memory as fit, and runs the rest on the CPU; `models ps` shows the share on the GPU. It doesn't make Ollama need less RAM: on a 2 GiB MX330, with 64% of `qwen2.5:1.5b` on the GPU (20 of its 29 layers, with the platform's two parallel requests), Ollama's pod still used 1,654 MiB, 758 MiB of it shared memory, about what the model takes on a CPU. So size `memory_limit` as without the GPU. An embedding model loaded beside the chat model got only a quarter of its layers on that GPU, which made it slower than on the CPU.
 
 `apply` loads the default chat model right after Ollama restarts, so the first request doesn't wait for it; Ollama then keeps it loaded for 24 hours.

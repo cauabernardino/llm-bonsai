@@ -19,7 +19,7 @@ from llm_bonsai.clients.credentials import Credentials
 from llm_bonsai.clients.kube import Kube
 from llm_bonsai.config import lab_config
 from llm_bonsai.config.access import Access
-from llm_bonsai.config.host_config import Publish
+from llm_bonsai.config.host_config import Gpus, Publish
 from llm_bonsai.config.lab_config import LabConfig
 from llm_bonsai.core import workstations
 from llm_bonsai.core.install import applied
@@ -48,7 +48,7 @@ from llm_bonsai.errors import LabError
 STEPS: dict[str, str] = {
     "namespaces": "the namespaces and their network policies",
     "secrets": "the components' Secrets, from the platform's credentials",
-    "ollama": "the models to pull, and Ollama's memory",
+    "ollama": "the models to pull, Ollama's memory, and the GPU",
     "postgres": "the gateway's Postgres",
     "valkey": "Valkey, the gateway's cache and rate-limit store",
     "cert-manager": "cert-manager, for the ClickHouse operator",
@@ -61,13 +61,13 @@ STEPS: dict[str, str] = {
 }
 
 
-def wanted(config: LabConfig, publish: Publish | None, credentials: Credentials) -> dict[str, str | None]:
+def wanted(config: LabConfig, publish: Publish | None, gpus: Gpus, credentials: Credentials) -> dict[str, str | None]:
     """What each step would apply now, as `applied` records it; None for a step the lab config turns off."""
     access = Access(config.ports, publish)
     inputs: dict[str, object] = {
         "namespaces": manifest_inputs(*NAMESPACES),
         "secrets": secrets_inputs(credentials),
-        "ollama": release_inputs(OLLAMA, ollama_values(config)),
+        "ollama": release_inputs(OLLAMA, ollama_values(config, gpus)),
         "postgres": manifest_inputs(POSTGRES),
         "valkey": manifest_inputs(VALKEY),
         "cert-manager": release_inputs(CERT_MANAGER, {}),
@@ -199,11 +199,12 @@ def changes(
     credentials: Credentials,
     config: LabConfig,
     publish: Publish | None,
+    gpus: Gpus,
     only: Collection[str] = (),
     force: bool = False,
 ) -> list[Change]:
     """The steps to run on the platform now."""
-    return plan(wanted(config, publish, credentials), applied.recorded(kube), only, force)
+    return plan(wanted(config, publish, gpus, credentials), applied.recorded(kube), only, force)
 
 
 def record_teams(kube: Kube, config: LabConfig, matches: bool) -> None:

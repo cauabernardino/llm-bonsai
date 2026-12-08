@@ -17,7 +17,7 @@ The machine you work from: it holds the lab config and drives the platform over 
 _Avoid_: controller (that's Kubernetes'), client, remote
 
 **Host config**:
-The lab host's `host.toml`: how big its cluster is, and what it publishes to the network on which domain. It stays on the lab host, where `host up` applies it and records what it ran in the cluster for workstations.
+The lab host's `host.toml`: how big its cluster is, whether it gets the GPU, and what it publishes to the network on which domain. It stays on the lab host, where `host up` applies it and records what it ran in the cluster for workstations.
 _Avoid_: machine config, cluster config
 
 **Lab home**:

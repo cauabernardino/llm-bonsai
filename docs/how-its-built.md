@@ -70,7 +70,7 @@ kubectl -n models port-forward svc/ollama 11434:11434   # then: curl localhost:1
 kubectl -n models exec -it deploy/ollama -- ollama run qwen2.5:1.5b
 ```
 
-- **CPU only.** The model runs inside Docker's Linux VM, which can't see Apple's GPU. Ollama decides how much it can load from its container's memory limit, not from the node's.
+- **CPU, unless the lab host has an NVIDIA GPU.** On a Mac the model runs inside Docker's Linux VM, which can't see Apple's GPU. Ollama decides how much it can load from its container's memory limit, not from the node's. Phase 27 added `gpus = "nvidia"` in `host.toml` ([an NVIDIA GPU](install.md#an-nvidia-gpu)): on a notebook's 2 GiB MX330, prompts are read three times faster and answers written no faster, since writing is bound by memory bandwidth. Ollama 0.40 also refused that Pascal card on Debian 13's driver 550, asking for 570, which Debian doesn't package: the driver had to come from NVIDIA's 580 branch, Pascal's last.
 - **Two requests at a time** (`OLLAMA_NUM_PARALLEL=2`). The rest wait in a queue, which is what `probe load` shows.
 - **The model stays loaded** for 24 hours (`OLLAMA_KEEP_ALIVE=24h`), so cold starts don't skew latency.
 - **Memory grows with context and parallel requests.** The context window defaults to 4096 tokens on CPU. Serving two requests takes more than idling with the model loaded; the [memory budget](memory.md) has both.

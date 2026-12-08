@@ -72,6 +72,15 @@ def test_the_recorded_facts_read_back_as_the_host_config_that_wrote_them() -> No
     assert host_config.facts_from(None) is None  # a cluster set up before the facts were recorded
 
 
+def test_the_gpu_is_recorded_and_a_record_from_before_it_reads_as_none() -> None:
+    gpu = HostSettings(cluster=Cluster(gpus="nvidia"))
+    assert host_config.facts_from(host_config.facts_configmap(gpu)["data"]) == gpu
+    assert gpu.describe() == "6 CPUs, 14 GiB, 40 GB and the NVIDIA GPU; publishes nothing (local exposure)"
+    without = host_config.facts_configmap(HostSettings())["data"]
+    assert "cluster.gpus" not in without  # 0.4.0's workstations read only the keys they know
+    assert host_config.facts_from(without) == HostSettings()
+
+
 def test_when_the_lab_host_publishes_every_page_is_https_on_its_own_host() -> None:
     access = Access(publish=Publish(domain="bonsai.lan"))
     assert access.network and access.langfuse_url == "https://langfuse.bonsai.lan:8443"
@@ -92,7 +101,8 @@ CLUSTER = HostSettings().values()  # a whole [cluster], as recorded
         {"cluster.cpus": "six"},  # not a number
         {**CLUSTER, "publish.https": "8443", "publish.kubernetes": "16443"},  # before [publish] had a domain
         {**CLUSTER, "publish.domain": "localhost", "publish.https": "8443", "publish.kubernetes": "16443"},
-        {**CLUSTER, "cluster.gpus": "1"},  # not a key
+        {**CLUSTER, "cluster.gpus": "1"},  # not a kind of GPU
+        {**CLUSTER, "cluster.tpus": "1"},  # not a key
         {},  # empty
         {"cluster.cpus": "6", "cluster.disk_gb": "40"},  # part of [cluster]
     ],

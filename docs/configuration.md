@@ -190,9 +190,11 @@ It starts with `version = 1`, like the lab config, and is read as strictly.
 cpus = 6
 memory_gib = 14             # a cap, not a reservation: the platform peaks around 9.5 GiB
 disk_gb = 40
+gpus = "none"               # "nvidia": Ollama runs on the lab host's NVIDIA GPU
 ```
 
-- **It applies to a new cluster.** minikube sizes its node only when it creates it. After a change: `host down`, `host up`, then `apply`.
+- **It applies to a new cluster.** minikube sizes its node, and gives it the GPU, only when it creates it. After a change: `host down`, `host up`, then `apply`.
+- **`gpus = "nvidia"`** needs the driver and the NVIDIA Container Toolkit on the lab host first ([an NVIDIA GPU](install.md#an-nvidia-gpu)); `host check` looks for Docker's `nvidia` runtime. `apply` reads the GPU from what the cluster records, and gives it to Ollama.
 - **Preflight follows it.** A smaller cluster on a smaller machine passes with matching checks.
 - On Linux, minikube's docker driver enforces only the memory, as a cap. The CPUs and disk are recorded as asked.
 
@@ -213,7 +215,7 @@ With `[publish]`, the lab host publishes the platform to your network: every pag
 
 ### What the cluster records
 
-`host up` writes what the cluster runs to the ConfigMap `kube-system/llm-bonsai-host`: the memory cap and the published ports as Docker shows them, and the rest as `host.toml` asks. Workstations build their URLs from it. `status` and `config show` print it.
+`host up` writes what the cluster runs to the ConfigMap `kube-system/llm-bonsai-host`: the memory cap, the GPU and the published ports as Docker shows them, and the rest as `host.toml` asks. Workstations build their URLs from it. `status` and `config show` print it.
 
 On an existing cluster, `host up` warns about what `host.toml` asks for and the cluster lacks, and records what the cluster really has. `config show` on the lab host marks the difference.
 

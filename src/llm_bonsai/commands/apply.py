@@ -65,8 +65,8 @@ def command(
     """Install the platform, or bring it up to date: run each step that's new or whose inputs changed.
 
     Every step records what it applied in the cluster, from whichever machine ran it: its part of bonsai.toml, what
-    the lab host publishes, the platform's credentials, and the charts and manifests this llm-bonsai ships. A new
-    cluster has no records, so everything runs. `--only` and `--force` pick steps by hand.
+    the lab host publishes and whether it has a GPU, the platform's credentials, and the charts and manifests this
+    llm-bonsai ships. A new cluster has no records, so everything runs. `--only` and `--force` pick steps by hand.
     """
     run(ctx, dry_run=dry_run, only=only or (), force=force, set_values=set_values or (), prune=prune, yes=yes)
 
@@ -88,12 +88,13 @@ def run(
     lab = lab_of(ctx)
     applied.refuse_if_newer_applied(lab.kube)
     config, access = lab.config, recorded_access(lab)
+    gpus = lab.host_facts.cluster.gpus if lab.host_facts else "none"
     changes = apply.changes(
-        lab.kube, lab.credentials, config, access.publish, only=only, force=force or bool(set_values)
+        lab.kube, lab.credentials, config, access.publish, gpus, only=only, force=force or bool(set_values)
     )
     if prune and "teams" not in {change.step for change in changes}:
         # A team made in the LiteLLM UI after the last run leaves the teams record as it was: look anyway.
-        changes += apply.changes(lab.kube, lab.credentials, config, access.publish, only=["teams"], force=True)
+        changes += apply.changes(lab.kube, lab.credentials, config, access.publish, gpus, only=["teams"], force=True)
     if not changes:
         # Nothing runs, so nothing to ask: the shared copy changes only if it's this machine's to change.
         picked = f" ({', '.join(only)})" if only else ""
@@ -146,7 +147,7 @@ def run(
         teams.warn_without_budget(config)
 
     def ollama_step() -> None:
-        installer.install_ollama(config)
+        installer.install_ollama(config, gpus)
         warm_up(lab, config.first("chat").ollama or "")
 
     def prometheus_step() -> None:

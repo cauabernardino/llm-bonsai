@@ -84,6 +84,27 @@ Done once, by hand: each step needs you at the machine, or sudo. `llm-bonsai hos
   Check, from the workstation: `ssh you@<lab host> sh -lc 'command -v uv'` prints its path.
 - **Hardening,** once the platform runs: SSH with a key only, security updates, and a firewall that sees Docker's ports ([Hardening](hardening.md)).
 
+#### An NVIDIA GPU
+
+Optional. With `gpus = "nvidia"` in `host.toml`, Ollama runs on the lab host's NVIDIA GPU. What it buys depends on the card. On a notebook's GeForce MX330 (2 GiB, compute capability 6.1), with `qwen2.5:1.5b`, against the same notebook's CPU:
+
+| | CPU | MX330 |
+|---|---|---|
+| Reading a 2,571-token prompt | 110–121 tokens/s | 375–384 tokens/s |
+| Writing after it | 20–25 tokens/s | 23–24 tokens/s |
+| Writing after a short prompt | 31–33 tokens/s | 25–27 tokens/s |
+
+So a small GPU reads long prompts (an agent's context, a chat's history) about three times faster, and writes no faster: writing is bound by memory bandwidth, and a notebook GPU's is close to its RAM's. On the platform, `probe load` (short prompts, 64-token answers, 20 s per level) took longer for one request at a time (median 2.55 s against 1.99 s), and served more at once: 0.68 requests/s against 0.51 with two in flight, 0.58 against 0.48 with eight. Only 20 of the model's 29 layers fit in the 2 GiB, with the KV cache for the platform's two parallel requests; Ollama runs the rest on the CPU, and `models ps` shows the split. A bigger GPU holds the whole model, and writes faster too. It doesn't save RAM ([memory budget](memory.md#ollamas-memory)).
+
+- **NVIDIA's driver,** from your distribution or [NVIDIA](https://docs.nvidia.com/datacenter/tesla/driver-installation-guide/), at the version [Ollama asks for](https://docs.ollama.com/gpu): 550 or newer, and 570 or newer for compute capability 5.0 to 6.2 (Maxwell and Pascal). Look up the card's compute capability on [NVIDIA's list](https://developer.nvidia.com/cuda-gpus). Older cards also have a last driver branch: Pascal's is 580, so it needs a driver from 570 to 580, from NVIDIA if your distribution packages none in that range. Reboot after installing it.
+  Check: `nvidia-smi --query-gpu=name,compute_cap,driver_version --format=csv` names the card, with a driver new enough for its compute capability.
+- **`nouveau` off.** The open-source driver must not take the card: on the MX330, `nouveau` set it up halfway, and the notebook never powered off, staying on after "Power down". NVIDIA's driver packages blacklist it; if yours don't, add `blacklist nouveau` to a file in `/etc/modprobe.d/` and rebuild the initramfs (`sudo update-initramfs -u` on Debian and Ubuntu).
+  Check: `lsmod | grep nouveau` prints nothing, and `sudo poweroff` turns the machine off.
+- **The [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html),** from NVIDIA's package repository, then `sudo nvidia-ctk runtime configure --runtime=docker` and `sudo systemctl restart docker`. `host check` looks for the runtime it adds.
+  Check: `docker run --rm --gpus all ubuntu nvidia-smi -L` lists the card.
+- **A new cluster.** Set `gpus = "nvidia"` under `[cluster]` in `host.toml`. minikube gives a cluster the GPU only when it creates it: on an existing one, `host down`, `host up` and `apply`, which deletes the platform's data ([back up the credentials](configuration.md#credentials) first). A cluster with the GPU runs on Docker's container runtime, which minikube needs for it.
+  Check: `llm-bonsai status` says "and the NVIDIA GPU", and after a request `llm-bonsai models ps` shows how much of each model is on it.
+
 ### 2. Pick a domain
 
 Every machine that uses the platform must resolve the domain, and every name under it, to the lab host:

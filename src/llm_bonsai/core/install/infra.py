@@ -32,12 +32,13 @@ from llm_bonsai.clients.kube import Kube
 from llm_bonsai.clients.lab import Lab
 from llm_bonsai.clients.shell import run
 from llm_bonsai.config.access import Access
-from llm_bonsai.config.host_config import HostSettings, Publish, facts_configmap
+from llm_bonsai.config.host_config import Gpus, HostSettings, Publish, facts_configmap
 from llm_bonsai.config.lab_config import PAGES, LabConfig, Ollama
 from llm_bonsai.config.location import infra_file
 from llm_bonsai.core.install import applied, ingress
 from llm_bonsai.core.install import credentials as generated
 from llm_bonsai.errors import LabError
+from llm_bonsai.models.kube import Node
 from llm_bonsai.models.lab import Chart
 
 OLLAMA = Chart(
@@ -116,9 +117,10 @@ def orphaned_volumes(volumes: Iterable[dict[str, Any]]) -> tuple[list[str], list
     return names, paths
 
 
-def cluster_args(profile: str, host: HostSettings) -> list[str]:
+def cluster_args(profile: str, host: HostSettings, new: bool = True) -> list[str]:
     """`minikube start`'s arguments, from the host config. With [publish], Docker publishes the ingress and the
-    API server on every interface of the lab host; minikube only publishes ports when it creates the cluster."""
+    API server on every interface of the lab host; minikube only publishes ports when it creates the cluster.
+    The GPU's flags go only to a `new` cluster: they change its container runtime, which an existing one keeps."""
     cluster = host.cluster
     args = [
         # kindnet enforces NetworkPolicies (infra/network-policies.yaml); minikube's default CNI may not.
@@ -130,12 +132,25 @@ def cluster_args(profile: str, host: HostSettings) -> list[str]:
             f"--ports={host.publish.https}:{ingress.NODE_PORT}",
             f"--ports={host.publish.kubernetes}:{APISERVER_PORT}",
         ]
+    if new and cluster.gpus == "nvidia":
+        # minikube hands the node GPUs only on the Docker container runtime, and enables NVIDIA's device plugin,
+        # which advertises them as nvidia.com/gpu. A cluster without a GPU keeps minikube's default runtime.
+        args += ["--gpus=nvidia", "--container-runtime=docker"]
     return args
 
 
 def create_cluster(profile: str, host: HostSettings) -> None:
-    run("minikube", *cluster_args(profile, host), capture=False)
+    """Create the cluster, or start the existing one as it was created."""
+    run("minikube", *cluster_args(profile, host, new=not container_exists(profile)), capture=False)
     run("minikube", "addons", "enable", "metrics-server", "-p", profile, capture=False)
+
+
+def container_exists(profile: str) -> bool:
+    try:
+        run("docker", "container", "inspect", "-f", "{{.Id}}", profile)
+    except LabError:
+        return False  # no such container, or Docker down: minikube says which
+    return True
 
 
 def published_on(profile: str, container_port: int) -> set[int]:
@@ -155,9 +170,18 @@ def memory_cap_gib(profile: str) -> int | None:
     return limit // GIB if limit else None
 
 
-def observed(wanted: HostSettings, memory_gib: int | None, https: set[int], kubernetes: set[int]) -> HostSettings:
-    """What the lab host's cluster runs, as Docker shows it. Docker caps the memory and publishes the ports;
-    the CPUs and disk are minikube settings it doesn't enforce, so they're recorded as host.toml asks."""
+def gpus_of(profile: str) -> Gpus:
+    """Whether Docker gives the cluster's container the GPUs: minikube asks for them only when it creates it."""
+    # `docker run --gpus` records a device request whose capabilities include "gpu".
+    capabilities = "{{range .HostConfig.DeviceRequests}}{{range .Capabilities}}{{range .}}{{.}} {{end}}{{end}}{{end}}"
+    return "nvidia" if "gpu" in run("docker", "inspect", "-f", capabilities, profile).split() else "none"
+
+
+def observed(
+    wanted: HostSettings, memory_gib: int | None, gpus: Gpus, https: set[int], kubernetes: set[int]
+) -> HostSettings:
+    """What the lab host's cluster runs, as Docker shows it. Docker caps the memory, passes the GPUs and publishes
+    the ports; the CPUs and disk are minikube settings it doesn't enforce, so they're recorded as host.toml asks."""
 
     def pick(found: set[int], asked: int | None) -> int | None:
         return asked if asked in found else min(found, default=None)
@@ -165,7 +189,8 @@ def observed(wanted: HostSettings, memory_gib: int | None, https: set[int], kube
     asked = wanted.publish
     https_port = pick(https, asked.https if asked else None)
     kubernetes_port = pick(kubernetes, asked.kubernetes if asked else None)
-    cluster = wanted.cluster.model_copy(update={"memory_gib": memory_gib or wanted.cluster.memory_gib})
+    memory_gib = memory_gib or wanted.cluster.memory_gib
+    cluster = wanted.cluster.model_copy(update={"memory_gib": memory_gib, "gpus": gpus})
     publish = (
         Publish(domain=asked.domain, https=https_port, kubernetes=kubernetes_port)
         if asked and https_port and kubernetes_port
@@ -181,6 +206,8 @@ def differences(wanted: HostSettings, found: HostSettings) -> list[str]:
         said.append(
             f"asks for {wanted.cluster.memory_gib} GiB of memory, but the cluster has {found.cluster.memory_gib}"
         )
+    if wanted.cluster.gpus != found.cluster.gpus:
+        said.append(f'asks for gpus = "{wanted.cluster.gpus}", but the cluster has "{found.cluster.gpus}"')
     if wanted.publish != found.publish:
 
         def ports(publish: Publish | None) -> str:
@@ -224,13 +251,20 @@ def ollama_env(settings: Ollama) -> dict[str, str]:
     return env
 
 
-def ollama_values(config: LabConfig) -> dict[str, Any]:
-    """What the lab config sets in the Ollama chart: the models to pull, the memory to hold them, and Ollama's
-    environment. A list in an overlay replaces the chart's, so the whole of extraEnv is here."""
+GPU_RESOURCE = "nvidia.com/gpu"  # what NVIDIA's device plugin advertises, and the chart's gpu values request
+
+
+def ollama_values(config: LabConfig, gpus: Gpus) -> dict[str, Any]:
+    """What the lab config and the lab host set in the Ollama chart: the models to pull, the memory to hold them,
+    Ollama's environment, and the GPU when the cluster has one. A list in an overlay replaces the chart's, so the
+    whole of extraEnv is here."""
     tags = list(dict.fromkeys(group.ollama for group in config.models if group.ollama))  # in order, each once
     env = [{"name": name, "value": value} for name, value in ollama_env(config.ollama).items()]
+    ollama: dict[str, Any] = {"models": {"pull": tags}}
+    if gpus == "nvidia":
+        ollama["gpu"] = {"enabled": True, "type": "nvidia", "number": 1}  # requests one GPU_RESOURCE
     return {
-        "ollama": {"models": {"pull": tags}},
+        "ollama": ollama,
         "resources": {"limits": {"memory": config.ollama.memory_limit}},
         "extraEnv": env,
     }
@@ -387,11 +421,24 @@ class Installer:
                 "`llm-bonsai teardown` first. `llm-bonsai credentials generate --force` writes new ones anyway."
             )
 
-    def install_ollama(self, config: LabConfig) -> None:
-        values = ollama_values(config)
+    def install_ollama(self, config: LabConfig, gpus: Gpus) -> None:
+        if gpus == "nvidia":
+            self._require_gpu()
+        values = ollama_values(config, gpus)
         self._kube.helm_upgrade(OLLAMA, overlay=values)
         self._wait_ready(MODELS_NAMESPACE, timeout_s=900)
         applied.record(self._kube, "ollama", release_inputs(OLLAMA, values))
+
+    def _require_gpu(self) -> None:
+        """Ollama asks for nvidia.com/gpu: without a node that advertises it, its pod would wait unscheduled until
+        the step timed out."""
+        nodes = [Node.model_validate(node) for node in self._kube.kubectl_json("get", "nodes")["items"]]
+        if not any(node.status.allocatable.get(GPU_RESOURCE, "0") != "0" for node in nodes):
+            raise LabError(
+                f"the cluster was created with the GPU, but no node advertises {GPU_RESOURCE}, so Ollama's pod "
+                "couldn't start: check that minikube's NVIDIA device plugin runs "
+                "(`kubectl -n kube-system get pods | grep nvidia`), and that `nvidia-smi` works on the lab host"
+            )
 
     def install_postgres(self) -> None:
         self._applied(self._kube.apply_file(POSTGRES))
@@ -424,7 +471,7 @@ class Installer:
         read; on the lab host. What host.toml asks for and an existing cluster lacks is a warning, not a fact."""
         profile = self._kube.location.minikube_profile
         https, kubernetes = published_on(profile, ingress.NODE_PORT), published_on(profile, APISERVER_PORT)
-        found = observed(host, memory_cap_gib(profile), https, kubernetes)
+        found = observed(host, memory_cap_gib(profile), gpus_of(profile), https, kubernetes)
         if host.publish is None and (https or kubernetes):
             ports = " and ".join(str(port) for port in sorted(https | kubernetes))
             report.warning(
