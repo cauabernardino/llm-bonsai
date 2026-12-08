@@ -338,6 +338,7 @@ def document(found: Snapshot, models: Sequence[ModelHealth] | None) -> dict[str,
             {
                 "name": model.name,
                 "memory_bytes": model.size,
+                "gpu_bytes": model.size_vram,
                 "context_length": model.context_length,
                 "expires_at": model.expires_at.isoformat() if model.expires_at else None,
             }

@@ -1,4 +1,4 @@
-# Chart ollama 1.96.0 from https://helm.otwld.com/ (Ollama 0.40.17). Runs on CPU: the cluster has no GPU.
+# Chart ollama 1.96.0 from https://helm.otwld.com/ (Ollama 0.40.17). Runs on CPU, or on the lab host's NVIDIA GPU with gpus = "nvidia" in host.toml.
 # ollama.models.pull, resources.limits.memory and extraEnv (Ollama's environment: OLLAMA_NUM_PARALLEL,
 # OLLAMA_KEEP_ALIVE and the lab config's [ollama] settings) come from `llm-bonsai apply` (core/install/infra.py).
 # The chart pulls the models in a postStart hook, and the pod only turns Ready once every one is on disk.

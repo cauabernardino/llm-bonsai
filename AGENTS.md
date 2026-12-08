@@ -67,7 +67,7 @@ The platform's credentials are its identity: their passwords are baked into the 
 - **After redeploying the gateway,** call `gateway.after_redeploy()` before the next request. A port-forward pins one pod and can land on a Terminating one that never answers.
 - **Select gateway pods with `GATEWAY_POD_LABELS`.** It adds `component=proxy`; `app.kubernetes.io/name=litellm` alone also matches the migrations Job.
 - **Langfuse v4 reads are eventually consistent and narrow.** Poll with `langfuse.wait_for_generations` or `wait_for_trace`. `/api/public/traces` is disabled, and the observations `tags` filter is silently ignored, which is why each run tags its requests with a unique user id (`langfuse.run_id`).
-- **Docker publishes a cluster's ports only when minikube creates it.** Network exposure on an existing platform means a new cluster; the ingress step checks with `docker port` and refuses otherwise.
+- **Docker publishes a cluster's ports, and passes it the GPU, only when minikube creates it.** Network exposure or `gpus = "nvidia"` on an existing platform means a new cluster; the ingress step checks with `docker port` and refuses otherwise, and `host up` reads the GPU from the container's device requests. minikube passes GPUs only on Docker's container runtime, so a GPU cluster runs on it and the others keep minikube's default (containerd).
 - **Before changing gateway, limit or Langfuse behaviour,** read the lessons in [docs/how-its-built.md](docs/how-its-built.md) and [docs/troubleshooting.md](docs/troubleshooting.md). They record measured LiteLLM and Langfuse v4 behaviour: 422 for budgets vs 429 for rate limits, batched spend writes, `langfuse_otel` rather than the classic callback, and logins bound to `NEXTAUTH_URL`.
 
 ## Keeping the docs true

@@ -193,8 +193,10 @@ def show(kube: Kube, found: Snapshot, models: Sequence[ModelHealth] | None) -> b
 def loaded_line(loaded: Sequence[LoadedModel]) -> str:
     if not loaded:
         return "Ollama has no model loaded: the next request to one loads it first."
+    on_gpu = any(model.size_vram for model in loaded)  # then a model with none of it there says so too
     each = [
         f"{model.name} ({model.size / GIB:.1f} GiB"
+        + (f", {model.size_vram / model.size:.0%} on the GPU" if on_gpu and model.size else "")
         + (f", {model.context_length:,}-token context)" if model.context_length else ")")
         for model in loaded
     ]

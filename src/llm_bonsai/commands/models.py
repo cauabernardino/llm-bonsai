@@ -14,6 +14,7 @@ from llm_bonsai.clients.lab import Lab
 from llm_bonsai.commands.context import lab_of, on_lab_host
 from llm_bonsai.core import ollama
 from llm_bonsai.errors import LabError
+from llm_bonsai.models.ollama import LoadedModel
 
 app = typer.Typer(help="The models Ollama keeps on disk and in memory.", no_args_is_help=True)
 
@@ -54,13 +55,22 @@ def ps(ctx: typer.Context) -> None:
         report.note("No model is loaded: the next request to one loads it, which takes a few seconds.")
         return
     now = datetime.now(UTC)
-    table = report.table(report.fixed("model"), report.right("memory"), report.right("context"), "unloads")
+    on_gpu = any(model.size_vram for model in loaded)
+    columns = [report.fixed("model"), report.right("memory"), *([report.right("on GPU")] if on_gpu else [])]
+    table = report.table(*columns, report.right("context"), "unloads")
     for model in loaded:
         until = "–" if model.expires_at is None else unloads(model.expires_at, now)
         context = f"{model.context_length:,}" if model.context_length else "–"
-        table.add_row(model.name, size(model.size), context, until)
+        gpu = [gpu_share(model)] if on_gpu else []
+        table.add_row(model.name, size(model.size), *gpu, context, until)
     report.show(table)
     report.note("Memory includes each model's KV cache: its context, times OLLAMA_NUM_PARALLEL for a chat model.")
+    if on_gpu:
+        report.note("On GPU is the part of it in the GPU's memory; Ollama runs the rest on the CPU, which is slower.")
+
+
+def gpu_share(model: LoadedModel) -> str:
+    return f"{model.size_vram / model.size:.0%}" if model.size else "–"
 
 
 def unloads(when: datetime, now: datetime) -> str:

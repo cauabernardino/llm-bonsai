@@ -23,7 +23,7 @@ It's a home setup for exploring, not for production: one replica of everything, 
 |---|---|---|
 | [LiteLLM](https://docs.litellm.ai/) | The LLM gateway: one OpenAI-compatible endpoint, per-team keys, budgets, rate limits, fallbacks, caching | `gateway` |
 | Postgres, [Valkey](https://valkey.io/) | The gateway's system of record (keys, teams, spend), and its shared counters and cache | `gateway` |
-| [Ollama](https://ollama.com/) with `qwen2.5:1.5b` (or [your models](docs/configuration.md#models)) | Self-hosted model serving, on CPU (vLLM on GPUs at scale) | `models` |
+| [Ollama](https://ollama.com/) with `qwen2.5:1.5b` (or [your models](docs/configuration.md#models)) | Self-hosted model serving, on CPU or a small NVIDIA GPU (vLLM on GPU node pools at scale) | `models` |
 | [Langfuse](https://langfuse.com/) | Tracing, prompt versions, datasets and scored experiments | `observability` |
 | [Prometheus](https://prometheus.io/) (optional) | The gateway's requests, spend and latency over time | `observability` |
 

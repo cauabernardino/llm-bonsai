@@ -19,6 +19,7 @@ class LoadedModel(ApiRecord):
 
     name: str
     size: int = 0  # bytes in memory, KV cache included
+    size_vram: int = 0  # the part of it on the GPU
     context_length: int | None = None
     expires_at: datetime | None = None
 

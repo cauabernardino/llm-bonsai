@@ -16,7 +16,7 @@ from llm_bonsai.clients.lab import Lab
 from llm_bonsai.commands.context import lab_of
 from llm_bonsai.config import host_config, lab_config
 from llm_bonsai.config.access import Access
-from llm_bonsai.config.host_config import HostSettings, Publish
+from llm_bonsai.config.host_config import HostSettings
 from llm_bonsai.core import apply
 from llm_bonsai.core.install import applied
 from llm_bonsai.core.ollama import undeclared_downloads
@@ -120,7 +120,7 @@ def show(
         )
     if facts is not None:
         access = Access(config.ports, facts.publish)
-        show_drift(lab, facts.publish)
+        show_drift(lab, facts)
         warning = domain_warning(access)
         if warning:
             report.warning(warning)
@@ -182,9 +182,9 @@ def pull(
         )
 
 
-def show_drift(lab: Lab, publish: Publish | None) -> None:
+def show_drift(lab: Lab, facts: HostSettings) -> None:
     """Which steps haven't applied the lab config as it is now: what `apply` would run."""
-    changes = apply.changes(lab.kube, lab.credentials, lab.config, publish)
+    changes = apply.changes(lab.kube, lab.credentials, lab.config, facts.publish, facts.cluster.gpus)
     if not changes:
         report.line(("Applied ", "bold"), "the platform runs this lab config")
         return

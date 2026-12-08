@@ -45,17 +45,18 @@ def template(chart: Chart, overlay: dict[str, Any], api_versions: tuple[str, ...
 
 def render(out: Path) -> None:
     config = LabConfig()
-    releases: list[tuple[Chart, dict[str, Any], tuple[str, ...]]] = [
-        (infra.OLLAMA, infra.ollama_values(config), ()),
-        (infra.LITELLM, infra.litellm_values(config), ()),
-        (infra.CERT_MANAGER, {}, ()),
-        (infra.CLICKHOUSE_OPERATOR, {}, ()),
-        (infra.LANGFUSE, infra.langfuse_values(ACCESS), CLICKHOUSE_CRDS),
-        (ingress.TRAEFIK, ingress.traefik_values(), ()),
+    releases: list[tuple[str, Chart, dict[str, Any], tuple[str, ...]]] = [
+        ("ollama", infra.OLLAMA, infra.ollama_values(config, "none"), ()),
+        ("ollama-gpu", infra.OLLAMA, infra.ollama_values(config, "nvidia"), ()),  # a lab host with gpus = "nvidia"
+        ("litellm", infra.LITELLM, infra.litellm_values(config), ()),
+        ("cert-manager", infra.CERT_MANAGER, {}, ()),
+        ("clickhouse-operator", infra.CLICKHOUSE_OPERATOR, {}, ()),
+        ("langfuse", infra.LANGFUSE, infra.langfuse_values(ACCESS), CLICKHOUSE_CRDS),
+        ("traefik", ingress.TRAEFIK, ingress.traefik_values(), ()),
     ]
-    for chart, overlay, api_versions in releases:
-        (out / f"{chart.release}.yaml").write_text(template(chart, overlay, api_versions))
-        print(f"rendered {chart.chart} {chart.version}")
+    for name, chart, overlay, api_versions in releases:
+        (out / f"{name}.yaml").write_text(template(chart, overlay, api_versions))
+        print(f"rendered {name}: {chart.chart} {chart.version}")
     built = [
         *ingress.ca_objects(ACCESS),
         ingress.pages_certificate(ACCESS),

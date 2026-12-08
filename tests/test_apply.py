@@ -16,7 +16,7 @@ from llm_bonsai.clients.ollama import Ollama
 from llm_bonsai.commands.apply import warm_up
 from llm_bonsai.config import host_config, lab_config
 from llm_bonsai.config.access import Access
-from llm_bonsai.config.host_config import HostSettings, Publish
+from llm_bonsai.config.host_config import Gpus, HostSettings, Publish
 from llm_bonsai.config.lab_config import LabConfig, Ports
 from llm_bonsai.config.location import LabLocation
 from llm_bonsai.core import apply
@@ -37,8 +37,8 @@ def steps(changes: list[apply.Change]) -> list[str]:
     return [change.step for change in changes]
 
 
-def wanted(config: LabConfig, publish: Publish | None) -> dict[str, str | None]:
-    return apply.wanted(config, publish, held())
+def wanted(config: LabConfig, publish: Publish | None, gpus: Gpus = "none") -> dict[str, str | None]:
+    return apply.wanted(config, publish, gpus, held())
 
 
 def as_recorded(found: dict[str, str | None]) -> dict[str, str]:
@@ -72,6 +72,13 @@ def test_a_new_domain_on_the_lab_host_reruns_langfuse_and_the_ingress() -> None:
     assert steps(apply.plan(moved, as_recorded(before))) == ["langfuse", "ingress"]
     # Once the platform is published, Langfuse's URL is the ingress's: the local port no longer matters.
     assert apply.plan(wanted(LabConfig(ports=Ports(langfuse=3100)), LAN), as_recorded(before)) == []
+
+
+def test_a_cluster_with_the_gpu_reruns_ollama_alone() -> None:
+    before = wanted(LabConfig(), LAN)
+    found = apply.plan(wanted(LabConfig(), LAN, "nvidia"), as_recorded(before))
+    assert steps(found) == ["ollama"]
+    assert found[0].differences == ('overlay.ollama.gpu: (none) → {"enabled": true, "number": 1, "type": "nvidia"}',)
 
 
 def test_a_new_chart_version_counts_as_a_change(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -123,10 +130,10 @@ def test_new_generated_or_provider_credentials_rerun_the_steps_that_use_them() -
             ]
         }
     )
-    before = apply.wanted(lab, LOCAL, held(ZAI_API_KEY="old", LITELLM_MASTER_KEY="sk-1"))
-    after = apply.wanted(lab, LOCAL, held(ZAI_API_KEY="new", LITELLM_MASTER_KEY="sk-1"))
+    before = apply.wanted(lab, LOCAL, "none", held(ZAI_API_KEY="old", LITELLM_MASTER_KEY="sk-1"))
+    after = apply.wanted(lab, LOCAL, "none", held(ZAI_API_KEY="new", LITELLM_MASTER_KEY="sk-1"))
     assert steps(apply.plan(after, as_recorded(before))) == ["litellm"]
-    generated = apply.wanted(lab, LOCAL, held(ZAI_API_KEY="old"))  # the master key went missing
+    generated = apply.wanted(lab, LOCAL, "none", held(ZAI_API_KEY="old"))  # the master key went missing
     assert steps(apply.plan(generated, as_recorded(before))) == ["secrets"]
     assert "sk-1" not in str(before) and "old" not in str(before)  # recorded by checksum only
 
@@ -209,7 +216,7 @@ def test_each_step_records_what_it_applied_and_an_override_drops_the_gateways(
     cluster = FakeCluster()
     kube = kube_on(monkeypatch, tmp_path, cluster)
     installer = infra.Installer(kube, credentials=None)  # type: ignore[arg-type]  # these steps don't read them
-    installer.install_ollama(LabConfig())  # the first write creates the ConfigMap
+    installer.install_ollama(LabConfig(), "none")  # the first write creates the ConfigMap
     installer.install_litellm(LabConfig())
     installer.install_langfuse(Access())
     installer.install_ingress(Access())

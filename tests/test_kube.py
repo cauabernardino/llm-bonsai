@@ -190,8 +190,9 @@ def test_every_minikube_command_names_the_profile(monkeypatch: pytest.MonkeyPatc
     monkeypatch.setattr(infra, "run", record)
     infra.create_cluster("lab", HostSettings())
     infra.delete_cluster("lab")
-    assert len(calls) == 3
-    assert all(call[0] == "minikube" and call[call.index("-p") + 1] == "lab" for call in calls)
+    minikube = [call for call in calls if call[0] == "minikube"]
+    assert len(minikube) == 3 and all(call[call.index("-p") + 1] == "lab" for call in minikube)
+    assert all(call[-1] == "lab" for call in calls if call[0] == "docker")  # whether the cluster exists
 
 
 def test_a_missing_context_points_at_setup_cluster(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -354,7 +355,7 @@ def test_ollama_pulls_each_declared_model_once_within_the_configured_memory() ->
         ),
         ollama=Ollama(memory_limit="6Gi"),
     )
-    values = infra.ollama_values(config)
+    values = infra.ollama_values(config, "none")
     assert values["ollama"] == {"models": {"pull": ["qwen2.5:7b", "nomic-embed-text"]}}
     assert values["resources"] == {"limits": {"memory": "6Gi"}}
     # Unset, the [ollama] settings leave Ollama's defaults: only the fixed environment.
@@ -410,7 +411,7 @@ def test_a_providers_group_reads_its_key_from_the_gateways_environment_and_ollam
         "litellm_params": {"model": "zai/glm-5.3-flash", "api_key": "os.environ/ZAI_API_KEY"},
     }
     assert proxy["router_settings"] == {"fallbacks": [{"chat-broken": ["chat"]}]}  # the default stays local
-    assert infra.ollama_values(PROVIDER_CONFIG)["ollama"]["models"]["pull"] == ["llama3.2:1b", "all-minilm"]
+    assert infra.ollama_values(PROVIDER_CONFIG, "none")["ollama"]["models"]["pull"] == ["llama3.2:1b", "all-minilm"]
 
 
 def test_the_gateway_gets_only_the_provider_keys_its_model_groups_name() -> None:
@@ -486,8 +487,8 @@ def test_setup_cluster_records_what_docker_shows_and_warns_about_the_rest(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     def docker(*cmd: str, **kwargs: object) -> str:
-        if "inspect" in cmd:
-            return f"{14 * infra.GIB}\n"
+        if "inspect" in cmd:  # the memory cap, or the device requests of a cluster created without the GPU
+            return f"{14 * infra.GIB}\n" if "{{.HostConfig.Memory}}" in cmd else "\n"
         raise LabError("`docker port lab 30443/tcp` exited with 1: Error: No public port '30443/tcp' published")
 
     cluster = FakeCluster()
@@ -502,8 +503,8 @@ def test_setup_cluster_warns_when_the_cluster_still_publishes_what_host_toml_dro
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     def docker(*cmd: str, **kwargs: object) -> str:  # a cluster created with [publish], since removed
-        if "inspect" in cmd:
-            return f"{14 * infra.GIB}\n"
+        if "inspect" in cmd:  # the memory cap, or the device requests of a cluster created without the GPU
+            return f"{14 * infra.GIB}\n" if "{{.HostConfig.Memory}}" in cmd else "\n"
         return "0.0.0.0:8443\n" if f"{ingress.NODE_PORT}/tcp" in cmd else "0.0.0.0:16443\n"
 
     cluster = FakeCluster()
@@ -515,19 +516,23 @@ def test_setup_cluster_warns_when_the_cluster_still_publishes_what_host_toml_dro
 
 def test_what_runs_is_read_from_docker_and_compared_with_host_toml() -> None:
     wanted = HostSettings(cluster=Cluster(memory_gib=12), publish=LAN)
-    exact = infra.observed(wanted, 12, {8443}, {16443})
+    exact = infra.observed(wanted, 12, "none", {8443}, {16443})
     assert exact == wanted and infra.differences(wanted, exact) == []
     # An existing cluster keeps what it was created with: Docker's memory cap and published ports win.
-    older = infra.observed(wanted, 14, {9443}, {16443})
+    older = infra.observed(wanted, 14, "none", {9443}, {16443})
     assert older == HostSettings(cluster=Cluster(memory_gib=14), publish=Publish(domain="bonsai.lan", https=9443))
     assert infra.differences(wanted, older) == [
         "asks for 12 GiB of memory, but the cluster has 14",
         "publishes HTTPS on 8443 and the Kubernetes API on 16443, but the cluster publishes HTTPS on 9443 and "
         "the Kubernetes API on 16443",
     ]
-    assert infra.observed(HostSettings(), None, set(), set()) == HostSettings()  # no cap: as host.toml asks
+    assert infra.observed(HostSettings(), None, "none", set(), set()) == HostSettings()  # no cap: as host.toml asks
     # Ports published by a cluster that host.toml no longer names a domain for: nothing to reach them on.
-    assert infra.observed(HostSettings(), None, {8443}, {16443}).publish is None
+    assert infra.observed(HostSettings(), None, "none", {8443}, {16443}).publish is None
+    # The GPU, too, comes with the cluster: one created without it doesn't gain it.
+    gpu = HostSettings(cluster=Cluster(gpus="nvidia"))
+    assert infra.observed(gpu, None, "none", set(), set()) == HostSettings()
+    assert infra.differences(gpu, HostSettings()) == ['asks for gpus = "nvidia", but the cluster has "none"']
 
 
 def test_the_cluster_is_sized_and_published_as_host_toml_says() -> None:
@@ -540,6 +545,57 @@ def test_the_cluster_is_sized_and_published_as_host_toml_says() -> None:
     assert "--cni=kindnet" in args  # what enforces infra/network-policies.yaml
     published = [arg for arg in args if arg.startswith("--ports")]
     assert published == [f"--ports=9443:{ingress.NODE_PORT}", f"--ports=17443:{infra.APISERVER_PORT}"]
+    assert not any(arg.startswith(("--gpus", "--container-runtime")) for arg in args)  # minikube's default runtime
+
+
+def test_a_cluster_with_the_gpu_runs_on_dockers_runtime_and_ollama_asks_for_it() -> None:
+    args = infra.cluster_args("lab", HostSettings(cluster=Cluster(gpus="nvidia")))
+    assert args[-2:] == ["--gpus=nvidia", "--container-runtime=docker"]  # minikube passes GPUs on Docker's only
+    gpu = infra.ollama_values(LabConfig(), "nvidia")["ollama"]["gpu"]
+    assert gpu == {"enabled": True, "type": "nvidia", "number": 1}
+    assert "gpu" not in infra.ollama_values(LabConfig(), "none")["ollama"]
+
+
+def test_an_existing_cluster_is_started_as_it_was_created_without_the_gpus_flags(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    started: list[tuple[str, ...]] = []
+
+    def run(*cmd: str, **kwargs: object) -> str:
+        if cmd[:3] == ("docker", "container", "inspect"):
+            if cmd[-1] == "new":
+                raise LabError("Error: No such container: new")
+            return "abc123\n"
+        started.append(cmd)
+        return ""
+
+    monkeypatch.setattr(infra, "run", run)
+    gpu = HostSettings(cluster=Cluster(gpus="nvidia"))
+    infra.create_cluster("new", gpu)
+    infra.create_cluster("old", gpu)  # created on containerd: --container-runtime=docker would change it
+    new_start, _, old_start, _ = started
+    assert "--gpus=nvidia" in new_start and "--container-runtime=docker" in new_start
+    assert not any(arg.startswith(("--gpus", "--container-runtime")) for arg in old_start)
+
+
+def test_ollama_isnt_installed_for_a_gpu_no_node_advertises(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    lab = installer(monkeypatch, FakeCluster(), tmp_path)
+    node = {"metadata": {"name": "lab"}, "status": {"allocatable": {"cpu": "6", "nvidia.com/gpu": "0"}}}
+
+    def nodes(self: Kube, *args: str, **kwargs: object) -> dict[str, object]:  # kubectl get nodes -o json
+        return {"items": [node]}
+
+    monkeypatch.setattr(Kube, "kubectl_json", nodes)
+    with pytest.raises(LabError, match=r"no node advertises nvidia\.com/gpu"):
+        lab.install_ollama(LabConfig(), "nvidia")
+
+
+def test_the_gpu_is_read_from_the_clusters_device_requests(monkeypatch: pytest.MonkeyPatch) -> None:
+    def docker(*cmd: str, **kwargs: object) -> str:  # docker inspect -f <template> <profile>
+        return {"lab": "gpu \n", "cpu": "\n"}[cmd[-1]]
+
+    monkeypatch.setattr(infra, "run", docker)
+    assert infra.gpus_of("lab") == "nvidia" and infra.gpus_of("cpu") == "none"
 
 
 def test_only_bindings_on_every_interface_count_as_published() -> None:

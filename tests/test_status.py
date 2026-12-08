@@ -11,7 +11,7 @@ from llm_bonsai import __version__
 from llm_bonsai.catalog import COMPONENTS
 from llm_bonsai.clients.gateway import Gateway
 from llm_bonsai.clients.kube import Kube
-from llm_bonsai.commands.status import applied_by_line, memory_cells, memory_total, show
+from llm_bonsai.commands.status import applied_by_line, loaded_line, memory_cells, memory_total, show
 from llm_bonsai.config.host_config import Cluster
 from llm_bonsai.config.lab_config import LabConfig, ModelGroup
 from llm_bonsai.config.location import LabLocation
@@ -30,6 +30,7 @@ from llm_bonsai.core.status import (
 )
 from llm_bonsai.errors import LabError
 from llm_bonsai.models.kube import Event, Node, Pod, PodMetrics
+from llm_bonsai.models.ollama import LoadedModel
 
 
 def pod(
@@ -404,6 +405,15 @@ def test_the_json_document_holds_the_same_facts_and_whether_it_is_ready() -> Non
         {"group": "cloud", "asked": False, "errors": []},
     ]
     assert document(snapshot(FakeKube(everything_running())), None)["models"] is None
+
+
+def test_a_loaded_model_says_how_much_of_it_is_on_the_gpu() -> None:
+    cpu = LoadedModel(name="nomic-embed-text:latest", size=2**29, context_length=2048)
+    gpu = LoadedModel(name="qwen2.5:1.5b", size=2**30, size_vram=2**30 * 86 // 100, context_length=4096)
+    assert loaded_line([gpu, cpu]) == (
+        "Ollama has loaded qwen2.5:1.5b (1.0 GiB, 86% on the GPU, 4,096-token context), "
+        "nomic-embed-text:latest (0.5 GiB, 0% on the GPU, 2,048-token context)."
+    )
 
 
 def test_status_says_which_llm_bonsai_applied_the_platform() -> None:
