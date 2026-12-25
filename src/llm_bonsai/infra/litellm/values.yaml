@@ -1,4 +1,4 @@
-# Chart oci://ghcr.io/berriai/litellm/chart/litellm 1.111.0 (image ghcr.io/berriai/litellm:v1.111.0).
+# Chart oci://ghcr.io/berriai/litellm/chart/litellm 1.112.9 (image ghcr.io/berriai/litellm:v1.112.9).
 
 # Service/Deployment are named plain `litellm` instead of `litellm-litellm`.
 fullnameOverride: litellm
@@ -60,7 +60,7 @@ gateway:
   replicaCount: 1
   hpa:
     enabled: false
-  # v1.111.0 needs ~1.2Gi steady and ~1.8Gi while starting up.
+  # Measured on v1.111.0: ~1.2Gi steady and ~1.8Gi while starting up.
   resources:
     requests:
       cpu: 500m
