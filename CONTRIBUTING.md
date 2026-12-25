@@ -41,6 +41,8 @@ A PR that breaks one of these needs to say why.
 
 Renovate proposes the bumps monthly (`.github/renovate.json5`): the charts, the images, Kubernetes patches and the tools CI downloads. Each version lives in the code, the first line of its values file and its row in [Pinned versions](docs/pinned-versions.md), and one PR changes all three. `tests/test_docs.py` checks that they agree and keeps them in the form Renovate matches. Two things it can't do: the app version a chart ships (beside the chart's, in the values file and the table) needs a hand, and a Kubernetes minor needs a newer minikube, so it's yours to do. CI renders every chart with its values (`make infra`), which catches a values key a chart no longer has only if the schema rejects it: on a live platform, `apply` and `probe smoke` remain the test.
 
+A security fix waits for the monthly run too: Renovate's security updates need an advisory for the package it tracks, and a chart or an image has none. To get the pull request at once, tick the update in the repository's Dependency Dashboard issue, or bump it by hand.
+
 When you bump a version by hand, change the same three places, and, for Kubernetes or a tool floor, the requirements in the README's quick start and in [Installing](docs/install.md#what-each-machine-needs).
 
 The default model groups and the lab config's schema are in `src/llm_bonsai/config/lab_config.py`; the gateway's model list and Ollama's pull list are generated from them (`core/install/infra.py`). The probe teams, their limits and `chat-broken` are in `src/llm_bonsai/catalog.py`; `core/teams.py` turns them and the lab config's teams into what the gateway should have.

@@ -143,7 +143,7 @@ Langfuse, user fallback-b617c376
 
 - **The client just sees a 200.** Only the `x-litellm-*` headers and Langfuse show the failover. Langfuse records the backend, not the model group (`chat-broken`), so the dead host is how you spot it.
 - **A hanging backend costs more than a dead one.** This one failed in 10 ms on DNS. One that hangs costs up to `timeout × (1 + num_retries)` before the fallback starts, hence `timeout: 5` and `num_retries: 0`.
-- **Callers can't force a failover.** LiteLLM 1.111 ignores `mock_testing_fallbacks` unless an admin enables `general_settings.dangerously_allow_mock_testing_request_params`.
+- **Callers can't force a failover.** LiteLLM 1.112 answers 400 to `mock_testing_fallbacks` unless an admin enables `general_settings.dangerously_allow_mock_testing_request_params`.
 
 ### Limits and budgets
 
@@ -172,7 +172,7 @@ Spend in Postgres (/v2/key/info) right now: $0.0096
  4   no opt-in                 1495 ms   off     $0.0081
 ```
 
-The cache key covers the model, the messages *and* every parameter: changing only the temperature misses. This is exact-match caching. #4 didn't ask for the cache, so the model ran again and wrote a different answer.
+The cache key covers the model, the messages *and* every parameter: changing only the temperature misses. It also covers the caller (since LiteLLM 1.112.8): the same request with another key misses. This is exact-match caching. #4 didn't ask for the cache, so the model ran again and wrote a different answer.
 
 ### Replicas: why shared state matters
 
